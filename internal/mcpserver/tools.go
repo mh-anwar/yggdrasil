@@ -6,12 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/mh-anwar/yggdrasil/internal/proto"
 	"github.com/mh-anwar/yggdrasil/internal/run"
+	"github.com/mh-anwar/yggdrasil/internal/site"
 )
 
 const (
@@ -78,12 +78,17 @@ func (s *Server) runWithSecrets(ctx context.Context, args json.RawMessage) (any,
 	if timeout < 1 || timeout > maxTimeout {
 		return badRequest("timeout_seconds must be between 1 and 1800.")
 	}
+	for _, r := range q.Secrets {
+		if page, err := site.Named(r.URL); err == nil && !page.Known() || err == site.ErrInvalid {
+			return badRequest("url must be the site the key belongs to, such as github.com.")
+		}
+	}
 	d, err := s.Dial(ctx)
 	if err != nil {
 		return fail(err)
 	}
 	defer d.Close()
-	secrets, err := d.Secrets(ctx, proto.SecretsRequest{Program: filepath.Base(q.Argv[0]), Secrets: q.Secrets})
+	secrets, err := d.Secrets(ctx, proto.SecretsRequest{Program: run.Describe(q.Argv, q.Cwd), Secrets: q.Secrets})
 	if err != nil {
 		return fail(err)
 	}

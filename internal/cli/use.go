@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"github.com/mh-anwar/yggdrasil/internal/proto"
 	"github.com/mh-anwar/yggdrasil/internal/rules"
 	"github.com/mh-anwar/yggdrasil/internal/run"
+	"github.com/mh-anwar/yggdrasil/internal/site"
 )
 
 const runHelp = `
@@ -60,7 +60,7 @@ func runCmd(ctx context.Context, _ *command, args []string) error {
 	if len(names) > proto.MaxSecrets {
 		return usageError{fmt.Sprintf("At most %d variables are possible.", proto.MaxSecrets)}
 	}
-	q := proto.SecretsRequest{Program: filepath.Base(argv[0]), Secrets: map[string]proto.SecretRef{}}
+	q := proto.SecretsRequest{Program: run.Describe(argv, ""), Secrets: map[string]proto.SecretRef{}}
 	for _, n := range names {
 		name, ref, err := parseRef(n)
 		if err != nil {
@@ -128,7 +128,7 @@ func pickAccount(accounts []proto.Account) string {
 func parseRef(s string) (string, proto.SecretRef, error) {
 	name, value, ok := strings.Cut(s, "=")
 	if !ok || !envName.MatchString(name) {
-		return "", proto.SecretRef{}, usageError{fmt.Sprintf("%q is not of the form NAME=site. A name has letters, digits and underscores.", s)}
+		return "", proto.SecretRef{}, usageError{"One of the variables is not of the form NAME=site. A name has letters, digits and underscores."}
 	}
 	var r proto.SecretRef
 	r.URL = value
@@ -143,7 +143,12 @@ func parseRef(s string) (string, proto.SecretRef, error) {
 		}
 	}
 	if r.URL == "" || strings.HasSuffix(value, "#") {
-		return "", proto.SecretRef{}, usageError{fmt.Sprintf("%q names no site or an empty field.", s)}
+		return "", proto.SecretRef{}, usageError{fmt.Sprintf("%s names no site or an empty field.", name)}
+	}
+	// What does not look like a site may be the key itself, so the message
+	// does not repeat it.
+	if page, err := site.Named(r.URL); err == nil && !page.Known() || err == site.ErrInvalid {
+		return "", proto.SecretRef{}, usageError{fmt.Sprintf("What %s stands for is not a site, such as github.com. Type the site the key belongs to, never the key itself.", name)}
 	}
 	return name, r, nil
 }

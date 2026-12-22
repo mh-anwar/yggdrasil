@@ -208,7 +208,10 @@ func mcpCmd(ctx context.Context, args []string) error {
 		}
 		return c, nil
 	}}
-	return s.Serve(ctx, os.Stdin, os.Stdout)
+	if err := s.Serve(ctx, os.Stdin, os.Stdout); ctx.Err() == nil {
+		return err
+	}
+	return errStopped
 }
 
 var errAgentName = errors.New("The name of an agent may have small letters, digits, dots, dashes and underscores, at most 64, and starts with a letter or digit.")

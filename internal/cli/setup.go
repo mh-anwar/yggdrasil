@@ -8,7 +8,11 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
+	"golang.org/x/term"
+
+	"github.com/mh-anwar/yggdrasil/internal/client"
 	"github.com/mh-anwar/yggdrasil/internal/install"
 	"github.com/mh-anwar/yggdrasil/internal/paths"
 	"github.com/mh-anwar/yggdrasil/internal/proto"
@@ -47,6 +51,9 @@ func installCmd(ctx context.Context, _ *command, args []string) error {
 	}
 	if err := s.Install(ctx, o); err != nil {
 		if errors.Is(err, install.ErrPartly) {
+			if o.DryRun {
+				return errors.New("\nNothing was changed. Fix what is named above first.")
+			}
 			return errors.New("\nThe rest was done. Fix what is named above and run ygg install again.")
 		}
 		return err
@@ -65,7 +72,8 @@ What is left for you to do:
    ygg unlock bitwarden
 3. In KeePassXC, turn on Tools > Settings > Browser Integration > Advanced >
    "Never ask before accessing credentials". Yggdrasil then asks you instead,
-   in the browser, and keeps to your rules.
+   in the browser, and keeps to your rules. Note that the setting counts for
+   every program connected to KeePassXC, also for its own browser extension.
 
 Another agent that knows MCP servers can use this command:
    "%s" mcp --agent NAME
@@ -115,10 +123,10 @@ func uninstallCmd(ctx context.Context, _ *command, args []string) error {
 	if err != nil {
 		return err
 	}
-	stopDaemon(ctx)
+	s.Stop = stopForGood
 	if err := s.Uninstall(ctx, purge); err != nil {
 		if errors.Is(err, install.ErrPartly) {
-			return errors.New("\nThe rest was removed. Fix what is named above and run ygg uninstall again.")
+			return errors.New("\nNot everything was removed. Fix what is named above and run ygg uninstall again.")
 		}
 		return err
 	}
@@ -142,6 +150,26 @@ func stopDaemon(ctx context.Context) error {
 	}
 	defer c.Close()
 	return c.Stop(ctx)
+}
+
+// stopForGood returns once the daemon is gone.
+func stopForGood(ctx context.Context) error {
+	gone := proto.NewError(proto.DaemonUnavailable)
+	err := stopDaemon(ctx)
+	for range 100 {
+		if errors.Is(err, gone) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		time.Sleep(50 * time.Millisecond)
+		var c *client.Client
+		if c, err = dialUser(ctx, false); err == nil {
+			c.Close()
+		}
+	}
+	return errors.New("it is still running")
 }
 
 const stopHelp = `
@@ -171,14 +199,17 @@ func statusCmd(ctx context.Context, _ *command, args []string) error {
 	row("Yggdrasil", "%s", Version)
 
 	if s, err := install.Current(say); err == nil {
-		browsers, agents, err := s.Installed()
-		switch all := append(browsers, agents...); {
+		names, troubles, err := s.Installed()
+		switch {
 		case err != nil:
 			row("Installed", "%v", err)
-		case len(all) == 0:
+		case len(names) == 0:
 			row("Installed", "for no browser or agent yet. Run: ygg install")
 		default:
-			row("Installed", "for %s", strings.Join(all, ", "))
+			row("Installed", "for %s", strings.Join(names, ", "))
+		}
+		for _, t := range troubles {
+			row("", "%s Run: ygg install", t)
 		}
 	}
 
@@ -274,6 +305,7 @@ func pairCmd(ctx context.Context, _ *command, args []string) error {
 One setting makes agents work without KeePassXC asking each time: Tools >
 Settings > Browser Integration > Advanced > "Never ask before accessing
 credentials". Yggdrasil asks you itself, in the browser, and keeps to your rules.
+The setting counts for every program connected to KeePassXC, not only for ygg.
 `)
 	return nil
 }
@@ -308,7 +340,7 @@ func unlockCmd(ctx context.Context, _ *command, args []string) error {
 		return usageError{"Say what to unlock: 1password or bitwarden."}
 	}
 	var secret vault.Secret
-	if atTerminal() {
+	if term.IsTerminal(int(os.Stdin.Fd())) { // whatever the output is
 		secret, err = askHidden(ctx, prompt)
 	} else {
 		var b []byte

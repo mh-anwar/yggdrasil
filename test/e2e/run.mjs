@@ -34,9 +34,9 @@ function forms(s) {
 async function main() {
   // --- install, before anything runs
   let r = await rig.run(['install', '--dry-run']);
-  check('a dry run finds both browsers and writes nothing', r.code === 0 && /\.mozilla/.test(r.out) && /chromium/.test(r.out) && !fs.existsSync(`${rig.home}/.local`), r);
+  check('a dry run finds both browsers and writes nothing', r.code === 0 && /\.mozilla/.test(r.out) && /chromium/.test(r.out) && !fs.existsSync(`${rig.T}/state`), r);
   r = await rig.run(['install']);
-  const manifests = [`${rig.home}/.mozilla/native-messaging-hosts/yggdrasil_host.json`, `${rig.home}/.config/chromium/NativeMessagingHosts/yggdrasil_host.json`];
+  const manifests = [`${rig.home}/.mozilla/native-messaging-hosts/yggdrasil_host.json`, `${rig.config}/chromium/NativeMessagingHosts/yggdrasil_host.json`];
   check('install', r.code === 0 && manifests.every(m => JSON.parse(read(m)).path === rig.ygg), r);
   rig.traceYgg();
 
@@ -59,7 +59,7 @@ async function main() {
   check('pair', r.code === 0, r);
   rig.i3('[class="(?i)keepassxc"] move container to workspace 9');
 
-  const config = `${rig.home}/.config/yggdrasil/rules.json`;
+  const config = `${rig.config}/yggdrasil/rules.json`;
   fs.mkdirSync(path.dirname(config), { recursive: true, mode: 0o700 });
   fs.writeFileSync(config, JSON.stringify({ version: 1, default: 'ask', rules: [
     { agent: 'claude', site: 'localhost', use: 'sign_in', action: 'allow' }, { agent: '*', site: '127.0.0.1', use: '*', action: 'never' },
@@ -83,7 +83,7 @@ async function main() {
   let sent = '', typing = true;
   const typist = (async () => { for (let i = 0; typing; i++) { const c = 'abcdefghijklmnopqrstuvwxyz'[i % 26]; await new Promise(ok => spawn('xdotool', ['key', c], { env: rig.env }).on('close', ok)); sent += c; await sleep(30); } })();
 
-  const claude = rig.agent('claude'), codex = rig.agent('codex');
+  const claude = rig.agent('claude'), codex = rig.codex();
   await claude.rpc('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
   const tools = (await claude.rpc('tools/list')).result.tools.map(t => t.name);
   check('an agent has two tools and no more', String(tools) === 'sign_in,run_with_secrets', tools);
@@ -112,11 +112,13 @@ async function main() {
   check('the choice picks one of them', r.status === 'signed_in' && r.tab_id === other && r.browser === pick.browser, r);
   used.push(firefox.site.log.filter(l => l.params.code).at(-1)?.params.code);
 
-  // --- never
+  // --- never, also for an agent that is started with hardly any variables: it has to find the same rules
   const bank = `${firefox.otherHttp}/${firefox.mount(PAGES)}/login`;
   await firefox.open(bank);
   r = await claude.signIn({ url: bank });
   check('never: refused, and nothing reached the site', r.code === 'denied_by_rule' && !firefox.site.log.some(l => l.method === 'POST' && l.host?.startsWith('127.')), r);
+  r = await codex.signIn({ url: bank });
+  check('never: refused to an agent with a stripped environment, too', r.code === 'denied_by_rule', r);
   r = await claude.signIn({ url: `${firefox.http}/nowhere` });
   check('an address no tab shows', r.code === 'no_tab', r);
 
@@ -179,7 +181,7 @@ async function main() {
 
   // --- what the user can read afterwards
   const history = await rig.run(['history']), rules = await rig.run(['rules']);
-  check('the history shows who did what', /claude +sign in to localhost as mo@example.com \(Site\).*signed in/.test(history.out) && /refused by a rule/.test(history.out) && /codex.*refused by you/.test(history.out) && /run sh with K from api.example.com/.test(history.out), history.out);
+  check('the history shows who did what', /claude +sign in to localhost as mo@example.com \(Site\).*signed in/.test(history.out) && /refused by a rule/.test(history.out) && /codex.*refused by you/.test(history.out) && /run \S+\/sh, running code typed on the spot with K from api.example.com/.test(history.out), history.out);
   check('the rules show the new one', /codex +localhost +signing in +never/.test(rules.out), rules.out);
 
   // --- stop, search, uninstall
@@ -204,8 +206,8 @@ async function main() {
   check('the extension made no request except for its own files', chromium.requests.every(u => u.startsWith('chrome-extension://')), chromium.requests);
 
   r = await rig.run(['uninstall']);
-  const left = files(rig.home).filter(f => /yggdrasil_host|install\.json/.test(f));
-  check('uninstall removes the manifests and keeps rules and history', r.code === 0 && !left.length && fs.existsSync(config) && fs.existsSync(`${rig.home}/.local/state/yggdrasil/history.jsonl`), [r, left]);
+  const left = files(rig.T).filter(f => /yggdrasil_host|install\.json|codex\.json/.test(f));
+  check('uninstall removes the manifests and keeps rules and history', r.code === 0 && !left.length && fs.existsSync(config) && fs.existsSync(`${rig.T}/state/yggdrasil/history.jsonl`), [r, left]);
 }
 
 try { await main(); } catch (e) { failed++; console.error('ERROR', e); if (process.env.YGG_SHOT) try { execFileSync('import', ['-window', 'root', process.env.YGG_SHOT], { env: rig.env }); } catch { /* no picture */ } }

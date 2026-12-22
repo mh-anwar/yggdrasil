@@ -138,3 +138,21 @@ func TestHostOf(t *testing.T) {
 		}
 	}
 }
+
+func TestKnown(t *testing.T) {
+	for in, want := range map[string]bool{
+		"github.com": true, "a.b.co.uk": true, "localhost": true, "http://localhost:8080": true, "192.168.1.5": true, "me.github.io": true,
+		"com": false, "co.uk": false, "github.io": false, "ghp0123456789abcdef": false, "nas.lan": false,
+	} {
+		s, err := Named(in)
+		if err != nil {
+			t.Fatal(in, err)
+		}
+		if s.Known() != want {
+			t.Errorf("%s: %v", in, !want)
+		}
+	}
+	if (Site{}).Known() {
+		t.Error("no site")
+	}
+}

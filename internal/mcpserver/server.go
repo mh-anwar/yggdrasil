@@ -75,17 +75,42 @@ type rpcError struct {
 
 type obj = map[string]any
 
-// Serve returns when in ends, after every running call was cancelled.
+// Serve returns when in or ctx ends, after every running call was cancelled.
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	s.out, s.calls = out, map[string]*call{}
 	ctx, cancel := context.WithCancel(ctx)
 	var running sync.WaitGroup
 	defer running.Wait()
 	defer cancel()
-	r := bufio.NewReaderSize(in, 64<<10)
+	type input struct {
+		line    []byte
+		tooLong bool
+		err     error
+	}
+	lines := make(chan input)
+	go func() { // a read cannot be interrupted, so it must not hold us up
+		r := bufio.NewReaderSize(in, 64<<10)
+		for {
+			line, tooLong, err := readLine(r)
+			select {
+			case lines <- input{line, tooLong, err}:
+			case <-ctx.Done():
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
 	for {
-		line, tooLong, err := readLine(r)
-		if tooLong {
+		var next input
+		select {
+		case next = <-lines:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		line, err := next.line, next.err
+		if next.tooLong {
 			s.reply(json.RawMessage("null"), nil, &rpcError{Code: -32600, Message: "Request too long"})
 		} else if len(bytes.TrimSpace(line)) > 0 {
 			s.handle(ctx, &running, line)

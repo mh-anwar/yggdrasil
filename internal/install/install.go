@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // Options are the flags of ygg install. A nil list means what was found.
@@ -25,6 +26,9 @@ var ErrPartly = errors.New("not everything could be done")
 func (s *System) Install(ctx context.Context, o Options) error {
 	if s.inTemp() {
 		return fmt.Errorf("ygg is in a temporary folder (%s), and the browsers need it to stay in one place. Move it to a folder that lasts, such as %s, and run ygg install from there", s.Program, s.suggestedFolder())
+	}
+	if !utf8.ValidString(s.Program + s.State) {
+		return errors.New("the path of ygg or of your home folder has characters that are not UTF-8, which the browsers cannot read. Move ygg to a folder with a plain name and run ygg install from there")
 	}
 	if s.State == "" {
 		return errors.New("there is no folder to keep settings in: the home folder is unknown")
@@ -74,6 +78,7 @@ func (s *System) Install(ctx context.Context, o Options) error {
 		}
 	}
 	if !o.DryRun && !r.empty() {
+		r.Program = s.Program
 		if err := s.save(r); err != nil {
 			return err
 		}
@@ -92,11 +97,7 @@ func (s *System) addBrowser(r *record, browser string, dry bool) error {
 	p, body := s.place(browser), s.manifest(browser)
 	hosts := p.hosts
 	if p.key != "" {
-		family := "chromium"
-		if browser == "firefox" {
-			family = "firefox"
-		}
-		hosts = []string{filepath.Join(s.State, family)}
+		hosts = []string{s.windowsHosts(browser)}
 	}
 	for _, dir := range hosts {
 		if err := s.addFile(r, filepath.Join(dir, ManifestFile), body, dry); err != nil {
@@ -115,6 +116,14 @@ func (s *System) addBrowser(r *record, browser string, dry bool) error {
 		s.Say(title[browser] + " can start Yggdrasil.")
 	}
 	return nil
+}
+
+// windowsHosts is the folder of a manifest that a registry key points to.
+func (s *System) windowsHosts(browser string) string {
+	if browser == "firefox" {
+		return filepath.Join(s.State, "firefox")
+	}
+	return filepath.Join(s.State, "chromium")
 }
 
 func (s *System) addFile(r *record, path string, body []byte, dry bool) error {
@@ -136,6 +145,9 @@ func (s *System) addFile(r *record, path string, body []byte, dry bool) error {
 		}
 		have = hash(b)
 		if have == hash(body) {
+			if old == nil && !dry { // exactly ours, from an install whose record is lost
+				r.Files = append(r.Files, recordedFile{path, []string{have}})
+			}
 			return nil
 		}
 		if old == nil || !slices.Contains(old.SHA256, have) {
@@ -171,6 +183,9 @@ func (s *System) addValue(r *record, key, value string, dry bool) error {
 	i := slices.IndexFunc(r.Values, func(v recordedValue) bool { return v.Key == key })
 	if ok {
 		if have == value {
+			if i < 0 && !dry {
+				r.Values = append(r.Values, recordedValue{key, value})
+			}
 			return nil
 		}
 		if i < 0 || r.Values[i].Value != have {
@@ -199,6 +214,9 @@ func (s *System) addValue(r *record, key, value string, dry bool) error {
 	}
 	slices.Reverse(missing)
 	for _, k := range missing {
+		if err := s.Registry.Create(k); err != nil {
+			return err
+		}
 		if !slices.Contains(r.Keys, k) {
 			r.Keys = append(r.Keys, k)
 		}
@@ -210,11 +228,6 @@ func (s *System) addValue(r *record, key, value string, dry bool) error {
 	}
 	if err := s.save(r); err != nil {
 		return err
-	}
-	for _, k := range missing {
-		if err := s.Registry.Create(k); err != nil {
-			return err
-		}
 	}
 	return s.Registry.Set(key, value)
 }
@@ -237,8 +250,9 @@ func (s *System) Uninstall(ctx context.Context, purge bool) error {
 		s.Say(fmt.Sprintf("%s: %v.", what, err))
 		failed = ErrPartly
 	}
+	s.adopt(ctx, r)
 	if r.empty() && !purge {
-		s.Say("Nothing is installed.")
+		s.Say("Nothing of this ygg is installed.")
 	}
 
 	r.Agents = slices.DeleteFunc(r.Agents, func(a recordedAgent) bool {
@@ -248,6 +262,7 @@ func (s *System) Uninstall(ctx context.Context, purge bool) error {
 		}
 		return true
 	})
+	kept := false
 	r.Values = slices.DeleteFunc(r.Values, func(v recordedValue) bool {
 		have, ok, err := s.Registry.Get(v.Key)
 		if err != nil {
@@ -259,6 +274,7 @@ func (s *System) Uninstall(ctx context.Context, purge bool) error {
 		}
 		if have != v.Value {
 			s.Say(v.Key + " was changed since, so it was left alone.")
+			kept = true
 			return true
 		}
 		if err := s.Registry.Delete(v.Key); err != nil {
@@ -278,16 +294,21 @@ func (s *System) Uninstall(ctx context.Context, purge bool) error {
 		}
 	}
 	r.Files = slices.DeleteFunc(r.Files, func(f recordedFile) bool {
-		b, err := os.ReadFile(f.Path)
+		i, err := os.Lstat(f.Path)
 		if errors.Is(err, fs.ErrNotExist) {
 			return true
+		}
+		var b []byte
+		if err == nil && i.Mode().IsRegular() {
+			b, err = os.ReadFile(f.Path)
 		}
 		if err != nil {
 			fail(f.Path, err)
 			return false
 		}
-		if i, err := os.Lstat(f.Path); err != nil || !i.Mode().IsRegular() || !slices.Contains(f.SHA256, hash(b)) {
+		if !i.Mode().IsRegular() || !slices.Contains(f.SHA256, hash(b)) {
 			s.Say(f.Path + " was changed since, so it was left alone.")
+			kept = true
 			return true
 		}
 		if err := os.Remove(f.Path); err != nil {
@@ -296,22 +317,19 @@ func (s *System) Uninstall(ctx context.Context, purge bool) error {
 		}
 		return true
 	})
-	for _, b := range r.Browsers {
-		s.Say(title[b] + " no longer starts Yggdrasil.")
+	if len(r.Files) == 0 && len(r.Values) == 0 && !kept {
+		for _, b := range r.Browsers {
+			s.Say(title[b] + " no longer starts Yggdrasil.")
+		}
+		r.Browsers = nil
+	}
+	if err := s.Stop(ctx); err != nil {
+		// It would write its files again after a purge.
+		fail("The background process", fmt.Errorf("it could not be stopped (%w). Close your browsers and try again", err))
+		return errors.Join(failed, s.save(r))
 	}
 	if purge {
-		for _, d := range []struct {
-			dir   string
-			names []string
-		}{{s.Config, configData}, {s.State, stateData}} {
-			for _, name := range d.names {
-				path := filepath.Join(d.dir, filepath.FromSlash(name))
-				if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-					fail(path, err)
-				}
-			}
-		}
-		os.Remove(filepath.Join(s.State, "run"))
+		s.purge(fail)
 	}
 
 	if failed != nil {
@@ -320,28 +338,132 @@ func (s *System) Uninstall(ctx context.Context, purge bool) error {
 	if err := os.Remove(filepath.Join(s.State, recordFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	// Only empty folders go, and only ours: Remove refuses the others.
+	// Only empty folders go, and only ours.
 	for _, d := range slices.Backward(r.Folders) {
-		os.Remove(d)
+		removeFolder(d)
 	}
 	if purge {
-		os.Remove(s.State)
-		os.Remove(s.Config)
+		removeFolder(s.State)
+		removeFolder(s.Config)
 	}
 	return nil
 }
 
-// Installed names the browsers and agents that were set up.
-func (s *System) Installed() (browsers, agents []string, err error) {
+// adopt puts into the record what is exactly ours but not listed, as after
+// the record was lost, and names what looks like ours and is not.
+func (s *System) adopt(ctx context.Context, r *record) {
+	named := map[string]bool{}
+	for _, b := range Browsers {
+		p, body := s.place(b), s.manifest(b)
+		hosts, key := p.hosts, ""
+		if p.key != "" {
+			hosts, key = []string{s.windowsHosts(b)}, p.key+`\`+IDs().NativeHost
+		}
+		found := false
+		for _, dir := range hosts {
+			path := filepath.Join(dir, ManifestFile)
+			i, err := os.Lstat(path)
+			if err != nil || r.file(path) != nil {
+				continue
+			}
+			if have, err := os.ReadFile(path); err == nil && i.Mode().IsRegular() && hash(have) == hash(body) {
+				r.Files = append(r.Files, recordedFile{path, []string{hash(have)}})
+				found = true
+			} else if !named[path] {
+				named[path] = true
+				s.Say(path + " belongs to another installation, so it was left alone.")
+			}
+		}
+		if key != "" && !slices.ContainsFunc(r.Values, func(v recordedValue) bool { return v.Key == key }) {
+			value := filepath.Join(hosts[0], ManifestFile)
+			if have, ok, err := s.Registry.Get(key); err == nil && ok && have == value && r.file(value) != nil {
+				r.Values = append(r.Values, recordedValue{key, value})
+				found = true
+			}
+		}
+		if found && !slices.Contains(r.Browsers, b) {
+			r.Browsers = append(r.Browsers, b)
+		}
+	}
+	for _, a := range Agents {
+		home := s.Getenv(homeVariable[a])
+		exe, err := s.LookPath(a)
+		if err != nil || r.agent(a, home) != nil {
+			continue
+		}
+		have, err := s.registered(ctx, a, home, exe)
+		switch {
+		case err != nil:
+			s.Say(fmt.Sprintf("%s: %v. If it has an entry %q, remove it with: %s", title[a], err, server, byHand(a, home)))
+		case have.starts(s.Program, a):
+			r.Agents = append(r.Agents, recordedAgent{Name: a, Program: s.Program, Home: home})
+		case have != nil:
+			s.Say(fmt.Sprintf("%s has an entry %q for another program, so it was left alone.", title[a], server))
+		}
+	}
+}
+
+func (s *System) purge(fail func(string, error)) {
+	files := []string{}
+	for _, name := range configData {
+		files = append(files, filepath.Join(s.Config, name))
+	}
+	// The daemon notes its socket in the lock file. It may lie in the runtime
+	// folder of another session than ours.
+	var folder string
+	if b, err := os.ReadFile(filepath.Join(s.State, "daemon.lock")); err == nil {
+		if sock := string(b); filepath.IsAbs(sock) && filepath.Base(sock) == "ygg.sock" {
+			files, folder = append(files, sock), filepath.Dir(sock)
+		}
+	}
+	for _, name := range stateData {
+		files = append(files, filepath.Join(s.State, filepath.FromSlash(name)))
+	}
+	for _, path := range files {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			fail(path, err)
+		}
+	}
+	if folder != "" {
+		removeFolder(folder)
+	}
+	removeFolder(filepath.Join(s.State, "run"))
+}
+
+// Installed names the browsers and agents that were set up, and what is wrong
+// with that now.
+func (s *System) Installed() (names, troubles []string, err error) {
 	r, err := s.load()
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, b := range r.Browsers {
-		browsers = append(browsers, title[b])
+		names = append(names, title[b])
 	}
 	for _, a := range r.Agents {
-		agents = append(agents, title[a.Name])
+		if name := title[a.Name]; !slices.Contains(names, name) {
+			names = append(names, name)
+		}
 	}
-	return browsers, agents, nil
+	programs := []string{r.Program}
+	for _, a := range r.Agents {
+		programs = append(programs, a.Program)
+	}
+	slices.Sort(programs)
+	for _, p := range slices.Compact(programs) {
+		if p == "" {
+			continue
+		}
+		if i, err := os.Stat(p); err != nil || i.IsDir() {
+			troubles = append(troubles, fmt.Sprintf("The browsers or agents look for ygg at %s, where it no longer is.", p))
+		} else if this, err := os.Stat(s.Program); err == nil && !os.SameFile(i, this) {
+			troubles = append(troubles, fmt.Sprintf("The browsers or agents use another ygg, at %s.", p))
+		}
+	}
+	for _, f := range r.Files {
+		if b, err := os.ReadFile(f.Path); err != nil || !slices.Contains(f.SHA256, hash(b)) {
+			troubles = append(troubles, f.Path+" is missing or was changed.")
+		}
+	}
+	return names, troubles, nil
 }

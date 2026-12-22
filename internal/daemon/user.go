@@ -34,7 +34,7 @@ func (s *server) secrets(ctx context.Context, agent string, req proto.SecretsReq
 		if err == site.ErrNotHTTPS {
 			return res, proto.NewError(proto.NotHTTPS)
 		}
-		if err != nil {
+		if err != nil || !page.Known() { // it may be a key, so it is not written down
 			return res, proto.NewError(proto.BadRequest)
 		}
 		if ref.Field == "" {
@@ -290,7 +290,7 @@ func (s *server) addCode(ctx context.Context, m proto.AddCode) error {
 	defer m.OTPAuth.Wipe()
 	page, err := site.Named(m.URL)
 	otp := string(m.OTPAuth.Reveal())
-	if err != nil || !strings.HasPrefix(otp, "otpauth://totp/") && !strings.HasPrefix(otp, "steam://") {
+	if err != nil || !page.Known() || !strings.HasPrefix(otp, "otpauth://totp/") && !strings.HasPrefix(otp, "steam://") {
 		return proto.NewError(proto.BadRequest)
 	}
 	es, err := s.find(ctx, page, m.Account)

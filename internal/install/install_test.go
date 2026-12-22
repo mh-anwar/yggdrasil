@@ -81,6 +81,7 @@ type computer struct {
 	calls    []string // command lines of the agents
 	said     []string
 	programs map[string]bool
+	stopped  int
 }
 
 func newComputer(t *testing.T, system string) *computer {
@@ -109,6 +110,7 @@ func newComputer(t *testing.T, system string) *computer {
 		},
 		Command: c.agent,
 		Say:     func(s string) { c.said = append(c.said, s) },
+		Stop:    func(context.Context) error { c.stopped++; return nil },
 	}
 	for _, d := range []string{".config", ".local/state", "Library/Application Support", "AppData/Local", "AppData/Roaming"} {
 		os.MkdirAll(filepath.Join(home, filepath.FromSlash(d)), 0o755)
@@ -118,13 +120,33 @@ func newComputer(t *testing.T, system string) *computer {
 
 // agent plays claude and codex, with their settings in the files the real ones
 // use. The formats were taken from claude 2 and codex 0.177.
-func (c *computer) agent(_ context.Context, exe string, args ...string) ([]byte, error) {
+func (c *computer) agent(_ context.Context, env []string, exe string, args ...string) ([]byte, error) {
 	name := filepath.Base(exe)
 	c.calls = append(c.calls, name+" "+strings.Join(args, " "))
+	variable, home, _ := strings.Cut(env[0], "=")
+	if len(env) != 1 || variable != map[string]string{"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}[name] {
+		c.t.Errorf("%s got %q", name, env)
+	}
 	verb := args[1]
 	args = slices.DeleteFunc(slices.Clone(args[2:]), func(a string) bool { return a == "--scope" || a == "user" })
+	var line []string
+	vars := map[string]string{}
+	if verb == "add" {
+		i := slices.Index(args, "--")
+		line = args[i+1:]
+		for j := 1; j < i; j += 2 {
+			if args[j] != "--env" {
+				c.t.Errorf("%q", args)
+			}
+			k, v, _ := strings.Cut(args[j+1], "=")
+			vars[k] = v
+		}
+	}
 	if name == "claude" {
 		path := filepath.Join(c.Home, ".claude.json")
+		if home != "" {
+			path = filepath.Join(home, ".claude.json")
+		}
 		all := map[string]any{}
 		if b, err := os.ReadFile(path); err == nil {
 			json.Unmarshal(b, &all)
@@ -139,7 +161,7 @@ func (c *computer) agent(_ context.Context, exe string, args ...string) ([]byte,
 			if exists {
 				return nil, errors.New("MCP server yggdrasil already exists in user config")
 			}
-			servers[args[0]] = map[string]any{"type": "stdio", "command": args[2], "args": args[3:], "env": map[string]any{}}
+			servers[args[0]] = map[string]any{"type": "stdio", "command": line[0], "args": line[1:], "env": vars}
 		case "remove":
 			if !exists {
 				return nil, errors.New("no such server")
@@ -151,6 +173,9 @@ func (c *computer) agent(_ context.Context, exe string, args ...string) ([]byte,
 		return nil, os.WriteFile(path, b, 0o600)
 	}
 	path := filepath.Join(c.Home, ".codex", "config.toml")
+	if home != "" {
+		path = filepath.Join(home, "config.toml")
+	}
 	const header = "[mcp_servers.yggdrasil]\n"
 	b, _ := os.ReadFile(path)
 	before, mine, exists := strings.Cut(string(b), header)
@@ -160,6 +185,7 @@ func (c *computer) agent(_ context.Context, exe string, args ...string) ([]byte,
 			return []byte("[]"), nil
 		}
 		var command, argv string
+		vars := "null"
 		for _, l := range strings.Split(mine, "\n") {
 			if v, ok := strings.CutPrefix(l, "command = "); ok {
 				command = v
@@ -167,12 +193,20 @@ func (c *computer) agent(_ context.Context, exe string, args ...string) ([]byte,
 			if v, ok := strings.CutPrefix(l, "args = "); ok {
 				argv = v
 			}
+			if v, ok := strings.CutPrefix(l, "env = "); ok {
+				vars = v
+			}
 		}
-		return fmt.Appendf(nil, `[{"name":"yggdrasil","transport":{"type":"stdio","command":%s,"args":%s}}]`, command, argv), nil
+		return fmt.Appendf(nil, `[{"name":"yggdrasil","transport":{"type":"stdio","command":%s,"args":%s,"env":%s}}]`, command, argv, vars), nil
 	case "add":
-		argv, _ := json.Marshal(args[3:])
+		argv, _ := json.Marshal(line[1:])
+		tail := ""
+		if len(vars) > 0 {
+			b, _ := json.Marshal(vars) // the real one writes a table; the reading side sees the same
+			tail = "env = " + string(b) + "\n"
+		}
 		os.MkdirAll(filepath.Dir(path), 0o755)
-		return nil, os.WriteFile(path, fmt.Appendf(b, "%scommand = %q\nargs = %s\n", header, args[2], argv), 0o600)
+		return nil, os.WriteFile(path, fmt.Appendf(b, "%scommand = %q\nargs = %s\n%s", header, line[0], argv, tail), 0o600)
 	}
 	return nil, os.WriteFile(path, []byte(before), 0o600)
 }
@@ -311,9 +345,9 @@ func TestEverythingAtOnce(t *testing.T) {
 
 			c.mustInstall(Options{})
 			installed := c.tree()
-			browsers, agents, err := c.Installed()
-			if len(browsers) != len(Browsers) || len(agents) != 2 || err != nil {
-				t.Error(browsers, agents, err)
+			names, troubles, err := c.Installed()
+			if len(names) != len(Browsers)+2 || len(troubles) != 1 || err != nil { // there is no /opt/ygg/ygg
+				t.Error(names, troubles, err)
 			}
 			toml, _ := os.ReadFile(filepath.Join(c.Home, ".codex", "config.toml"))
 			if want := "[mcp_servers.yggdrasil]\ntool_timeout_sec = 300\ncommand = \"/opt/ygg/ygg\"\nargs = [\"mcp\",\"--agent\",\"codex\"]\n"; string(toml) != want {
@@ -470,7 +504,7 @@ func TestFailuresAreKeptForAnotherTry(t *testing.T) {
 	c.programs["claude"] = true
 	c.mustInstall(Options{Browsers: []string{"firefox"}})
 	works := c.Command
-	c.Command = func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("broken") }
+	c.Command = func(context.Context, []string, string, ...string) ([]byte, error) { return nil, errors.New("broken") }
 	if err := c.Uninstall(context.Background(), false); !errors.Is(err, ErrPartly) {
 		t.Fatal(err)
 	}
@@ -562,7 +596,7 @@ func TestDotfileLinkStaysALink(t *testing.T) {
 // The real codex with an empty settings folder of its own.
 func TestRealCodex(t *testing.T) {
 	if _, err := exec.LookPath("codex"); err != nil {
-		t.Skip("codex is not installed")
+		t.Skip("NOT TESTED: the real codex is not installed here")
 	}
 	c := newComputer(t, "linux")
 	home := filepath.Join(c.Home, ".codex")
@@ -577,7 +611,7 @@ func TestRealCodex(t *testing.T) {
 	o := Options{Browsers: []string{}, Agents: []string{"codex"}}
 	c.mustInstall(o)
 	c.mustInstall(o)
-	out, err := command(context.Background(), "codex", "mcp", "get", "yggdrasil", "--json")
+	out, err := command(context.Background(), nil, "codex", "mcp", "get", "yggdrasil", "--json")
 	var got struct {
 		Transport struct {
 			Command string
@@ -595,5 +629,215 @@ func TestRealCodex(t *testing.T) {
 	b, _ := os.ReadFile(config)
 	if strings.TrimSpace(string(b)) != strings.TrimSpace(user) {
 		t.Errorf("left: %s", b)
+	}
+}
+
+// What install finds in the environment has to reach the ygg an agent starts:
+// Codex passes on only a few variables.
+func TestAgentsCarryOurFolders(t *testing.T) {
+	c := newComputer(t, "linux")
+	c.programs = map[string]bool{"claude": true, "codex": true}
+	c.env["XDG_CONFIG_HOME"], c.env["XDG_RUNTIME_DIR"] = c.Home+"/conf", c.Home+"/run"
+	o := Options{Browsers: []string{}}
+	has := func(want map[string]string) {
+		t.Helper()
+		for _, a := range Agents {
+			e, err := c.registered(context.Background(), a, "", "/fake/"+a)
+			if err != nil || !maps.Equal(e.Env, want) {
+				t.Errorf("%s: %+v %v, want %v", a, e, err, want)
+			}
+		}
+	}
+	c.mustInstall(o)
+	has(map[string]string{"XDG_CONFIG_HOME": c.Home + "/conf", "XDG_RUNTIME_DIR": c.Home + "/run"})
+	installed := c.tree()
+	c.mustInstall(o)
+	same(t, "second install", installed, c.tree())
+	delete(c.env, "XDG_RUNTIME_DIR") // as over ssh
+	c.mustInstall(o)
+	same(t, "install without a session", installed, c.tree())
+	c.env["XDG_CONFIG_HOME"], c.env["XDG_STATE_HOME"] = "", c.Home+"/state"
+	c.mustInstall(o)
+	has(map[string]string{"XDG_STATE_HOME": c.Home + "/state"})
+}
+
+func TestLostRecord(t *testing.T) {
+	for system := range manifests {
+		t.Run(system, func(t *testing.T) {
+			c := newComputer(t, system)
+			c.programs = map[string]bool{"claude": true, "codex": true}
+			lose := func() { os.Remove(filepath.Join(c.State, recordFile)) }
+			o := Options{Browsers: Browsers}
+			c.mustInstall(o)
+			lose()
+			if err := c.Uninstall(context.Background(), false); err != nil {
+				t.Fatal(err)
+			}
+			for p, v := range c.tree() {
+				if strings.Contains(v, "/opt/ygg/ygg") || strings.HasSuffix(p, ManifestFile) || strings.HasSuffix(p, "yggdrasil_host") {
+					t.Errorf("left: %s %s", p, v)
+				}
+			}
+			// Another installation is named, not removed, and not passed over.
+			c.mustInstall(o)
+			lose()
+			c.Program = "/other/ygg"
+			before := c.tree()
+			c.said = nil
+			if err := c.Uninstall(context.Background(), false); err != nil {
+				t.Fatal(err)
+			}
+			same(t, "uninstall of another ygg", before, c.tree())
+			if said := strings.Join(c.said, "\n"); strings.Count(said, "left alone") < 4 || strings.Count(said, "chromium/yggdrasil_host") > 1 || strings.Contains(said, "no longer") {
+				t.Error(said)
+			}
+			// Installing again takes what is ours back into the record.
+			c.Program = "/opt/ygg/ygg"
+			c.mustInstall(o)
+			if r, _ := c.load(); len(r.Files) == 0 || len(r.Agents) != 2 {
+				t.Errorf("%+v", r)
+			}
+		})
+	}
+}
+
+func TestOtherSettingsFolders(t *testing.T) {
+	c := newComputer(t, "linux")
+	c.programs = map[string]bool{"claude": true, "codex": true}
+	o := Options{Browsers: []string{}}
+	c.mustInstall(o)
+	c.env["CLAUDE_CONFIG_DIR"], c.env["CODEX_HOME"] = c.Home+"/c2", c.Home+"/x2"
+	os.Mkdir(c.Home+"/c2", 0o700)
+	os.Mkdir(c.Home+"/x2", 0o700)
+	c.mustInstall(o)
+	delete(c.env, "CLAUDE_CONFIG_DIR") // uninstall runs in another shell
+	delete(c.env, "CODEX_HOME")
+	if err := c.Uninstall(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	for p, v := range c.tree() {
+		if strings.Contains(v, "/opt/ygg/ygg") {
+			t.Errorf("left: %s %s", p, v)
+		}
+	}
+}
+
+func TestLinksOfTheUserStay(t *testing.T) {
+	c := newComputer(t, "linux")
+	c.mustInstall(Options{Browsers: []string{"firefox"}, Agents: []string{}})
+	mozilla, moved := filepath.Join(c.Home, ".mozilla"), filepath.Join(c.Home, "elsewhere")
+	os.Rename(mozilla, moved) // the user now keeps it elsewhere
+	os.Symlink(moved, mozilla)
+	if err := c.Uninstall(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if i, err := os.Lstat(mozilla); err != nil || i.Mode()&fs.ModeSymlink == 0 {
+		t.Error("the link was deleted")
+	}
+	if _, err := os.Lstat(filepath.Join(moved, "native-messaging-hosts", ManifestFile)); err == nil {
+		t.Error("our manifest is still there")
+	}
+
+	// A link that leads nowhere is not taken for a missing folder.
+	c = newComputer(t, "linux")
+	link := filepath.Join(c.Home, ".mozilla")
+	os.Symlink(filepath.Join(c.Home, "nowhere"), link)
+	if err := c.install(Options{Browsers: []string{"firefox"}, Agents: []string{}}); !errors.Is(err, ErrPartly) {
+		t.Error(err)
+	}
+	c.Uninstall(context.Background(), true)
+	if _, err := os.Lstat(link); err != nil {
+		t.Error("the link was deleted")
+	}
+}
+
+func TestPurgeFollowsTheLockFile(t *testing.T) {
+	c := newComputer(t, "linux")
+	c.mustInstall(Options{Browsers: []string{"firefox"}, Agents: []string{}})
+	folder := filepath.Join(c.Home, "run", "yggdrasil")
+	os.MkdirAll(folder, 0o700)
+	os.WriteFile(filepath.Join(folder, "ygg.sock"), nil, 0o600)
+	os.WriteFile(filepath.Join(c.State, "daemon.lock"), []byte(filepath.Join(folder, "ygg.sock")), 0o600)
+	c.Stop = func(context.Context) error { return errors.New("busy") }
+	if err := c.Uninstall(context.Background(), true); !errors.Is(err, ErrPartly) || !isDir(folder) {
+		t.Error("purged beside a running daemon", err)
+	}
+	c.Stop = func(context.Context) error {
+		if _, err := os.Lstat(filepath.Join(c.Home, ".mozilla", "native-messaging-hosts", ManifestFile)); err == nil {
+			t.Error("a browser can still start another daemon")
+		}
+		return nil
+	}
+	if err := c.Uninstall(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if isDir(folder) || isDir(c.State) || !isDir(filepath.Dir(folder)) {
+		t.Errorf("%v", c.tree())
+	}
+	// The lock file cannot name anything else.
+	os.MkdirAll(c.State, 0o700)
+	precious := filepath.Join(c.Home, "precious")
+	os.WriteFile(precious, nil, 0o600)
+	os.WriteFile(filepath.Join(c.State, "daemon.lock"), []byte(precious), 0o600)
+	c.Uninstall(context.Background(), true)
+	if _, err := os.Stat(precious); err != nil {
+		t.Error("deleted")
+	}
+}
+
+func TestInlineCodexSettings(t *testing.T) {
+	c := newComputer(t, "linux")
+	c.programs["codex"] = true
+	works := c.Command
+	c.Command = func(ctx context.Context, env []string, exe string, args ...string) ([]byte, error) {
+		if args[1] == "add" { // the user writes all servers in one line
+			os.MkdirAll(filepath.Join(c.Home, ".codex"), 0o700)
+			return nil, os.WriteFile(filepath.Join(c.Home, ".codex", "config.toml"), []byte("mcp_servers = { yggdrasil = { command = \"/opt/ygg/ygg\" } }\n"), 0o600)
+		}
+		return works(ctx, env, exe, args...)
+	}
+	c.mustInstall(Options{Browsers: []string{}, Agents: []string{"codex"}})
+	if said := strings.Join(c.said, "\n"); !strings.Contains(said, "tool_timeout_sec = 300") || !strings.Contains(said, "can use Yggdrasil") {
+		t.Error(said)
+	}
+}
+
+func TestProgramPath(t *testing.T) {
+	dir := t.TempDir()
+	program, link, other := filepath.Join(dir, "v1"), filepath.Join(dir, "ygg"), filepath.Join(dir, "other")
+	os.WriteFile(program, []byte("#!/bin/sh"), 0o700)
+	os.WriteFile(other, []byte("#!/bin/sh"), 0o700)
+	os.Symlink(program, link)
+	t.Setenv("PATH", dir)
+	for arg, want := range map[string]string{"ygg": link, link: link, program: program, other: program, "gone": program, "": program} {
+		if got := asCalled(program, arg); got != want {
+			t.Errorf("%q: %s, want %s", arg, got, want)
+		}
+	}
+
+	c := newComputer(t, "linux")
+	c.Program = link
+	c.mustInstall(Options{Browsers: []string{"firefox"}, Agents: []string{}})
+	if _, troubles, err := c.Installed(); err != nil || len(troubles) > 0 {
+		t.Error(troubles, err)
+	}
+	c.Program = other
+	if _, troubles, _ := c.Installed(); len(troubles) != 1 || !strings.Contains(troubles[0], "another ygg") {
+		t.Error(troubles)
+	}
+	os.Remove(link)
+	if _, troubles, _ := c.Installed(); len(troubles) != 1 || !strings.Contains(troubles[0], "no longer is") {
+		t.Error(troubles)
+	}
+	c.Program = "/opt/\xff/ygg"
+	if err := c.install(Options{}); err == nil || !strings.Contains(err.Error(), "UTF-8") {
+		t.Error(err)
+	}
+	c.Temp = []string{filepath.Join(c.Home, "tmp")}
+	os.Mkdir(c.Temp[0], 0o700)
+	c.Program = filepath.Join(c.Temp[0], "ygg")
+	os.Symlink(other, c.Program)
+	if !c.inTemp() {
+		t.Error("a link in a temporary folder is accepted")
 	}
 }

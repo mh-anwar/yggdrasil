@@ -89,7 +89,7 @@ func parseLink(text string) (Code, error) {
 	switch strings.ToLower(u.Host) {
 	case "hotp":
 		return Code{}, ErrCounter
-	case "totp":
+	case "totp", "steam":
 	default:
 		return Code{}, ErrFormat
 	}
@@ -99,7 +99,7 @@ func parseLink(text string) (Code, error) {
 		return Code{}, err
 	}
 	c.Issuer, c.Name = label(strings.TrimPrefix(u.Path, "/"), q.Get("issuer"))
-	if strings.EqualFold(q.Get("encoder"), "steam") {
+	if strings.EqualFold(u.Host, "steam") || strings.EqualFold(q.Get("encoder"), "steam") || strings.EqualFold(c.Issuer, "Steam") && q.Get("digits") == "5" {
 		s := steam(c.Key)
 		s.Name = c.Name
 		return s, nil

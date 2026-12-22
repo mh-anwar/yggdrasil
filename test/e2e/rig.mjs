@@ -19,16 +19,30 @@ export const SECRETS = {
 export class Rig {
   constructor() {
     this.T = fs.mkdtempSync(path.join(os.tmpdir(), 'ye-')); // short: the path of a socket has 108 bytes at most
-    this.home = `${this.T}/home`; this.trace = `${this.T}/trace`;
-    for (const d of ['home/.config/chromium', 'home/.mozilla/firefox', 'tmp', 'run', 'trace']) fs.mkdirSync(`${this.T}/${d}`, { recursive: true, mode: 0o700 });
+    // Whatever goes wrong in a test, it must not end at the KeePassXC of whoever runs it.
+    const real = `/run/user/${process.getuid()}`;
+    for (const d of ['app/org.keepassxc.KeePassXC/', '']) if (fs.existsSync(`${real}/${d}org.keepassxc.KeePassXC.BrowserServer`)) throw new Error(`a real KeePassXC is open here (${real}); close it, or run this as another user`);
+    this.home = `${this.T}/home`; this.trace = `${this.T}/trace`; this.config = `${this.T}/conf`;
+    for (const d of ['conf/chromium', 'home/.mozilla/firefox', 'tmp', 'run', 'trace', 'agents']) fs.mkdirSync(`${this.T}/${d}`, { recursive: true, mode: 0o700 });
     // ygg refuses to be installed from a temporary folder, so it lies in the repository.
     this.bin = fs.mkdtempSync(path.join(ROOT, 'packaging/build/e2e-'));
     this.ygg = `${this.bin}/ygg`;
     fs.copyFileSync(path.join(ROOT, 'packaging/build/ygg'), this.ygg); fs.chmodSync(this.ygg, 0o755);
-    this.procs = []; this.said = ''; this.browsers = [];
-    // Only system programs, so that no agent of the user is found.
-    this.env = { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', USER: 'yggtest', HOME: this.home, TMPDIR: `${this.T}/tmp`, XDG_RUNTIME_DIR: `${this.T}/run`,
+    this.procs = []; this.traces = 0; this.said = ''; this.browsers = [];
+    // Only system programs and a fake codex, so that no agent of the user is found.
+    this.env = { PATH: `${this.T}/agents:/usr/bin:/bin`, XDG_CONFIG_HOME: this.config, XDG_STATE_HOME: `${this.T}/state`, LANG: 'C.UTF-8', USER: 'yggtest', HOME: this.home, TMPDIR: `${this.T}/tmp`, XDG_RUNTIME_DIR: `${this.T}/run`,
       I3SOCK: `${this.T}/i3.sock`, NO_AT_BRIDGE: '1', QT_QPA_PLATFORM: 'xcb', DBUS_SESSION_BUS_ADDRESS: `unix:path=${this.T}/run/bus` };
+    fs.writeFileSync(`${this.T}/agents/codex`, `#!${process.execPath}
+const fs = require('fs'), file = ${JSON.stringify(`${this.T}/codex.json`)}, [, verb, ...args] = process.argv.slice(2);
+const list = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file)) : [];
+if (verb === 'list') console.log(JSON.stringify(list));
+if (verb === 'remove') fs.rmSync(file);
+if (verb === 'add') {
+  const i = args.indexOf('--'), env = {};
+  for (let j = 1; j < i; j += 2) { const [k, ...v] = args[j + 1].split('='); env[k] = v.join('='); }
+  fs.writeFileSync(file, JSON.stringify([{ name: args[0], transport: { type: 'stdio', command: args[i + 1], args: args.slice(i + 2), env } }]));
+}
+`, { mode: 0o755 });
     process.on('exit', () => this.kill('SIGKILL'));
   }
 
@@ -44,12 +58,10 @@ export class Rig {
   i3(...a) { return this.sh('i3-msg', '-s', `${this.T}/i3.sock`, ...a); }
 
   async desktop() {
-    // Xvfb picks a free number itself and says which.
-    const x = spawn('Xvfb', ['-displayfd', '3', '-screen', '0', '1600x1000x24', '-nolisten', 'tcp'], { env: this.env, stdio: ['ignore', 'ignore', 'ignore', 'pipe'], detached: true });
-    this.procs.push(x);
-    const number = await new Promise((ok, bad) => { x.stdio[3].once('data', d => ok(String(d).trim())); x.once('exit', () => bad(new Error('Xvfb did not start'))); });
-    if (!/^\d+$/.test(number) || number === '0') throw new Error('unexpected display ' + number);
-    this.env.DISPLAY = ':' + number;
+    // Never :0, which is somebody's screen. If the number is taken, Xvfb ends and the wait below fails.
+    this.env.DISPLAY = ':' + (100 + process.pid % 900);
+    const x = this.start('Xvfb', [this.env.DISPLAY, '-screen', '0', '1600x1000x24', '-nolisten', 'tcp']);
+    await until('Xvfb', () => { if (x.exitCode !== null) throw new Error('Xvfb did not start'); return this.sh('xdotool', 'getdisplaygeometry'); });
     this.start('dbus-daemon', ['--session', '--nofork', '--address=' + this.env.DBUS_SESSION_BUS_ADDRESS]);
     fs.writeFileSync(`${this.T}/i3.conf`, `font pango:monospace 8\nipc-socket ${this.T}/i3.sock\nfocus_follows_mouse no\nfocus_on_window_activation focus\nfor_window [class="KeePassXC"] floating enable\n`);
     this.start('i3', ['-c', `${this.T}/i3.conf`], { I3SOCK: '' });
@@ -73,15 +85,19 @@ export class Rig {
   lockKeepassxc() { this.sh('gdbus', 'call', '--session', '--dest', 'org.keepassxc.KeePassXC.MainWindow', '--object-path', '/keepassxc', '--method', 'org.keepassxc.KeePassXC.MainWindow.lockAllDatabases'); }
 
   // --- ygg
-  /** From here on every ygg process writes down its network calls. strace -D stays out of the way: ygg keeps its id. */
+  /** Every ygg process writes down its network calls. strace -D stays out of the way: ygg keeps its id. */
+  strace(program, args) { return ['-D', '-f', '-qq', '-o', `${this.trace}/${++this.traces}`, '-e', 'trace=network', '-e', 'signal=none', '--', program, ...args]; }
+  /** Browsers and agents start ygg themselves, so after the installation a script that does the same takes its place. */
   traceYgg() {
+    this.swapped = true;
     fs.renameSync(this.ygg, this.ygg + '.real');
-    fs.writeFileSync(this.ygg, `#!/bin/sh\nexec strace -D -f -qq -o '${this.trace}/'$$ -e trace=network -e signal=none -- "$0.real" "$@"\n`, { mode: 0o755 });
+    fs.writeFileSync(this.ygg, `#!/bin/sh\nexec strace -D -f -qq -o '${this.trace}/p'$$ -e trace=network -e signal=none -- "$0.real" "$@"\n`, { mode: 0o755 });
   }
   /** Runs one command to its end: {code, out}. */
   run(args, { stdin = '', env = {} } = {}) {
     return new Promise(ok => {
-      const p = spawn(this.ygg, args, { env: { ...this.env, ...env }, cwd: this.home, stdio: 'pipe' });
+      const [cmd, argv] = this.swapped ? [this.ygg, args] : ['strace', this.strace(this.ygg, args)];
+      const p = spawn(cmd, argv, { env: { ...this.env, ...env }, cwd: this.home, stdio: 'pipe' });
       let out = '';
       for (const s of [p.stdout, p.stderr]) s.setEncoding('utf8').on('data', d => { out += d; this.said += d; });
       p.on('exit', code => setTimeout(() => ok({ code, out }), 50)); // a daemon it started may keep the pipes open
@@ -89,8 +105,14 @@ export class Rig {
     });
   }
   /** An agent: one ygg mcp process. */
-  agent(name) {
-    const p = spawn(this.ygg, ['mcp', '--agent', name], { env: this.env, cwd: this.home, stdio: 'pipe', detached: true });
+  agent(name) { return this.mcp(this.ygg, ['mcp', '--agent', name], this.env); }
+  /** Started the way Codex does it: its few variables, and what ygg install has put into its settings. */
+  codex() {
+    const [{ transport: t }] = JSON.parse(fs.readFileSync(`${this.T}/codex.json`));
+    return this.mcp(t.command, t.args, { HOME: this.home, PATH: this.env.PATH, LANG: this.env.LANG, USER: this.env.USER, ...t.env });
+  }
+  mcp(command, args, env) {
+    const p = spawn(command, args, { env, cwd: this.home, stdio: 'pipe', detached: true });
     this.procs.push(p);
     let buf = '', n = 0; const waiting = new Map();
     p.stderr.on('data', d => { this.said += d; });
@@ -128,14 +150,14 @@ class RealBrowser extends Browser {
     this.daemon = { seen: [{ type: 'hello' }] }; // the harness waits for its fake daemon, which nobody calls here
   }
   spawn(cmd, args, extra) {
-    const { home, env } = this.rig, ff = this.kind === 'firefox';
+    const { home, env, config } = this.rig, ff = this.kind === 'firefox';
     const from = ff ? `${this.dir}/home/.mozilla/native-messaging-hosts` : `${this.dir}/profile/NativeMessagingHosts`;
-    const to = ff ? `${home}/.mozilla/native-messaging-hosts` : `${home}/.config/chromium/NativeMessagingHosts`;
+    const to = ff ? `${home}/.mozilla/native-messaging-hosts` : `${config}/chromium/NativeMessagingHosts`;
     fs.copyFileSync(`${from}/yggdrasil_test_helper.json`, `${to}/yggdrasil_test_helper.json`);
     if (!ff) { // the normal place, where ygg install has put its manifest
       fs.rmSync(`${this.dir}/profile`, { recursive: true });
-      fs.symlinkSync(`${home}/.config/chromium`, `${this.dir}/profile`);
-      args = args.map(a => a.startsWith('--user-data-dir=') ? `--user-data-dir=${home}/.config/chromium` : a);
+      fs.symlinkSync(`${config}/chromium`, `${this.dir}/profile`);
+      args = args.map(a => a.startsWith('--user-data-dir=') ? `--user-data-dir=${config}/chromium` : a);
     }
     super.spawn(cmd, args.filter(a => !a.startsWith('--headless')), { ...extra, ...env, PATH: process.env.PATH });
   }

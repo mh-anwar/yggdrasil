@@ -36,14 +36,15 @@ func guard(ctx context.Context, f func() error) error {
 		return err
 	case <-ctx.Done():
 		term.Restore(int(os.Stdin.Fd()), state)
-		fmt.Println()
+		fmt.Fprintln(os.Stderr)
 		return errStopped
 	}
 }
 
 // askHidden reads a line that does not show on the screen.
 func askHidden(ctx context.Context, prompt string) (vault.Secret, error) {
-	fmt.Print(prompt)
+	// Not on the standard output, which may go to a file.
+	fmt.Fprint(os.Stderr, prompt)
 	var b []byte
 	err := guard(ctx, func() (err error) {
 		b, err = term.ReadPassword(int(os.Stdin.Fd()))
@@ -52,7 +53,7 @@ func askHidden(ctx context.Context, prompt string) (vault.Secret, error) {
 	if errors.Is(err, errStopped) {
 		return vault.Secret{}, err
 	}
-	fmt.Println()
+	fmt.Fprintln(os.Stderr)
 	if err == io.EOF {
 		return vault.Secret{}, errNothing
 	}

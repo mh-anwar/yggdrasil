@@ -9,10 +9,12 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mh-anwar/yggdrasil/internal/client"
 	"github.com/mh-anwar/yggdrasil/internal/otpimport"
 	"github.com/mh-anwar/yggdrasil/internal/proto"
+	"github.com/mh-anwar/yggdrasil/internal/site"
 )
 
 const addCodeHelp = `
@@ -48,7 +50,10 @@ func addCodeCmd(ctx context.Context, _ *command, args []string) error {
 	if len(others) != 1 || others[0] == "" {
 		return usageError{"Say which site the code is for, such as github.com."}
 	}
-	site := others[0]
+	address := others[0]
+	if page, err := site.Named(address); err == nil && !page.Known() || err == site.ErrInvalid {
+		return usageError{"That is not a site, such as github.com. If it was the setup key: ygg asks for it later."}
+	}
 	if !atTerminal() {
 		return errors.New("This shows or takes a secret, so it only works in a terminal where you type yourself, without redirecting input or output.")
 	}
@@ -60,10 +65,10 @@ func addCodeCmd(ctx context.Context, _ *command, args []string) error {
 		if err != nil {
 			return fmt.Errorf("The picture could not be opened: %s", clean(picture))
 		}
-		text, err = otpimport.ReadQR(f)
+		text, err = readQR(ctx, f)
 		f.Close()
 		if err != nil {
-			return sentence(err)
+			return err
 		}
 	} else {
 		s, err := askHidden(ctx, "Paste the setup key or the otpauth:// link (not shown): ")
@@ -105,7 +110,7 @@ func addCodeCmd(ctx context.Context, _ *command, args []string) error {
 		return err
 	}
 	defer c.Close()
-	err = storeCode(ctx, c, site, account, code)
+	err = storeCode(ctx, c, address, account, code)
 	var e *proto.Error
 	if errors.As(err, &e) && e.Code == proto.AmbiguousAccount && len(e.Accounts) > 0 {
 		var lines []string
@@ -116,7 +121,7 @@ func addCodeCmd(ctx context.Context, _ *command, args []string) error {
 		if err2 != nil {
 			return err2
 		}
-		err = storeCode(ctx, c, site, e.Accounts[n].ID, code)
+		err = storeCode(ctx, c, address, e.Accounts[n].ID, code)
 	}
 	switch {
 	case err == nil:
@@ -135,6 +140,33 @@ func addCodeCmd(ctx context.Context, _ *command, args []string) error {
 		fmt.Printf("Then delete the picture, since anyone who has it can make your codes: %s\n", clean(picture))
 	}
 	return nil
+}
+
+var pictureTime = 10 * time.Second // a variable for the test
+
+// readQR gives up after a while: a picture can be made so that looking for a
+// code in it takes hours.
+func readQR(ctx context.Context, f io.ReadSeeker) (string, error) {
+	type result struct {
+		text string
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		text, err := otpimport.ReadQR(f)
+		done <- result{text, err}
+	}()
+	select {
+	case r := <-done:
+		if r.err != nil {
+			return "", sentence(r.err)
+		}
+		return r.text, nil
+	case <-time.After(pictureTime):
+		return "", errors.New("Reading this picture takes too long. Cut it down to the QR code, or leave out --image and type the setup key instead.")
+	case <-ctx.Done():
+		return "", errStopped
+	}
 }
 
 func storeCode(ctx context.Context, c *client.Client, site, account string, code otpimport.Code) error {

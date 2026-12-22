@@ -1,11 +1,14 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mh-anwar/yggdrasil/internal/proto"
 )
@@ -44,18 +47,37 @@ func TestParseRef(t *testing.T) {
 		"K=https://github.com/a#x y":    {URL: "https://github.com/a", Field: "x y"},
 		"K=mo@example.com@github.com#t": {URL: "github.com", Account: "mo@example.com", Field: "t"},
 		"K=keepassxc:01@github.com":     {URL: "github.com", Account: "keepassxc:01"},
-		"K=https://medium.example/@mo":  {URL: "https://medium.example/@mo"},
-		"K=github.com=x":                {URL: "github.com=x"},
+		"K=https://medium.com/@mo":      {URL: "https://medium.com/@mo"},
+		"K=192.168.1.5#x":               {URL: "192.168.1.5", Field: "x"},
 	} {
 		name, got, err := parseRef(in)
 		if err != nil || name != "K" || got != want {
 			t.Errorf("%s: %s %+v %v", in, name, got, err)
 		}
 	}
-	for _, in := range []string{"", "K", "K=", "=x", "K-A=x", "K=x#", "K=@x", "K=x@"} {
+	for _, in := range []string{"", "K", "K=", "=x", "K-A=x", "K=x#", "K=@x", "K=x@", "K=sk_live_0123456789abcdef", "K=ghp0123456789abcdef#x", "K=github.com=x", "K=com"} {
 		var u usageError
 		if _, _, err := parseRef(in); !errors.As(err, &u) {
 			t.Errorf("%q: %v", in, err)
+		} else if strings.Contains(err.Error(), "0123456789") {
+			t.Errorf("a key typed by mistake is repeated: %v", err)
 		}
+	}
+}
+
+type endless struct{ io.ReadSeeker }
+
+func (endless) Read([]byte) (int, error) { select {} }
+
+func TestHostilePicture(t *testing.T) {
+	pictureTime = 20 * time.Millisecond
+	if _, err := readQR(context.Background(), endless{}); err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Error(err)
+	}
+	pictureTime = time.Hour
+	ctx, stop := context.WithCancel(context.Background())
+	stop()
+	if _, err := readQR(ctx, endless{}); err != errStopped {
+		t.Error(err)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -47,7 +48,7 @@ func TestMCPProcess(t *testing.T) {
 	d := startDaemon(t, func(h proto.Hello, f proto.Frame) proto.Message {
 		switch q := f.Message.(type) {
 		case proto.SignIn:
-			if q.URL == "https://slow.example" {
+			if q.URL == "https://slow.example.com" {
 				return nil
 			}
 			e := proto.NewError(proto.AmbiguousTab)
@@ -78,14 +79,14 @@ func TestMCPProcess(t *testing.T) {
 		}
 		return l
 	}
-	if l := ask(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"sign_in","arguments":{"url":"https://a.example","choice":"x"}}}`); !strings.Contains(l, `"choice":"k3f9-42"`) || !strings.Contains(l, `"isError":true`) {
+	if l := ask(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"sign_in","arguments":{"url":"https://a.example.com","choice":"x"}}}`); !strings.Contains(l, `"choice":"k3f9-42"`) || !strings.Contains(l, `"isError":true`) {
 		t.Error(l)
 	}
-	l := ask(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run_with_secrets","arguments":{"argv":["sh","-c","echo \"$K\"; printf %s \"$K\" | base64; echo \"$K\" >&2; exit 3"],"secrets":{"K":{"url":"a.example"}}}}}`)
+	l := ask(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run_with_secrets","arguments":{"argv":["sh","-c","echo \"$K\"; printf %s \"$K\" | base64; echo \"$K\" >&2; exit 3"],"secrets":{"K":{"url":"a.example.com"}}}}}`)
 	if strings.Contains(l, key) || strings.Contains(l, base64.StdEncoding.EncodeToString([]byte(key))) || !strings.Contains(l, `"exit_code":3`) || strings.Count(l, "[redacted by yggdrasil]") != 6 {
 		t.Error(l)
 	}
-	io.WriteString(in, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"sign_in","arguments":{"url":"https://slow.example"}}}`+"\n")
+	io.WriteString(in, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"sign_in","arguments":{"url":"https://slow.example.com"}}}`+"\n")
 	for len(d.requests()) < 3 {
 		time.Sleep(time.Millisecond)
 	}
@@ -105,6 +106,29 @@ func TestMCPProcess(t *testing.T) {
 	for _, h := range d.helloed() {
 		if h.Role != proto.RoleAgent || h.Agent != "claude" {
 			t.Errorf("%+v", h)
+		}
+	}
+}
+
+func TestMCPEndsOnASignal(t *testing.T) {
+	home(t)
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM} {
+		cmd := exec.Command(ygg, "mcp")
+		in, _ := cmd.StdinPipe()
+		out, _ := cmd.StdoutPipe()
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		io.WriteString(in, `{"jsonrpc":"2.0","id":1,"method":"ping"}`+"\n")
+		bufio.NewReader(out).ReadString('\n')
+		cmd.Process.Signal(sig)
+		done := make(chan bool)
+		go func() { cmd.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			cmd.Process.Kill()
+			t.Errorf("still there after %v", sig)
 		}
 	}
 }
@@ -154,38 +178,39 @@ func TestRun(t *testing.T) {
 	d := startDaemon(t, func(h proto.Hello, f proto.Frame) proto.Message {
 		q := f.Message.(proto.SecretsRequest)
 		switch q.Secrets["K"].URL {
-		case "never.example":
+		case "never.example.com":
 			return proto.NewError(proto.DeniedByRule)
-		case "two.example":
+		case "two.example.com":
 			e := proto.NewError(proto.AmbiguousAccount)
 			e.Accounts = []proto.Account{{ID: "keepassxc:01", Account: "mo", Name: "One", Vault: "keepassxc"}, {ID: "keepassxc:02", Account: "Mo", Name: "Two", Vault: "keepassxc"}, {ID: "keepassxc:03", Account: "work", Name: "Three", Vault: "keepassxc"}}
 			return e
 		}
 		return values("K")
 	})
-	o := do(t, "from stdin", "run", "K=me@site.example#api-key", "--", "sh", "-c", `cat; echo " $K"; echo "$K" >&2; exit 7`)
+	o := do(t, "from stdin", "run", "K=me@site.example.com#api-key", "--", "sh", "-c", `cat; echo " $K"; echo "$K" >&2; exit 7`)
 	if o.code != 7 || o.out != "from stdin [redacted by yggdrasil]\n" || o.errOut != "[redacted by yggdrasil]\n" {
 		t.Errorf("%+v", o)
 	}
 	q := d.requests()[0].Message.(proto.SecretsRequest)
-	if q.Program != "sh" || q.Secrets["K"] != (proto.SecretRef{URL: "site.example", Account: "me", Field: "api-key"}) || d.helloed()[0].Agent != "terminal" {
+	sh, _ := exec.LookPath("sh")
+	if q.Program != sh+", running code typed on the spot" || q.Secrets["K"] != (proto.SecretRef{URL: "site.example.com", Account: "me", Field: "api-key"}) || d.helloed()[0].Agent != "terminal" {
 		t.Errorf("%+v %+v", q, d.helloed())
 	}
-	do(t, "", "run", "--agent", "cron", "K=site.example", "--", "true")
+	do(t, "", "run", "--agent", "cron", "K=site.example.com", "--", "true")
 	if h := d.helloed()[1]; h.Agent != "cron" || h.Role != proto.RoleAgent {
 		t.Errorf("%+v", h)
 	}
 	asked := len(d.requests())
 	for _, args := range [][]string{
-		{"K=never.example", "--", "touch", "ran"},
-		{"K=two.example", "--", "touch", "ran"},
+		{"K=never.example.com", "--", "touch", "ran"},
+		{"K=two.example.com", "--", "touch", "ran"},
 	} {
 		if o := do(t, "", append([]string{"run"}, args...)...); o.code != 125 || o.errOut == "" || o.out != "" {
 			t.Errorf("%q: %+v", args, o)
 		}
 		asked++
 	}
-	o = do(t, "", "run", "K=two.example", "--", "true")
+	o = do(t, "", "run", "K=two.example.com", "--", "true")
 	for _, want := range []string{"keepassxc:01@", "keepassxc:02@", "work@"} {
 		if !strings.Contains(o.errOut, want) {
 			t.Errorf("%s is missing in %s", want, o.errOut)
@@ -193,7 +218,7 @@ func TestRun(t *testing.T) {
 	}
 	asked++
 	for _, args := range [][]string{
-		{}, {"K=site.example"}, {"--", "touch", "ran"}, {"K=site.example", "--"}, {"K", "--", "touch", "ran"}, {"1K=site.example", "--", "touch", "ran"},
+		{}, {"K=site.example.com"}, {"--", "touch", "ran"}, {"K=site.example.com", "--"}, {"K", "--", "touch", "ran"}, {"1K=site.example.com", "--", "touch", "ran"},
 		{"K=", "--", "touch", "ran"}, {"K=a#", "--", "touch", "ran"}, {"K=@a", "--", "touch", "ran"}, {"K=a", "K=b", "--", "touch", "ran"},
 		{"--agent", "No Good", "K=a", "--", "touch", "ran"}, {"--what", "K=a", "--", "touch", "ran"},
 	} {
@@ -286,7 +311,7 @@ func TestHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := filepath.Join(dir, "ygg", "history.jsonl")
-	write(t, file, string(b)+`{"v":1,"time":"2026-01-01T00:05:00.000Z","agent":"claude","use":"sign_in","site":"a.example","entry":"\u001b[2Jx\ny","outcome":"no_entry"}
+	write(t, file, string(b)+`{"v":1,"time":"2026-01-01T00:05:00.000Z","agent":"claude","use":"sign_in","site":"a.example.com","entry":"\u001b[2Jx\ny","outcome":"no_entry"}
 {"v":1,"time":"2026-01-01T00:06:00.000Z","use":"pair","vault":"keepassxc","outcome":"paired"}
 {"v":1,"time":"2026-01-01T00:07:00.000Z","use":"rules","outcome":"changed","via":"file"}
 {broken
@@ -302,7 +327,7 @@ func TestHistory(t *testing.T) {
 		"claude     run curl with API_TOKEN from api.example.com as svc (Example API): allowed, you were asked",
 		"you        rules: allow claude on github.com (sign_in): changed",
 		"you        authenticator code for github.com (GitHub): stored",
-		"claude     sign in to a.example (\uFFFD[2Jx y): no entry",
+		"claude     sign in to a.example.com (\uFFFD[2Jx y): no entry",
 		"you        pair keepassxc: connected",
 		"someone    rules file: changed",
 		"(a line that cannot be read)",
@@ -318,7 +343,7 @@ func TestHistory(t *testing.T) {
 			t.Errorf("%q: %+v", args, o)
 		}
 	}
-	p := atTerminal(t, "history", "--clear")
+	p := atTerminal(t, ygg, "history", "--clear")
 	p.waitFor("Type yes")
 	p.types("no\n")
 	if p.end() != 1 {
@@ -327,7 +352,7 @@ func TestHistory(t *testing.T) {
 	if _, err := os.Stat(file); err != nil {
 		t.Fatal("the history was deleted")
 	}
-	p = atTerminal(t, "history", "--clear")
+	p = atTerminal(t, ygg, "history", "--clear")
 	p.waitFor("Type yes")
 	p.types("yes\n")
 	if p.end() != 0 {
@@ -346,12 +371,23 @@ func TestUnlock(t *testing.T) {
 		}
 		return result(nil)
 	})
-	p := atTerminal(t, "unlock", "bitwarden")
+	p := atTerminal(t, ygg, "unlock", "bitwarden")
 	p.waitFor("not shown")
 	time.Sleep(50 * time.Millisecond) // until echo is off
 	p.types("test master password\n")
 	if p.end() != 0 || strings.Contains(p.screen(), "test master") {
 		t.Error(p.screen())
+	}
+	// The output may go elsewhere; what counts is who types.
+	p = atTerminal(t, "sh", "-c", `"$0" unlock bitwarden | cat >out`, ygg)
+	p.waitFor("not shown")
+	time.Sleep(50 * time.Millisecond)
+	p.types("test master password\n")
+	if p.end() != 0 || strings.Contains(p.screen(), "test master") {
+		t.Error(p.screen())
+	}
+	if b, _ := os.ReadFile(filepath.Join(os.Getenv("HOME"), "out")); !strings.Contains(string(b), "Unlocked") {
+		t.Errorf("%s", b)
 	}
 	if o := do(t, "test master password\n", "unlock", "bitwarden"); o.code != 0 {
 		t.Errorf("%+v", o)
@@ -384,15 +420,15 @@ func TestAddCode(t *testing.T) {
 	d := startDaemon(t, func(_ proto.Hello, f proto.Frame) proto.Message {
 		q := f.Message.(proto.AddCode)
 		switch {
-		case q.URL == "two.example" && q.Account == "":
+		case q.URL == "two.example.com" && q.Account == "":
 			e := proto.NewError(proto.AmbiguousAccount)
 			e.Accounts = []proto.Account{{ID: "bitwarden:01", Account: "mo", Name: "One", Vault: "bitwarden"}, {ID: "bitwarden:02", Account: "mo", Name: "Two", Vault: "bitwarden"}}
 			return e
-		case q.URL == "keepass.example":
+		case q.URL == "keepass.example.com":
 			e := proto.NewError(proto.ManualStep)
 			e.Vault, e.Name = "keepassxc", "GitHub"
 			return e
-		case q.URL == "onepassword.example":
+		case q.URL == "onepassword.example.com":
 			e := proto.NewError(proto.ManualStep)
 			e.Vault, e.Name = "1password", "GitHub"
 			return e
@@ -400,7 +436,7 @@ func TestAddCode(t *testing.T) {
 		return result(nil)
 	})
 	enter := func(site, text string) *person {
-		p := atTerminal(t, "add-code", site)
+		p := atTerminal(t, ygg, "add-code", site)
 		p.waitFor("not shown")
 		if !strings.Contains(p.screen(), "whoever opens it has both") {
 			t.Error("the note about the second factor is missing")
@@ -419,7 +455,7 @@ func TestAddCode(t *testing.T) {
 		t.Error(got)
 	}
 
-	p = enter("two.example", setup)
+	p = enter("two.example.com", setup)
 	p.waitFor("Which one?")
 	p.types("5\n")
 	p.waitFor("one of the numbers")
@@ -428,7 +464,7 @@ func TestAddCode(t *testing.T) {
 		t.Error(p.screen(), last().Account)
 	}
 
-	p = enter("keepass.example", "otpauth://totp/x?secret="+setup+"&digits=8&algorithm=SHA256")
+	p = enter("keepass.example.com", "otpauth://totp/x?secret="+setup+"&digits=8&algorithm=SHA256")
 	p.waitFor("Press Enter")
 	s := p.screen()
 	open, close := strings.Index(s, "\x1b[?1049h"), strings.LastIndex(s, setup)
@@ -445,14 +481,14 @@ func TestAddCode(t *testing.T) {
 	}
 
 	// Ctrl+C on that page wipes it too.
-	p = enter("keepass.example", setup)
+	p = enter("keepass.example.com", setup)
 	p.waitFor("Press Enter")
 	p.types("\x03")
 	if p.end() != 130 || !strings.HasSuffix(strings.TrimSpace(p.screen()), "\x1b[?1049l") {
 		t.Errorf("%q", p.screen())
 	}
 
-	p = enter("onepassword.example", setup)
+	p = enter("onepassword.example.com", setup)
 	if p.end() != 0 || !strings.Contains(p.screen(), "One-Time Password") || strings.Contains(p.screen(), setup) {
 		t.Error(p.screen())
 	}

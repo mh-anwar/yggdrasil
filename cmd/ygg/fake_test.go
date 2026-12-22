@@ -171,7 +171,7 @@ type person struct {
 	done chan struct{}
 }
 
-func atTerminal(t *testing.T, args ...string) *person {
+func atTerminal(t *testing.T, program string, args ...string) *person {
 	t.Helper()
 	pty, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
 	if err != nil {
@@ -189,7 +189,7 @@ func atTerminal(t *testing.T, args ...string) *person {
 		t.Fatal(err)
 	}
 	p := &person{t: t, pty: pty, done: make(chan struct{})}
-	p.cmd = exec.Command(ygg, args...)
+	p.cmd = exec.Command(program, args...)
 	p.cmd.Dir = os.Getenv("HOME")
 	p.cmd.Stdin, p.cmd.Stdout, p.cmd.Stderr = tty, tty, tty
 	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}

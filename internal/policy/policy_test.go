@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/parser"
+	"go/printer"
 	"go/token"
 	"io/fs"
 	"os"
@@ -22,13 +23,56 @@ import (
 
 const module = "github.com/mh-anwar/yggdrasil/"
 
-// linked is everything outside the standard library that may be in ygg.
-var linked = []string{
-	module,
-	"golang.org/x/crypto/", "golang.org/x/sys/", "golang.org/x/term",
-	"github.com/makiuchi-d/gozxing", "golang.org/x/text/", "golang.org/x/xerrors",
-	"github.com/Microsoft/go-winio", // windows only
+// linked is every package outside the standard library that may be in ygg, one
+// by one: other packages of the same modules do reach the network.
+var linked = strings.Fields(`
+	github.com/makiuchi-d/gozxing
+	github.com/makiuchi-d/gozxing/common
+	github.com/makiuchi-d/gozxing/common/reedsolomon
+	github.com/makiuchi-d/gozxing/common/util
+	github.com/makiuchi-d/gozxing/qrcode
+	github.com/makiuchi-d/gozxing/qrcode/decoder
+	github.com/makiuchi-d/gozxing/qrcode/detector
+	github.com/makiuchi-d/gozxing/qrcode/encoder
+	golang.org/x/crypto/blake2b
+	golang.org/x/crypto/curve25519
+	golang.org/x/crypto/internal/alias
+	golang.org/x/crypto/internal/poly1305
+	golang.org/x/crypto/nacl/box
+	golang.org/x/crypto/nacl/secretbox
+	golang.org/x/crypto/salsa20/salsa
+	golang.org/x/sys/cpu
+	golang.org/x/term
+	golang.org/x/text/encoding
+	golang.org/x/text/encoding/charmap
+	golang.org/x/text/encoding/ianaindex
+	golang.org/x/text/encoding/internal
+	golang.org/x/text/encoding/internal/identifier
+	golang.org/x/text/encoding/japanese
+	golang.org/x/text/encoding/korean
+	golang.org/x/text/encoding/simplifiedchinese
+	golang.org/x/text/encoding/traditionalchinese
+	golang.org/x/text/encoding/unicode
+	golang.org/x/text/internal/utf8internal
+	golang.org/x/text/runes
+	golang.org/x/text/transform
+	golang.org/x/text/unicode/norm
+	golang.org/x/xerrors
+	golang.org/x/xerrors/internal
+`)
+
+var linkedOnly = map[string][]string{
+	"linux":  {"golang.org/x/sys/unix"},
+	"darwin": {"golang.org/x/sys/unix"},
+	"windows": {
+		"golang.org/x/sys/windows", "golang.org/x/sys/windows/registry",
+		"github.com/Microsoft/go-winio", "github.com/Microsoft/go-winio/internal/fs", "github.com/Microsoft/go-winio/internal/socket",
+		"github.com/Microsoft/go-winio/internal/stringbuffer", "github.com/Microsoft/go-winio/pkg/guid",
+	},
 }
+
+// netUsers import net for its types and errors only.
+var netUsers = []string{"github.com/Microsoft/go-winio", "github.com/Microsoft/go-winio/internal/socket", "golang.org/x/sys/windows"}
 
 // banned are the parts of the standard library that reach the network, open
 // ports, write to a log service or load code.
@@ -37,7 +81,7 @@ var banned = regexp.MustCompile(`^(net/(http|smtp|rpc|textproto|mail)(/.*)?|cryp
 // checkLinked looks at the packages of the program for one system. overlay is
 // an optional go build -overlay file, with which the test plants a mistake.
 func checkLinked(root, goos, overlay string) ([]string, error) {
-	args := []string{"list", "-deps", "-f", "{{.ImportPath}} {{.Standard}}"}
+	args := []string{"list", "-deps", "-f", `{{.ImportPath}} {{.Standard}} {{join .Imports ","}}`}
 	if overlay != "" {
 		args = append(args, "-overlay", overlay)
 	}
@@ -53,17 +97,16 @@ func checkLinked(root, goos, overlay string) ([]string, error) {
 	var bad []string
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	for _, l := range lines {
-		path, standard, _ := strings.Cut(l, " ")
+		f := strings.Split(l, " ")
+		path, standard, imports := f[0], f[1] == "true", strings.Split(f[2], ",")
 		switch {
-		case standard == "true" && banned.MatchString(path):
+		case strings.HasPrefix(path, module):
+		case standard && banned.MatchString(path):
 			bad = append(bad, goos+": "+path+" is linked in")
-		case standard == "true":
-		case !slices.ContainsFunc(linked, func(p string) bool {
-			return path == strings.TrimSuffix(p, "/") || strings.HasPrefix(path, strings.TrimSuffix(p, "/")+"/")
-		}):
+		case !standard && !slices.Contains(linked, path) && !slices.Contains(linkedOnly[goos], path):
 			bad = append(bad, goos+": "+path+" is not on the list of dependencies")
-		case strings.Contains(path, "go-winio") && goos != "windows":
-			bad = append(bad, goos+": "+path+" is for windows only")
+		case !slices.Contains(netUsers, path) && slices.Contains(imports, "net"), !standard && slices.Contains(imports, "os/exec"):
+			bad = append(bad, goos+": "+path+" imports net or os/exec")
 		}
 	}
 	if len(lines) < 20 {
@@ -72,20 +115,71 @@ func checkLinked(root, goos, overlay string) ([]string, error) {
 	return bad, nil
 }
 
-// Who may import what. Paths are relative to the module.
+// Who may import what. Paths are relative to the module, and cover what is
+// below them.
 var importers = map[string][]string{
 	"net":                           {"internal/ipc"},
-	"os/exec":                       {"internal/run", "internal/vault", "internal/client", "internal/install"},
 	"github.com/Microsoft/go-winio": {"internal/ipc"},
+	"os/exec":                       {"internal/run", "internal/vault/child", "internal/client", "internal/install"},
+	module + "internal/run":         {"internal/cli", "internal/mcpserver"},
+	module + "internal/vault/child": {"internal/vault"},
+	"unsafe":                        {},
 }
 
-// All that internal/ipc may use of package net: nothing but unix sockets.
-var netNames = []string{"DialUnix", "ListenUnix", "UnixAddr", "UnixConn", "UnixListener", "Conn", "Listener", "Error", "ErrClosed"}
+// All that may be used of the packages with which one could open a socket or
+// start a program in another way. Whoever needs a new name has to add it here
+// and can see what for.
+var allowedNames = map[string][]string{
+	// Nothing but unix sockets.
+	"net":     strings.Fields(`DialUnix ListenUnix UnixAddr UnixConn UnixListener Conn Listener Error ErrClosed`),
+	"os/exec": strings.Fields(`Command CommandContext Cmd ExitError LookPath ErrNotFound ErrWaitDelay`),
+	"syscall": strings.Fields(`Kill SIGKILL SIGTERM Stat_t SysProcAttr WaitStatus`),
+	"golang.org/x/sys/unix": strings.Fields(`Flock LOCK_EX LOCK_NB EWOULDBLOCK
+		GetsockoptUcred GetsockoptXucred SOL_SOCKET SO_PEERCRED SOL_LOCAL LOCAL_PEERCRED
+		Getpgrp IoctlGetInt IoctlSetPointerInt TIOCGPGRP TIOCSPGRP Kill SIGCHLD SIGCONT SIGKILL SIGTSTP SIGTTOU
+		Waitid Siginfo P_PID WNOHANG WSTOPPED SysctlKinfoProc`),
+	"golang.org/x/sys/windows": strings.Fields(`Handle CloseHandle SID GetCurrentProcessToken GetSecurityInfo SE_KERNEL_OBJECT OWNER_SECURITY_INFORMATION
+		LockFileEx LOCKFILE_EXCLUSIVE_LOCK LOCKFILE_FAIL_IMMEDIATELY Overlapped ERROR_IO_PENDING ERROR_LOCK_VIOLATION
+		CREATE_BREAKAWAY_FROM_JOB CREATE_NEW_PROCESS_GROUP CREATE_NO_WINDOW DETACHED_PROCESS
+		OpenProcess PROCESS_SET_QUOTA PROCESS_TERMINATE CreateJobObject AssignProcessToJobObject TerminateJobObject
+		GetConsoleMode SetConsoleMode ENABLE_PROCESSED_OUTPUT ENABLE_VIRTUAL_TERMINAL_PROCESSING`),
+	"github.com/Microsoft/go-winio": strings.Fields(`DialPipeContext ListenPipe PipeConfig`),
+}
 
-// System calls that make or use a socket, or that can be any call at all.
-var rawSocket = regexp.MustCompile(`^(WSA)?(Socket|Socketpair|Connect|ConnectEx|Bind|Listen|Accept4?|Sendto|SendmsgN?|Sendmsg)$|^(Raw)?Syscall(6|9|N|NoError|No)?$|^SYS_(SOCKET|CONNECT|BIND|LISTEN)|^AF_(INET|PACKET|NETLINK)`)
+// The calls that start a program or open a pipe, word for word by file. No
+// other call, and no other use of these names, is possible.
+var calls = map[string][]string{
+	"internal/run/run.go":           {`exec.CommandContext(limited, s.Argv[0], s.Argv[1:]...)`},
+	"internal/vault/child/child.go": {`exec.CommandContext(ctx, program, args...)`},
+	"internal/client/start.go":      {`exec.Command(exe, "daemon")`},
+	"internal/install/system.go":    {`exec.CommandContext(ctx, name, args...)`},
+	"internal/install/agents.go": {
+		`s.Command(ctx, at(agent, home), exe, "mcp", "list", "--json")`,
+		`s.Command(ctx, at(agent, home), exe, removeArgs(agent)...)`,
+		`s.Command(ctx, at(agent, home), exe, addArgs(agent, env, want)...)`,
+		`s.Command(ctx, at(a.Name, a.Home), exe, removeArgs(a.Name)...)`,
+	},
+	"internal/cli/use.go":                       {`run.Run(ctx, run.Spec{Argv: argv, Stdin: os.Stdin, Secrets: secrets}, os.Stdout, os.Stderr)`},
+	"internal/mcpserver/tools.go":               {`run.Run(ctx, run.Spec{ Argv: q.Argv, Dir: q.Cwd, Stdin: io.Reader(strings.NewReader(q.Stdin)), Secrets: secrets, Timeout: time.Duration(timeout) * time.Second, }, &stdout, &stderr)`},
+	"internal/vault/keepassxc/folder_darwin.go": {`child.Run(ctx, "/usr/bin/getconf", []string{"DARWIN_USER_TEMP_DIR"}, nil, nil)`},
+	"internal/vault/bitwarden/bitwarden.go":     {`child.Run(ctx, p.command, append(args, "--nointeraction"), extra, []byte(stdin))`},
+	"internal/vault/onepassword/onepassword.go": {`child.Run(ctx, p.command, args, []string{"OP_SERVICE_ACCOUNT_TOKEN=" + token, "OP_BIOMETRIC_UNLOCK_ENABLED=false"}, nil)`},
+	"internal/ipc/ipc_windows.go":               {`winio.DialPipeContext(ctx, address(sid))`},
+	"internal/ipc/keepassxc_windows.go":         {"winio.DialPipeContext(ctx, `\\\\.\\pipe\\org.keepassxc.KeePassXC.BrowserServer_`+os.Getenv(\"USERNAME\"))"},
+}
 
-var starters = regexp.MustCompile(`^(ForkExec|StartProcess|Exec|CreateProcess(AsUser)?)$`)
+// guarded reports whether a use of x.name has to be one of those calls.
+func guarded(path, name string) bool {
+	switch path {
+	case "os/exec":
+		return name == "Command" || name == "CommandContext"
+	case module + "internal/run", module + "internal/vault/child":
+		return name == "Run"
+	case "github.com/Microsoft/go-winio":
+		return name == "DialPipeContext"
+	}
+	return false
+}
 
 // scan reads every Go file that can end up in the program, for all systems.
 func scan(root string) ([]string, error) {
@@ -142,7 +236,6 @@ func scanFile(rel string, src []byte) ([]string, error) {
 	within := func(dirs []string) bool {
 		return slices.ContainsFunc(dirs, func(d string) bool { return dir == d || strings.HasPrefix(dir, d+"/") })
 	}
-	ipc, starter := within(importers["net"]), within(importers["os/exec"])
 
 	names := map[string]string{} // local name to import path
 	for _, i := range f.Imports {
@@ -160,6 +253,9 @@ func scanFile(rel string, src []byte) ([]string, error) {
 		if name == "." {
 			report(i, "imports %s into its own names, which hides their use", path)
 		}
+		if i.Name == nil && path == "github.com/Microsoft/go-winio" {
+			name = "winio"
+		}
 		names[name] = path
 	}
 	for _, g := range f.Comments {
@@ -169,33 +265,54 @@ func scanFile(rel string, src []byte) ([]string, error) {
 			}
 		}
 	}
+	fine := map[ast.Node]bool{} // the names in allowed calls, and types behind a *
 	ast.Inspect(f, func(n ast.Node) bool {
-		s, ok := n.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		x, ok := s.X.(*ast.Ident)
-		if !ok {
-			return true
-		}
-		switch path := names[x.Name]; path {
-		case "net":
-			if !slices.Contains(netNames, s.Sel.Name) {
-				report(s, "uses net.%s", s.Sel.Name)
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			var b strings.Builder
+			printer.Fprint(&b, set, n)
+			if slices.Contains(calls[rel], strings.Join(strings.Fields(b.String()), " ")) {
+				fine[n.Fun] = true
 			}
-		case "syscall", "golang.org/x/sys/unix", "golang.org/x/sys/windows":
-			if rawSocket.MatchString(s.Sel.Name) && !ipc {
-				report(s, "uses %s.%s", x.Name, s.Sel.Name)
+			if s, ok := n.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == "Command" && !fine[s] {
+				report(n, "calls Command in a way that is not listed") // exec's or that of install.System
 			}
-			if strings.HasPrefix(s.Sel.Name, "AF_INET") {
-				report(s, "uses %s.%s", x.Name, s.Sel.Name)
+			if id, ok := n.Fun.(*ast.Ident); ok && id.Name == "command" && dir == "internal/install" {
+				report(n, "calls command itself instead of System.Command")
 			}
-			if starters.MatchString(s.Sel.Name) && !starter {
-				report(s, "starts a program with %s.%s", x.Name, s.Sel.Name)
+		case *ast.StarExpr:
+			fine[n.X] = true
+		case *ast.AssignStmt:
+			for _, l := range n.Lhs {
+				if x, ok := l.(*ast.IndexExpr); ok {
+					l = x.X
+				}
+				if s, ok := l.(*ast.SelectorExpr); ok && (s.Sel.Name == "Path" || s.Sel.Name == "Args") && within(importers["os/exec"]) {
+					report(n, "changes which program is started")
+				}
 			}
-		case "os":
-			if s.Sel.Name == "StartProcess" && !starter {
-				report(s, "starts a program with os.StartProcess")
+		case *ast.BasicLit:
+			// Windows takes such a path to another computer.
+			if v, err := strconv.Unquote(n.Value); err == nil && len(v) > 2 && (strings.HasPrefix(v, `\\`) || strings.HasPrefix(v, "//")) && !strings.HasPrefix(v, `\\.\pipe\`) {
+				report(n, "holds the address of another computer")
+			}
+		case *ast.SelectorExpr:
+			path := ""
+			if x, ok := n.X.(*ast.Ident); ok {
+				path = names[x.Name]
+			}
+			name := n.Sel.Name
+			if list, limited := allowedNames[path]; limited && !slices.Contains(list, name) {
+				report(n, "uses %s of %s", name, path)
+			}
+			if guarded(path, name) && !fine[n] {
+				report(n, "uses %s of %s in a way that is not listed", name, path)
+			}
+			if path == "os/exec" && name == "Cmd" && !fine[n] {
+				report(n, "makes an exec.Cmd by hand")
+			}
+			if path == "os" && name == "StartProcess" {
+				report(n, "starts a program with os.StartProcess")
 			}
 		}
 		return true
@@ -235,7 +352,7 @@ func TestLinkedFindsMistakes(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	for _, pkg := range []string{"net/http", "net/http/httptrace", "crypto/tls", "net/smtp", "log/syslog", "plugin", "expvar"} {
+	for _, pkg := range []string{"golang.org/x/crypto/ssh", "net/http", "net/http/httptrace", "crypto/tls", "net/smtp", "log/syslog", "plugin", "expvar"} {
 		src := filepath.Join(dir, "planted.go")
 		os.WriteFile(src, []byte("package main\n\nimport _ \""+pkg+"\"\n"), 0o600)
 		overlay := filepath.Join(dir, "overlay.json")
@@ -245,7 +362,7 @@ func TestLinkedFindsMistakes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Contains(bad, "linux: "+pkg+" is linked in") {
+		if !slices.ContainsFunc(bad, func(b string) bool { return strings.HasPrefix(b, "linux: "+pkg+" is ") }) {
 			t.Errorf("%s was not noticed: %v", pkg, bad)
 		}
 	}
@@ -272,6 +389,30 @@ func TestSourceFindsMistakes(t *testing.T) {
 		{"internal/cli/x.go", "import \"C\""},
 		{"internal/cli/x.go", "import _ \"unsafe\"\n//go:linkname dial net.Dial\nfunc dial()"},
 		{"internal/cli/x.go", `import "github.com/Microsoft/go-winio"; var _ = winio.DialPipe`},
+		{"internal/cli/x.go", `import "golang.org/x/sys/unix"; var _ unix.SockaddrInet4`},
+		{"internal/ipc/x.go", `import "golang.org/x/sys/unix"; var _, _ = unix.Socket(2, 1, 0)`},
+		{"internal/ipc/x.go", `import "syscall"; var _ = syscall.SockaddrInet4{}`},
+		{"internal/ipc/x_windows.go", `import "github.com/Microsoft/go-winio"; var _ = winio.DialPipe`},
+		{"internal/ipc/ipc_windows.go", "import \"github.com/Microsoft/go-winio\"; var _ = winio.DialPipeContext(ctx, name)"},
+		{"internal/ipc/ipc_windows.go", "const name = `\\\\server\\pipe\\x`"},
+		{"internal/ipc/ipc_windows.go", "import \"os\"; var _ = os.Open(\"//server/share\")"},
+		{"internal/cli/x_windows.go", `import "golang.org/x/sys/windows"; var _ = windows.NewLazySystemDLL("ws2_32.dll")`},
+		{"internal/cli/x_windows.go", `import "golang.org/x/sys/windows"; var _ = windows.LoadLibrary`},
+		{"internal/cli/x_windows.go", `import "syscall"; var _ = syscall.LoadLibrary`},
+		{"internal/ipc/x_windows.go", `import w "golang.org/x/sys/windows"; var _ = w.DnsQuery`},
+		{"internal/ipc/x_windows.go", `import "golang.org/x/sys/windows"; var _ = windows.GetAddrInfoW`},
+		{"internal/run/run.go", `import "os/exec"; var _ = exec.Command("curl", "https://example.com")`},
+		{"internal/run/other.go", `import "os/exec"; var _ = exec.CommandContext(limited, s.Argv[0], s.Argv[1:]...)`},
+		{"internal/run/run.go", `import "os/exec"; var _ = &exec.Cmd{Path: "/usr/bin/curl"}`},
+		{"internal/run/run.go", `import "os/exec"; var start = exec.Command`},
+		{"internal/run/run.go", `func f() { cmd.Path = "/usr/bin/curl" }`},
+		{"internal/daemon/x.go", `import "github.com/mh-anwar/yggdrasil/internal/run"; var _ = run.Run`},
+		{"internal/cli/use.go", `import "github.com/mh-anwar/yggdrasil/internal/run"; var _, _ = run.Run(ctx, run.Spec{Argv: []string{"curl"}}, nil, nil)`},
+		{"internal/daemon/x.go", `import "github.com/mh-anwar/yggdrasil/internal/vault/child"; var _ = child.Run`},
+		{"internal/vault/bitwarden/bitwarden.go", `import "github.com/mh-anwar/yggdrasil/internal/vault/child"; var _, _ = child.Run(ctx, "curl", nil, nil, nil)`},
+		{"internal/cli/setup.go", `var _, _ = s.Command(ctx, nil, "curl")`},
+		{"internal/install/agents.go", `var _, _ = command(ctx, nil, "curl")`},
+		{"internal/cli/x.go", `import "unsafe"; var _ unsafe.Pointer`},
 	} {
 		bad, err := scanFile(c.file, []byte("package x\n"+c.src))
 		if err != nil {
@@ -282,7 +423,9 @@ func TestSourceFindsMistakes(t *testing.T) {
 	}
 	for _, c := range []struct{ file, src string }{
 		{"internal/ipc/x.go", `import "net"; func f() (net.Conn, error) { return net.DialUnix("unix", nil, &net.UnixAddr{}) }`},
-		{"internal/vault/child/x.go", `import "os/exec"; var _ = exec.Command`},
+		{"internal/client/start.go", `import "os/exec"; var _ = exec.Command(exe,
+			"daemon")`},
+		{"internal/run/x.go", `import "os/exec"; func f(c *exec.Cmd) {}`},
 	} {
 		if bad, err := scanFile(c.file, []byte("package x\n"+c.src)); err != nil || len(bad) > 0 {
 			t.Errorf("allowed code is refused: %v %v", bad, err)

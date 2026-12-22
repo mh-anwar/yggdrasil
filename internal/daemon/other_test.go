@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -60,7 +61,7 @@ func TestConnection(t *testing.T) {
 
 // Every message of every role, from every other role.
 func TestRoles(t *testing.T) {
-	r := proto.Rule{Agent: "a", Site: "x.test", Use: "*", Action: "allow"}
+	r := proto.Rule{Agent: "a", Site: "x.org", Use: "*", Action: "allow"}
 	otp := vault.NewSecret([]byte(seed))
 	msgs := map[string][]proto.Message{
 		proto.RoleAgent:   {signIn(gh), proto.SecretsRequest{Program: "x", Secrets: map[string]proto.SecretRef{"A": {URL: "x"}}}},
@@ -216,14 +217,14 @@ func TestAsk(t *testing.T) {
 		}
 
 		// Always.
-		q = h.askSignIn(a, b, "5", "https://pin.test", 3)
+		q = h.askSignIn(a, b, "5", "https://pin.org", 3)
 		b.send(q.ID, proto.Answer{Decision: "allow_always"})
 		want[proto.Approvals](b)
 		op, _ = want[proto.Start](b)
 		b.send(op, done("signed_in", ""))
 		a.result("5", "signed_in", "")
-		a.send("6", signIn("https://pin.test"))
-		b.tabs("exact", at(3, "https://pin.test"))
+		a.send("6", signIn("https://pin.org"))
+		b.tabs("exact", at(3, "https://pin.org"))
 		op, _ = want[proto.Start](b)
 		b.send(op, done("signed_in", ""))
 		a.result("6", "signed_in", "")
@@ -285,11 +286,11 @@ func TestSecrets(t *testing.T) {
 		"no codes":                  {allowAll, map[string]proto.SecretRef{"A": {URL: "github.com", Field: "code"}}, proto.NoField, ""},
 		"http":                      {allowAll, map[string]proto.SecretRef{"A": {URL: "http://github.com"}}, proto.NotHTTPS, ""},
 		"no address":                {allowAll, map[string]proto.SecretRef{"A": {URL: "a b"}}, proto.BadRequest, ""},
-		"never for another address": {strings.Replace(allowAll, `[{`, `[{"agent":"*","site":"hidden.test","use":"command","action":"never"},{`, 1), map[string]proto.SecretRef{"A": {URL: "example.com", Account: "one"}}, proto.DeniedByRule, "find"},
+		"never for another address": {strings.Replace(allowAll, `[{`, `[{"agent":"*","site":"hidden.org","use":"command","action":"never"},{`, 1), map[string]proto.SecretRef{"A": {URL: "example.com", Account: "one"}}, proto.DeniedByRule, "find"},
 		"several":                   {allowAll, map[string]proto.SecretRef{"A": {URL: "example.com"}}, proto.AmbiguousAccount, "find"},
-		"no entry":                  {allowAll, map[string]proto.SecretRef{"A": {URL: "none.test"}}, proto.NoEntry, "find"},
+		"no entry":                  {allowAll, map[string]proto.SecretRef{"A": {URL: "none.org"}}, proto.NoEntry, "find"},
 		"no field":                  {allowAll, map[string]proto.SecretRef{"A": {URL: "github.com", Field: "nope"}}, proto.NoField, "find nope"},
-		"too short":                 {allowAll, map[string]proto.SecretRef{"A": {URL: "pin.test"}}, proto.SecretTooShort, "find password"},
+		"too short":                 {allowAll, map[string]proto.SecretRef{"A": {URL: "pin.org"}}, proto.SecretTooShort, "find password"},
 		"asks, but no browser":      {askAll, map[string]proto.SecretRef{"A": {URL: "github.com"}}, proto.NoAnswer, "find"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -304,6 +305,20 @@ func TestSecrets(t *testing.T) {
 			})
 		})
 	}
+	// A key typed where the site belongs must not end up in the history.
+	bubble(t, func(h *harness) {
+		a, u := h.agent("codex"), h.user()
+		for i, key := range []string{"sk_live_0123456789", "ghp0123456789", "https://ghp0123456789/", "com"} {
+			id := strconv.Itoa(i)
+			a.send(id, command(map[string]proto.SecretRef{"A": {URL: key}}))
+			a.failsWith(id, proto.BadRequest)
+			u.send(id, proto.AddCode{URL: key, OTPAuth: vault.NewSecret([]byte("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP"))})
+			u.failsWith(id, proto.BadRequest)
+		}
+		if ls := h.history(); strings.Join(ls, "") != "" {
+			t.Error(ls)
+		}
+	})
 	// Without a record nothing is released.
 	bubble(t, func(h *harness) {
 		h.v.before = func(what string) {
@@ -426,7 +441,7 @@ func TestNeverWhileACommandWaits(t *testing.T) {
 		h.setRules(fmt.Sprintf(both, "allow"))
 		a.send("2", command(refs))
 		_, m = want[proto.Approvals](b)
-		h.setRules(strings.Replace(fmt.Sprintf(both, "allow"), `[{`, `[{"agent":"*","site":"hidden.test","use":"command","action":"never"},{`, 1))
+		h.setRules(strings.Replace(fmt.Sprintf(both, "allow"), `[{`, `[{"agent":"*","site":"hidden.org","use":"command","action":"never"},{`, 1))
 		b.send(m.Items[0].ID, proto.Answer{Decision: "allow_once"})
 		want[proto.Approvals](b)
 		a.failsWith("2", proto.DeniedByRule)
@@ -452,18 +467,18 @@ func TestNeverWhileACommandWaits(t *testing.T) {
 }
 
 func TestAddressesOfAnEntry(t *testing.T) {
-	never := strings.Replace(allowAll, `[{`, `[{"agent":"*","site":"hidden.test","use":"command","action":"never"},{`, 1)
+	never := strings.Replace(allowAll, `[{`, `[{"agent":"*","site":"hidden.org","use":"command","action":"never"},{`, 1)
 	for name, c := range map[string]struct {
 		url, rules string
 		denied     bool
 	}{
-		"trailing dot":               {"https://hidden.test./x", never, true},
-		"other scheme":               {"ssh://git@hidden.test", never, true},
+		"trailing dot":               {"https://hidden.org./x", never, true},
+		"other scheme":               {"ssh://git@hidden.org", never, true},
 		"unreadable":                 {`^https://.*\.example$`, never, true},
 		"unreadable, but no never":   {`^https://.*\.example$`, allowAll, false},
 		"empty":                      {"", never, false},
-		"harmless":                   {"https://fine.test", never, false},
-		"harmless and default never": {"https://fine.test", strings.Replace(never, `"ask"`, `"never"`, 1), false},
+		"harmless":                   {"https://fine.org", never, false},
+		"harmless and default never": {"https://fine.org", strings.Replace(never, `"ask"`, `"never"`, 1), false},
 	} {
 		bubble(t, func(h *harness) {
 			h.v.entries[0].URLs = append(h.v.entries[0].URLs, c.url)
@@ -611,7 +626,7 @@ func TestUserCommands(t *testing.T) {
 	v := newVault()
 	full, plain := fullVault{v}, newVault()
 	plain.name = "plain"
-	plain.entries = []vault.Entry{{ID: "x", Name: "X", URLs: []string{"https://x.test"}}, {ID: "gh", Name: "Second", Username: "second", URLs: []string{gh}}}
+	plain.entries = []vault.Entry{{ID: "x", Name: "X", URLs: []string{"https://x.org"}}, {ID: "gh", Name: "Second", Username: "second", URLs: []string{gh}}}
 	v.fields["ex1"][vault.Code] = ""
 	bubble(t, func(h *harness) {
 		u := h.user()
@@ -651,21 +666,21 @@ func TestUserCommands(t *testing.T) {
 		u.failsWith("7", proto.AmbiguousAccount)
 		add("8", "github.com", "mo@example.com", seed)
 		u.failsWith("8", proto.CodeExists)
-		add("9", "x.test", "", seed)
+		add("9", "x.org", "", seed)
 		if e := u.failsWith("9", proto.ManualStep); e.Vault != "plain" || e.Name != "X" {
 			t.Error(e)
 		}
-		add("10", "x.test", "", "otpauth://hotp/x?secret=JBSWY3DPEHPK3PXP")
+		add("10", "x.org", "", "otpauth://hotp/x?secret=JBSWY3DPEHPK3PXP")
 		u.failsWith("10", proto.BadRequest)
-		add("11", "none.test", "", seed)
+		add("11", "none.org", "", seed)
 		u.failsWith("11", proto.NoEntry)
 
 		// Both providers were asked, one is locked: that does not hide the
 		// entry of the other.
 		v.fail("find", vault.ErrLocked)
-		add("12", "x.test", "", seed)
+		add("12", "x.org", "", seed)
 		u.failsWith("12", proto.ManualStep)
-		add("13", "none.test", "", seed)
+		add("13", "none.org", "", seed)
 		u.failsWith("13", proto.VaultLocked)
 
 		u.send("14", proto.Stop{})

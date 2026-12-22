@@ -30,6 +30,8 @@ func TestAcceptedForms(t *testing.T) {
 		"OTPAUTH://TOTP/GitHub%3Amo%40example.com?secret=" + strings.ToLower(key):        "otpauth://totp/GitHub:mo@example.com?secret=" + key + "&issuer=GitHub",
 		"otpauth://totp/mo?secret=" + key + "&algorithm=SHA1&digits=6&period=30":         "otpauth://totp/mo?secret=" + key,
 		"otpauth://totp/A%20B:mo?secret=" + key + "&algorithm=SHA256&digits=8&period=60": "otpauth://totp/A%20B:mo?secret=" + key + "&issuer=A%20B&algorithm=SHA256&digits=8&period=60",
+		"otpauth://steam/mo?secret=" + key:                                               "steam://" + key,
+		"otpauth://totp/Steam:mo?secret=" + key + "&digits=5":                            "steam://" + key,
 		"steam://" + key: "steam://" + key,
 		"otpauth://totp/Steam:mo?secret=" + key + "&issuer=Steam&digits=5&encoder=steam": "steam://" + key,
 	} {

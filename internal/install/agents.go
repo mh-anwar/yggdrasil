@@ -20,17 +20,60 @@ const server = "yggdrasil"
 // launch is the command line an agent starts.
 func launch(program, agent string) []string { return []string{program, "mcp", "--agent", agent} }
 
-// registered returns the command line behind the agent's server of our name,
-// nil if there is none.
-func (s *System) registered(ctx context.Context, agent, exe string) ([]string, error) {
-	type entry struct {
-		Name    string   `json:"name"`
-		Command string   `json:"command"`
-		Args    []string `json:"args"`
+// carried are the variables that say where our own files are. Codex starts its
+// servers with a few variables only, and none of these. Without them ygg would
+// look for the rules somewhere else and find none.
+var carried = []string{"YGG_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"}
+
+func (s *System) carry() []string {
+	var env []string
+	for _, k := range carried {
+		if v := s.Getenv(k); v != "" && (s.OS != "windows" || k == "YGG_HOME") {
+			env = append(env, k+"="+v)
+		}
 	}
+	return env
+}
+
+// entry is what an agent has under our name.
+type entry struct {
+	Command string            `json:"command"`
+	Args    []string          `json:"args"`
+	Env     map[string]string `json:"env"`
+}
+
+func (e *entry) starts(program, agent string) bool {
+	return e != nil && slices.Equal(append([]string{e.Command}, e.Args...), launch(program, agent))
+}
+
+// carries reports whether e has what carry says. A runtime folder is missing in
+// a cron job or over ssh, which is no reason to take it out.
+func (e *entry) carries(env []string) bool {
+	for _, k := range carried {
+		want := ""
+		for _, kv := range env {
+			if v, ok := strings.CutPrefix(kv, k+"="); ok {
+				want = v
+			}
+		}
+		if e.Env[k] != want && (want != "" || k != "XDG_RUNTIME_DIR") {
+			return false
+		}
+	}
+	return true
+}
+
+var homeVariable = map[string]string{"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
+
+// at makes the agent use the settings in home, or its usual ones.
+func at(agent, home string) []string { return []string{homeVariable[agent] + "=" + home} }
+
+// registered returns the agent's entry with our name, nil if there is none.
+func (s *System) registered(ctx context.Context, agent, home, exe string) (*entry, error) {
 	if agent == "claude" {
 		// Asking the program would make it start every server for a check.
-		b, err := os.ReadFile(s.claudeFile())
+		file := s.agentFile(agent, home)
+		b, err := os.ReadFile(file)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
@@ -41,17 +84,17 @@ func (s *System) registered(ctx context.Context, agent, exe string) ([]string, e
 			Servers map[string]json.RawMessage `json:"mcpServers"`
 		}
 		if json.Unmarshal(b, &v) != nil {
-			return nil, errors.New("its settings file could not be read: " + s.claudeFile())
+			return nil, errors.New("its settings file could not be read: " + file)
 		}
 		raw, ok := v.Servers[server]
 		if !ok {
 			return nil, nil
 		}
-		var e entry
-		json.Unmarshal(raw, &e) // what does not fit is not ours
-		return append([]string{e.Command}, e.Args...), nil
+		e := new(entry)
+		json.Unmarshal(raw, e) // what does not fit is not ours
+		return e, nil
 	}
-	b, err := s.Command(ctx, exe, "mcp", "list", "--json")
+	b, err := s.Command(ctx, at(agent, home), exe, "mcp", "list", "--json")
 	if err != nil {
 		return nil, err
 	}
@@ -64,39 +107,33 @@ func (s *System) registered(ctx context.Context, agent, exe string) ([]string, e
 	}
 	for _, e := range list {
 		if e.Name == server {
-			return append([]string{e.Transport.Command}, e.Transport.Args...), nil
+			return &e.Transport, nil
 		}
 	}
 	return nil, nil
 }
 
-func (s *System) claudeFile() string {
-	if dir := s.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
-		return filepath.Join(dir, ".claude.json")
-	}
-	return filepath.Join(s.Home, ".claude.json")
-}
-
-func (s *System) codexFile() string {
-	if dir := s.Getenv("CODEX_HOME"); dir != "" {
-		return filepath.Join(dir, "config.toml")
+func (s *System) agentFile(agent, home string) string {
+	switch {
+	case agent == "claude" && home != "":
+		return filepath.Join(home, ".claude.json")
+	case agent == "claude":
+		return filepath.Join(s.Home, ".claude.json")
+	case home != "":
+		return filepath.Join(home, "config.toml")
 	}
 	return filepath.Join(s.Home, ".codex", "config.toml")
 }
 
-func (s *System) agentFile(agent string) string {
+func addArgs(agent string, env, line []string) []string {
+	args := []string{"mcp", "add", server}
 	if agent == "claude" {
-		return s.claudeFile()
+		args = []string{"mcp", "add", "--scope", "user", server}
 	}
-	return s.codexFile()
-}
-
-func addArgs(agent string, line []string) []string {
-	args := []string{"mcp", "add"}
-	if agent == "claude" {
-		args = append(args, "--scope", "user")
+	for _, kv := range env {
+		args = append(args, "--env", kv)
 	}
-	return append(append(args, server, "--"), line...)
+	return append(append(args, "--"), line...)
 }
 
 func removeArgs(agent string) []string {
@@ -106,41 +143,51 @@ func removeArgs(agent string) []string {
 	return []string{"mcp", "remove", server}
 }
 
+// byHand is the command line that removes our entry.
+func byHand(agent, home string) string {
+	line := strings.Join(append([]string{agent}, removeArgs(agent)...), " ")
+	if home != "" {
+		line = homeVariable[agent] + "='" + home + "' " + line
+	}
+	return line
+}
+
 func (s *System) addAgent(ctx context.Context, r *record, agent string, dry bool) error {
 	exe, err := s.LookPath(agent)
 	if err != nil {
 		return fmt.Errorf("the program %q was not found", agent)
 	}
+	home, env := s.Getenv(homeVariable[agent]), s.carry()
+	if home != "" && !filepath.IsAbs(home) {
+		return fmt.Errorf("%s must be a full path", homeVariable[agent])
+	}
 	want := launch(s.Program, agent)
-	have, err := s.registered(ctx, agent, exe)
+	have, err := s.registered(ctx, agent, home, exe)
 	if err != nil {
 		return err
 	}
-	old := r.agent(agent)
+	old := r.agent(agent, home)
 	switch {
-	case slices.Equal(have, want):
-		if old == nil {
-			s.Say(fmt.Sprintf("%s already knows Yggdrasil from before; uninstall will leave that alone.", title[agent]))
-			return nil
+	case have.starts(s.Program, agent) && have.carries(env):
+		if old == nil && !dry { // exactly ours, from an install whose record is lost
+			r.Agents = append(r.Agents, recordedAgent{Name: agent, Program: s.Program, Home: home})
 		}
-	case have != nil && (old == nil || !slices.Equal(have, launch(old.Program, agent))):
-		return fmt.Errorf("it already has another server called %q, which was left alone. Remove or rename it (%s), then run ygg install again",
-			server, strings.Join(append([]string{agent}, removeArgs(agent)...), " "))
+	case have != nil && !have.starts(s.Program, agent) && (old == nil || !have.starts(old.Program, agent)):
+		return fmt.Errorf("it already has another server called %q, which was left alone. Remove or rename it (%s), then run ygg install again", server, byHand(agent, home))
+	case dry:
+		s.Say(fmt.Sprintf("Would run: %s", strings.Join(append([]string{agent}, addArgs(agent, env, want)...), " ")))
+		return nil
 	default:
-		if dry {
-			s.Say(fmt.Sprintf("Would run: %s", strings.Join(append([]string{agent}, addArgs(agent, want)...), " ")))
-			return nil
-		}
 		if old == nil {
-			a := recordedAgent{Name: agent}
-			if _, err := os.Lstat(s.agentFile(agent)); errors.Is(err, fs.ErrNotExist) {
-				a.Config = s.agentFile(agent)
+			a := recordedAgent{Name: agent, Home: home}
+			if _, err := os.Lstat(s.agentFile(agent, home)); errors.Is(err, fs.ErrNotExist) {
+				a.Config = s.agentFile(agent, home)
 			}
 			r.Agents = append(r.Agents, a)
-			old = r.agent(agent)
+			old = r.agent(agent, home)
 		}
 		if have != nil {
-			if _, err := s.Command(ctx, exe, removeArgs(agent)...); err != nil {
+			if _, err := s.Command(ctx, at(agent, home), exe, removeArgs(agent)...); err != nil {
 				return err
 			}
 		}
@@ -148,18 +195,22 @@ func (s *System) addAgent(ctx context.Context, r *record, agent string, dry bool
 		if err := s.save(r); err != nil {
 			return err
 		}
-		if _, err := s.Command(ctx, exe, addArgs(agent, want)...); err != nil {
-			r.Agents = slices.DeleteFunc(r.Agents, func(a recordedAgent) bool { return a.Name == agent })
+		if _, err := s.Command(ctx, at(agent, home), exe, addArgs(agent, env, want)...); err != nil {
+			r.Agents = slices.DeleteFunc(r.Agents, func(a recordedAgent) bool { return a.Name == agent && a.Home == home })
 			return errors.Join(err, s.save(r))
 		}
 	}
-	if agent == "codex" && !dry {
-		// Codex gives up after 60 s, less than a question may take.
-		if err := addTimeout(s.codexFile()); err != nil {
-			return fmt.Errorf("the time limit could not be set: %w", err)
-		}
+	if dry {
+		s.Say(title[agent] + " needs no change.")
+		return nil
 	}
 	s.Say(fmt.Sprintf("%s can use Yggdrasil. Start it anew if it is open.", title[agent]))
+	if agent == "codex" {
+		// Codex gives up after 60 s, less than a question may take.
+		if file := s.agentFile(agent, home); addTimeout(file) != nil {
+			s.Say(fmt.Sprintf("Please raise Codex's time limit yourself, since its settings are written in a way ygg does not change: in %s, add tool_timeout_sec = 300 to the entry %q. Otherwise Codex gives up after 60 seconds, before you may have answered a question.", file, server))
+		}
+	}
 	return nil
 }
 
@@ -199,26 +250,28 @@ func addTimeout(path string) error {
 }
 
 func (s *System) removeAgent(ctx context.Context, a recordedAgent) error {
-	manual := strings.Join(append([]string{a.Name}, removeArgs(a.Name)...), " ")
 	exe, err := s.LookPath(a.Name)
 	if err != nil {
-		if _, err := os.Lstat(s.agentFile(a.Name)); errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(s.agentFile(a.Name, a.Home)); errors.Is(err, fs.ErrNotExist) {
 			return nil // the agent is gone with its settings
 		}
-		return fmt.Errorf("the program was not found. When it is back, run: %s", manual)
+		return fmt.Errorf("the program was not found, so its entry %q is still there. When the program is back, run: %s", server, byHand(a.Name, a.Home))
 	}
-	have, err := s.registered(ctx, a.Name, exe)
+	have, err := s.registered(ctx, a.Name, a.Home, exe)
 	if err != nil {
 		return err
 	}
 	switch {
 	case have == nil:
-	case !slices.Equal(have, launch(a.Program, a.Name)):
+	case !have.starts(a.Program, a.Name):
 		s.Say(fmt.Sprintf("%s: its server %q was changed since, so it was left alone.", title[a.Name], server))
 		return nil
 	default:
-		if _, err := s.Command(ctx, exe, removeArgs(a.Name)...); err != nil {
+		if _, err := s.Command(ctx, at(a.Name, a.Home), exe, removeArgs(a.Name)...); err != nil {
 			return err
+		}
+		if have, err := s.registered(ctx, a.Name, a.Home, exe); err != nil || have != nil {
+			return errors.Join(fmt.Errorf("its entry %q is still there. Run: %s", server, byHand(a.Name, a.Home)), err)
 		}
 	}
 	if a.Config != "" {

@@ -79,6 +79,17 @@ func (s Site) Origin() string {
 // Host is in lower case and punycode, an IPv6 address in brackets.
 func (s Site) Host() string { return s.host }
 
+// Known reports whether the host can be that of a real site: one below a
+// public suffix, an address of digits, or this computer. A key that was typed
+// where the site belongs is none of these.
+func (s Site) Known() bool {
+	if local(s.host) || isIP(s.host) {
+		return s.host != ""
+	}
+	suffix, listed := publicSuffix(s.host)
+	return listed && suffix != s.host
+}
+
 // Domain is the registrable domain, or the host if it has none.
 func (s Site) Domain() string { return domain(s.host) }
 

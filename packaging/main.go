@@ -60,9 +60,13 @@ func build(out string) error {
 		return os.WriteFile(filepath.Join(out, name), b, 0o644)
 	}
 
-	license, err := os.ReadFile("LICENSE")
-	if err != nil {
-		return err
+	var texts []file // in every package
+	for _, name := range []string{"README.md", "LICENSE"} {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		texts = append(texts, file{name, b, false})
 	}
 	for _, goos := range []string{"linux", "darwin", "windows"} {
 		others, err := licenses(goos)
@@ -74,7 +78,7 @@ func build(out string) error {
 			if err != nil {
 				return err
 			}
-			files := []file{{"ygg", b, true}, {"LICENSE", license, false}, {"LICENSES-OTHERS.txt", others, false}}
+			files := append([]file{{"ygg", b, true}, {"LICENSES-OTHERS.txt", others, false}}, texts...)
 			name := fmt.Sprintf("ygg-%s-%s-%s", cli.Version, goos, arch)
 			if goos == "windows" {
 				files[0].name = "ygg.exe"
@@ -94,7 +98,7 @@ func build(out string) error {
 		if err != nil {
 			return err
 		}
-		b, err := zipped(files)
+		b, err := zipped(append(files, texts...))
 		if err := put(fmt.Sprintf("yggdrasil-%s-%s.zip", cli.Version, browser), b, err); err != nil {
 			return err
 		}
@@ -181,33 +185,35 @@ internal/site/public_suffix_list.dat in the source of Yggdrasil.
 	return b.Bytes(), nil
 }
 
+// extensionFiles are all files of the extension. A new one has to be added
+// here, so that nothing gets into a package by accident.
+var extensionFiles = []string{
+	"address.js", "background.js", "fields.js", "icon128.png", "icon16.png", "icon32.png", "icon48.png", "judge.js",
+	"manifest.json", "page.js", "popup.css", "popup.html", "popup.js", "words.js",
+}
+
 // extension reads a built extension and checks that it fits this program.
 func extension(dir string) ([]file, error) {
-	var files []file
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		if !d.Type().IsRegular() || strings.HasPrefix(d.Name(), ".") {
-			return errors.New("does not belong into the extension: " + path)
-		}
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(dir, path)
-		files = append(files, file{filepath.ToSlash(rel), b, false})
-		return err
-	})
+	there, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("build the extension first (node extension/build.mjs): %w", err)
 	}
-	i := slices.IndexFunc(files, func(f file) bool { return f.name == "manifest.json" })
-	if i < 0 {
-		return nil, errors.New("no manifest.json in " + dir)
+	for _, d := range there {
+		if !slices.Contains(extensionFiles, d.Name()) {
+			return nil, errors.New("not on the list of the extension's files: " + filepath.Join(dir, d.Name()))
+		}
 	}
+	var files []file
+	for _, name := range extensionFiles {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, file{name, b, false})
+	}
+	manifest := files[slices.Index(extensionFiles, "manifest.json")].body
 	var m struct{ Version string }
-	if err := json.Unmarshal(files[i].body, &m); err != nil {
+	if err := json.Unmarshal(manifest, &m); err != nil {
 		return nil, err
 	}
 	if m.Version != cli.Version {

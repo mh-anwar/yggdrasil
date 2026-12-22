@@ -12,12 +12,14 @@ import (
 	"slices"
 )
 
-// record is install.json: everything install created. Each thing is written
-// here before it is made, so that a broken install can still be removed.
+// record is install.json: everything install created. Files and settings are
+// written here before they are made, so that a broken install can be removed;
+// folders after, so that only our own are listed.
 type record struct {
 	Version  int             `json:"version"`
+	Program  string          `json:"program,omitempty"` // the path of ygg at the last install
 	Browsers []string        `json:"browsers,omitempty"`
-	Folders  []string        `json:"folders,omitempty"` // parents first
+	Folders  []string        `json:"folders,omitempty"` // that were not there before, parents first
 	Files    []recordedFile  `json:"files,omitempty"`
 	Keys     []string        `json:"registry_keys,omitempty"` // parents first
 	Values   []recordedValue `json:"registry_values,omitempty"`
@@ -38,6 +40,9 @@ type recordedValue struct {
 type recordedAgent struct {
 	Name    string `json:"name"`
 	Program string `json:"program"` // the path of ygg it was registered with
+	// Home is the folder of its settings, if CLAUDE_CONFIG_DIR or CODEX_HOME
+	// named one.
+	Home string `json:"home,omitempty"`
 	// Config is the agent's settings file, if it did not exist before.
 	Config string `json:"new_config,omitempty"`
 }
@@ -46,9 +51,9 @@ func (r *record) empty() bool {
 	return len(r.Folders)+len(r.Files)+len(r.Keys)+len(r.Values)+len(r.Agents) == 0
 }
 
-func (r *record) agent(name string) *recordedAgent {
+func (r *record) agent(name, home string) *recordedAgent {
 	for i := range r.Agents {
-		if r.Agents[i].Name == name {
+		if r.Agents[i].Name == name && r.Agents[i].Home == home {
 			return &r.Agents[i]
 		}
 	}
@@ -102,7 +107,10 @@ func (s *System) save(r *record) error {
 func (s *System) mkdir(r *record, dir string) error {
 	var missing []string
 	for d := dir; ; d = filepath.Dir(d) {
-		_, err := os.Stat(d)
+		i, err := os.Stat(d)
+		if err == nil && !i.IsDir() {
+			return errors.New(d + " is not a folder")
+		}
 		if err == nil {
 			break
 		}
@@ -114,21 +122,20 @@ func (s *System) mkdir(r *record, dir string) error {
 			break
 		}
 	}
-	slices.Reverse(missing)
-	if len(missing) == 0 {
-		return nil
-	}
-	for _, d := range missing {
+	for _, d := range slices.Backward(missing) {
+		if err := os.Mkdir(d, 0o700); errors.Is(err, fs.ErrExist) && isDir(d) {
+			continue // someone else was quicker, so it is not ours
+		} else if err != nil {
+			return err
+		}
 		if !slices.Contains(r.Folders, d) {
 			r.Folders = append(r.Folders, d)
 		}
 	}
-	if dir != s.State {
-		if err := s.save(r); err != nil {
-			return err
-		}
+	if len(missing) == 0 || dir == s.State {
+		return nil
 	}
-	return os.MkdirAll(dir, 0o700)
+	return s.save(r)
 }
 
 // replace writes a file in one step.
@@ -154,6 +161,14 @@ func replace(path string, b []byte, mode fs.FileMode) error {
 func hash(b []byte) string {
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
+}
+
+// removeFolder removes an empty folder. A link to one is not ours: Remove
+// would delete it whatever is behind it.
+func removeFolder(path string) {
+	if i, err := os.Lstat(path); err == nil && i.IsDir() {
+		os.Remove(path)
+	}
 }
 
 func isDir(path string) bool {

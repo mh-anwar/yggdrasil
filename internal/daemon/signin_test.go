@@ -111,14 +111,14 @@ func TestOrderOfChecks(t *testing.T) {
 		"no web address":              {rules: "bad", url: "x", want: proto.BadRequest, unlogged: true},
 		"file":                        {rules: "bad", url: "file:///etc/passwd", want: proto.NotHTTPS, unlogged: true},
 		"tab before rules":            {rules: "bad", url: gh, tab: &proto.FoundTab{}, want: proto.NoTab, unlogged: true},
-		"other origin than asked for": {rules: "bad", url: gh, tab: &proto.FoundTab{TabID: 1, Origin: "https://github.com.evil.test", Access: true}, want: proto.NoTab, unlogged: true},
+		"other origin than asked for": {rules: "bad", url: gh, tab: &proto.FoundTab{TabID: 1, Origin: "https://github.com.evil.org", Access: true}, want: proto.NoTab, unlogged: true},
 		"https before rules":          {rules: "bad", url: "http://github.com", tab: &proto.FoundTab{TabID: 1, Origin: "http://github.com", Access: true}, want: proto.NotHTTPS, unlogged: true},
 		"access before rules":         {rules: "bad", url: gh, tab: &proto.FoundTab{TabID: 1, Origin: gh}, want: proto.NoSiteAccess},
 		"rules file":                  {rules: "bad", url: gh, tab: &proto.FoundTab{TabID: 1, Origin: gh, Access: true}, locked: true, want: proto.RulesInvalid},
 		"never before the vault":      {rules: never, url: gh, tab: &proto.FoundTab{TabID: 1, Origin: gh, Access: true}, locked: true, want: proto.DeniedByRule},
 		"locked":                      {rules: allowAll, url: gh, tab: &proto.FoundTab{TabID: 1, Origin: gh, Access: true}, locked: true, want: proto.VaultLocked, vault: "find"},
-		"no entry":                    {rules: allowAll, url: "https://none.test", tab: &proto.FoundTab{TabID: 1, Origin: "https://none.test", Access: true}, want: proto.NoEntry, vault: "find"},
-		"no entry, before asking":     {rules: `{"version":1,"default":"ask"}`, url: "https://none.test", tab: &proto.FoundTab{TabID: 1, Origin: "https://none.test", Access: true}, want: proto.NoEntry, vault: "find"},
+		"no entry":                    {rules: allowAll, url: "https://none.org", tab: &proto.FoundTab{TabID: 1, Origin: "https://none.org", Access: true}, want: proto.NoEntry, vault: "find"},
+		"no entry, before asking":     {rules: `{"version":1,"default":"ask"}`, url: "https://none.org", tab: &proto.FoundTab{TabID: 1, Origin: "https://none.org", Access: true}, want: proto.NoEntry, vault: "find"},
 		"several accounts":            {rules: allowAll, url: "https://example.com", tab: &proto.FoundTab{TabID: 1, Origin: "https://example.com", Access: true}, want: proto.AmbiguousAccount, vault: "find"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -252,10 +252,10 @@ func TestFormChecks(t *testing.T) {
 		calls  string
 	}{
 		"http":                        {forms: []proto.Form{with(first, "http://github.com", gh)}, code: proto.NotHTTPS, calls: "find"},
-		"another site at once":        {forms: []proto.Form{with(first, "https://evil.test", "https://evil.test")}, code: proto.NoTab, calls: "find"},
-		"sent to another site":        {forms: []proto.Form{with(first, gh, "https://evil.test")}, code: proto.CrossSiteForm, calls: "find"},
+		"another site at once":        {forms: []proto.Form{with(first, "https://evil.org", "https://evil.org")}, code: proto.NoTab, calls: "find"},
+		"sent to another site":        {forms: []proto.Form{with(first, gh, "https://evil.org")}, code: proto.CrossSiteForm, calls: "find"},
 		"sent without https":          {forms: []proto.Form{with(first, gh, "http://github.com")}, code: proto.CrossSiteForm, calls: "find"},
-		"another site later":          {forms: []proto.Form{first, with(code, "https://evil.test", "https://evil.test")}, status: "needs_user/other_site", calls: "find password"},
+		"another site later":          {forms: []proto.Form{first, with(code, "https://evil.org", "https://evil.org")}, status: "needs_user/other_site", calls: "find password"},
 		"http later":                  {forms: []proto.Form{first, with(code, "http://github.com", gh)}, status: "needs_user/other_site", calls: "find password"},
 		"never for the later host":    {forms: []proto.Form{first, with(code, "https://auth.github.com", gh)}, rules: rule("claude", "auth.github.com", "sign_in", "never"), code: proto.DeniedByRule, calls: "find password"},
 		"rules broken in between":     {forms: []proto.Form{first, code}, rules: "{", code: proto.RulesInvalid, calls: "find password"},
@@ -568,8 +568,8 @@ func TestResume(t *testing.T) {
 			a.failsWith("2", proto.NoEntry)
 		},
 		"another site": func(h *harness, a, b *peer) {
-			a.send("2", signIn("https://pin.test"))
-			b.tabs("exact", at(42, "https://pin.test"))
+			a.send("2", signIn("https://pin.org"))
+			b.tabs("exact", at(42, "https://pin.org"))
 			want[proto.Approvals](b)
 		},
 		"never since": func(h *harness, a, b *peer) {

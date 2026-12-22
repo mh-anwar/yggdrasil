@@ -130,9 +130,9 @@ func newVault() *fakeVault {
 		name: "keepassxc",
 		entries: []vault.Entry{
 			{ID: "gh", Name: "GitHub", Username: "mo@example.com", URLs: []string{"https://github.com"}},
-			{ID: "ex1", Name: "Example", Username: "one", URLs: []string{"https://example.com", "https://hidden.test"}},
+			{ID: "ex1", Name: "Example", Username: "one", URLs: []string{"https://example.com", "https://hidden.org"}},
 			{ID: "ex2", Name: "Example", Username: "two", URLs: []string{"https://example.com"}},
-			{ID: "pin", Name: "Pin", Username: "p", URLs: []string{"https://pin.test"}},
+			{ID: "pin", Name: "Pin", Username: "p", URLs: []string{"https://pin.org"}},
 		},
 		fields: map[string]map[vault.Field]string{
 			"gh":  {vault.Password: password, vault.Code: "yes", "api-key": apiKey, vault.Username: "mo@example.com"},
