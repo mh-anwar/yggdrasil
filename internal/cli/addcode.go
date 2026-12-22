@@ -1,0 +1,168 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/mh-anwar/yggdrasil/internal/client"
+	"github.com/mh-anwar/yggdrasil/internal/otpimport"
+	"github.com/mh-anwar/yggdrasil/internal/proto"
+)
+
+const addCodeHelp = `
+With --image it reads the QR code in a PNG or JPEG file: a screenshot, or a
+photo of the phone's screen. Without it, it asks for the setup key or the
+otpauth:// link; what you paste is not shown.
+
+Where to find it:
+- Google Authenticator: menu > Transfer accounts > Export. Photograph the QR
+  code, or take the screenshot on another device.
+- Aegis, Ente Auth, 2FAS and others: open the entry and show its QR code or key.
+- Authy and Microsoft Authenticator give nothing out. Set up the authenticator
+  again in the site's security settings and use the new QR code or key.
+
+Bitwarden takes the code directly. For KeePassXC you get the key and the steps
+to enter it by hand. 1Password scans the QR code from the screen itself.`
+
+const twoFactorNote = `Before you go on: with the password and the code in the same password manager,
+whoever opens it has both. That still protects you if the password leaks from
+the site. For accounts where this matters, leave the code on your phone and
+enter it yourself.
+`
+
+func addCodeCmd(ctx context.Context, _ *command, args []string) error {
+	var account, picture string
+	others, err := flags(args, func(f *flag.FlagSet) {
+		f.StringVar(&account, "account", "", "")
+		f.StringVar(&picture, "image", "", "")
+	})
+	if err != nil {
+		return err
+	}
+	if len(others) != 1 || others[0] == "" {
+		return usageError{"Say which site the code is for, such as github.com."}
+	}
+	site := others[0]
+	if !atTerminal() {
+		return errors.New("This shows or takes a secret, so it only works in a terminal where you type yourself, without redirecting input or output.")
+	}
+	fmt.Print(twoFactorNote, "\n")
+
+	var text string
+	if picture != "" {
+		f, err := os.Open(picture)
+		if err != nil {
+			return fmt.Errorf("The picture could not be opened: %s", clean(picture))
+		}
+		text, err = otpimport.ReadQR(f)
+		f.Close()
+		if err != nil {
+			return sentence(err)
+		}
+	} else {
+		s, err := askHidden(ctx, "Paste the setup key or the otpauth:// link (not shown): ")
+		if err != nil {
+			return err
+		}
+		text = string(s.Reveal())
+		s.Wipe()
+	}
+	codes, rest, err := otpimport.Parse(text)
+	if err != nil {
+		if picture != "" && errors.Is(err, otpimport.ErrFormat) {
+			return errors.New("The QR code in this picture is not for an authenticator.")
+		}
+		return sentence(err)
+	}
+	defer func() {
+		for _, c := range codes {
+			c.Key.Wipe()
+		}
+	}()
+	if rest > 0 {
+		fmt.Printf("Your phone splits this export into %d QR codes. If the account is not listed here, use the picture of another one.\n", rest+1)
+	}
+	pick := 0
+	if len(codes) > 1 {
+		var lines []string
+		for _, c := range codes {
+			lines = append(lines, c.Label())
+		}
+		if pick, err = choose(ctx, "The picture holds several accounts:", lines); err != nil {
+			return err
+		}
+	}
+	code := codes[pick]
+
+	c, err := dialUser(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	err = storeCode(ctx, c, site, account, code)
+	var e *proto.Error
+	if errors.As(err, &e) && e.Code == proto.AmbiguousAccount && len(e.Accounts) > 0 {
+		var lines []string
+		for _, a := range e.Accounts {
+			lines = append(lines, accountLine(a))
+		}
+		n, err2 := choose(ctx, "Several accounts fit this site:", lines)
+		if err2 != nil {
+			return err2
+		}
+		err = storeCode(ctx, c, site, e.Accounts[n].ID, code)
+	}
+	switch {
+	case err == nil:
+		fmt.Println("The code is stored in your password manager.")
+	case errors.As(err, &e) && e.Code == proto.ManualStep && e.Vault == "keepassxc":
+		if err := showOnce(ctx, func(w io.Writer) { keepassSteps(w, line(e.Name), code) }); err != nil {
+			return err
+		}
+	case errors.As(err, &e) && e.Code == proto.ManualStep:
+		fmt.Printf("Yggdrasil cannot store this for you. In 1Password, open the entry %q, choose\nEdit > add more > One-Time Password, and scan the QR code from the screen or\npaste the setup key.\n", line(e.Name))
+	default:
+		return err
+	}
+	fmt.Println("\nKeep the code on your phone until a sign-in with the new one has worked.")
+	if picture != "" {
+		fmt.Printf("Then delete the picture, since anyone who has it can make your codes: %s\n", clean(picture))
+	}
+	return nil
+}
+
+func storeCode(ctx context.Context, c *client.Client, site, account string, code otpimport.Code) error {
+	link := code.Link()
+	defer link.Wipe()
+	return c.AddCode(ctx, proto.AddCode{URL: site, Account: account, OTPAuth: link})
+}
+
+func keepassSteps(w io.Writer, entry string, c otpimport.Code) {
+	fmt.Fprintf(w, "KeePassXC takes codes only by hand. In KeePassXC:\n\n")
+	fmt.Fprintf(w, "1. Right-click the entry %q > TOTP > Set up TOTP...\n", entry)
+	fmt.Fprintf(w, "2. Secret key:\n\n   ")
+	w.Write(c.Key.Reveal())
+	fmt.Fprint(w, "\n\n")
+	switch {
+	case c.Steam:
+		fmt.Fprintln(w, "3. Choose \"Steam token settings\".")
+	case c.Digits != 6 || c.Period != 30 || c.Algorithm != "SHA1":
+		fmt.Fprintf(w, "3. Choose \"Use custom settings\": algorithm %s, time step %s seconds, %s digits.\n",
+			strings.Replace(c.Algorithm, "SHA", "SHA-", 1), strconv.Itoa(c.Period), strconv.Itoa(c.Digits))
+	default:
+		fmt.Fprintln(w, "3. Leave \"Default settings\" as it is.")
+	}
+	fmt.Fprintln(w, "4. Press OK, then save the database.")
+}
+
+// sentence makes the texts of other packages look like those here.
+func sentence(err error) error {
+	s := err.Error()
+	return errors.New(strings.ToUpper(s[:1]) + s[1:] + ".")
+}
