@@ -43,6 +43,10 @@
     "message": "The browser has not loaded that tab, so nothing was filled. Load its page, then call sign_in again.",
     "when": "the browser unloaded the tab to save memory, or restored it without loading it"
   },
+  "tab_hidden": {
+    "message": "The page has a sign-in form that browsers only draw while the tab is shown. Show that tab with your browser tool, then call sign_in again.",
+    "when": "nothing usable is visible, the tab is hidden, and it holds sign-in fields that cannot be seen; also after a step, with after_submit"
+  },
   "not_https": {
     "message": "Passwords are only filled on https pages, or on localhost.",
     "when": "scheme check on the origin the browser reports"

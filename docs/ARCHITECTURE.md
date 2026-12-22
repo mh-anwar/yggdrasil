@@ -510,6 +510,7 @@ One closed list. Texts are fixed; text from a password manager, a page or the sy
 | `ambiguous_tab` | more than one candidate; carries tabs | Several tabs show that address. Call again with the choice of one of these tabs. |
 | `tab_busy` | second sign_in for the same tab | A sign-in is already running in that tab. |
 | `tab_not_loaded` | the browser unloaded the tab to save memory, or restored it without loading it | The browser has not loaded that tab, so nothing was filled. Load its page, then call sign_in again. |
+| `tab_hidden` | nothing usable is visible, the tab is hidden, and it holds sign-in fields that cannot be seen; also after a step, with after_submit | The page has a sign-in form that browsers only draw while the tab is shown. Show that tab with your browser tool, then call sign_in again. |
 | `not_https` | scheme check on the origin the browser reports | Passwords are only filled on https pages, or on localhost. |
 | `no_site_access` | host permission missing, or a page extensions may not touch | The user has not given the extension access to this site. |
 | `no_form` | probe found nothing in 5 s and there is no unfinished sign-in | No sign-in form is visible. Open it first. Forms inside a frame of another site are not supported. |
@@ -602,12 +603,18 @@ After a submit the background sends `check` until one of these holds for two che
 |---|---|
 | a sign-in form with something new to fill | next `form` |
 | a code field again after a code-only step | `form` with `rejected: true` |
-| the password form again in a new document, or still there with a new visible error (`role=alert`, `aria-invalid`) | `failed`/`rejected` |
-| text about approving on a phone; a security key or passkey; a visible captcha frame (reCAPTCHA, hCaptcha, Turnstile, Arkose) | `needs_user` with `push`, `hardware_key`, `captcha` |
-| no sign-in form, and the form's fields left or the document changed | `signed_in` |
+| the password form again in a new document, or still there with a new visible error (`role=alert`, `aria-invalid`, or words such as "incorrect password" in the four languages) | `failed`/`rejected` |
+| such words, new, on a short page of the same site without a form; on a longer page or another site | `failed`/`rejected`; `failed`/`unclear` |
+| after a second code the same words as before, for 5 s | `form` with `rejected: true` |
+| the tab is hidden, and a sign-in field that was not filled yet is there but cannot be seen | error `tab_hidden` |
+| words about a code and short empty fields that are not understood | `needs_user`/`unknown` |
+| text about approving on a phone; a security key or passkey; a visible captcha frame (reCAPTCHA, hCaptcha, Turnstile, Arkose, DataDome) | `needs_user` with `push`, `hardware_key`, `captcha` |
+| no sign-in form, and the form's fields left or the document changed; with a spinner in the page only after 5 quiet seconds | `signed_in` |
 | none of these in 15 s | `failed`/`unclear` |
 
 `signed_in` is an inference: "no sign-in form is left". No page tells it for certain, so the message asks the agent to look. Everything else that waits for a person and matches no word list ends as `unclear` or, wrongly, `signed_in`.
+
+Browsers stop animation frames in hidden tabs **[tried: none in Chromium, about one a second in Firefox]**, so forms that fade in may never show there. Nothing the extension may do changes that (`tabs.warmup` in Firefox does not), and fields that cannot be seen are not filled, so the agent is told to show the tab.
 
 A new document: the port closes; when `tabs.onUpdated` reports `complete`, `page.js` is injected again and the origin goes to the daemon in the next `form`.
 
