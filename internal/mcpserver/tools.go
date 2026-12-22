@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mh-anwar/yggdrasil/internal/program"
 	"github.com/mh-anwar/yggdrasil/internal/proto"
 	"github.com/mh-anwar/yggdrasil/internal/run"
 	"github.com/mh-anwar/yggdrasil/internal/site"
@@ -83,12 +84,18 @@ func (s *Server) runWithSecrets(ctx context.Context, args json.RawMessage) (any,
 			return badRequest("url must be the site the key belongs to, such as github.com.")
 		}
 	}
+	var stdout, stderr capped
+	path, err := program.Resolve(q.Argv[0], q.Cwd)
+	if err != nil { // before anybody is asked for a key
+		r, _ := run.NotStarted(err, &stderr)
+		return runResult{Status: "exited", ExitCode: &r.ExitCode, Stderr: stderr.text()}, false
+	}
 	d, err := s.Dial(ctx)
 	if err != nil {
 		return fail(err)
 	}
 	defer d.Close()
-	secrets, err := d.Secrets(ctx, proto.SecretsRequest{Program: run.Describe(q.Argv, q.Cwd), Secrets: q.Secrets})
+	secrets, err := d.Secrets(ctx, proto.SecretsRequest{Program: path, Inline: program.Inline(path), Secrets: q.Secrets})
 	if err != nil {
 		return fail(err)
 	}
@@ -97,9 +104,8 @@ func (s *Server) runWithSecrets(ctx context.Context, args json.RawMessage) (any,
 			v.Wipe()
 		}
 	}()
-	var stdout, stderr capped
 	r, err := run.Run(ctx, run.Spec{
-		Argv: q.Argv, Dir: q.Cwd, Stdin: io.Reader(strings.NewReader(q.Stdin)),
+		Program: path, Argv: q.Argv, Dir: q.Cwd, Stdin: io.Reader(strings.NewReader(q.Stdin)),
 		Secrets: secrets, Timeout: time.Duration(timeout) * time.Second,
 	}, &stdout, &stderr)
 	if err != nil {

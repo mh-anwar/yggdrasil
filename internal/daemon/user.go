@@ -3,12 +3,14 @@ package daemon
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
 
 	"github.com/mh-anwar/yggdrasil/internal/history"
+	"github.com/mh-anwar/yggdrasil/internal/program"
 	"github.com/mh-anwar/yggdrasil/internal/proto"
 	"github.com/mh-anwar/yggdrasil/internal/redact"
 	"github.com/mh-anwar/yggdrasil/internal/rules"
@@ -28,6 +30,11 @@ type wanted struct {
 
 // secrets releases the keys of one command: all or none.
 func (s *server) secrets(ctx context.Context, agent string, req proto.SecretsRequest) (res proto.SecretsResult, err error) {
+	if !filepath.IsAbs(req.Program) {
+		return res, proto.NewError(proto.BadRequest)
+	}
+	// Not only what the client says: an old one may know fewer such programs.
+	prog := rules.Program{Path: req.Program, Inline: req.Inline || program.Inline(req.Program)}
 	var ws []*wanted
 	for name, ref := range req.Secrets {
 		page, err := site.Named(ref.URL)
@@ -52,7 +59,7 @@ func (s *server) secrets(ctx context.Context, agent string, req proto.SecretsReq
 		if err != nil {
 			outcome = asError(err).Code
 		}
-		if recordSecrets(agent, req.Program, outcome, ws) != nil && err == nil {
+		if recordSecrets(agent, prog, outcome, ws) != nil && err == nil {
 			err = proto.NewError(proto.Internal) // nothing is released without a record
 		}
 		if err != nil {
@@ -75,8 +82,8 @@ func (s *server) secrets(ctx context.Context, agent string, req proto.SecretsReq
 		}
 		var open []*wanted
 		for _, w := range ws {
-			action := set.Decide(agent, rules.Command, w.page.Host())
-			if action == rules.Never || w.entry.from != nil && forbidden(set, agent, w.entry) {
+			action := set.DecideCommand(agent, w.page.Host(), prog)
+			if action == rules.Never || w.entry.from != nil && forbidden(set, agent, prog, w.entry) {
 				return res, proto.NewError(proto.DeniedByRule)
 			}
 			if action == rules.Ask && w.decision == "rule" {
@@ -89,7 +96,7 @@ func (s *server) secrets(ctx context.Context, agent string, req proto.SecretsReq
 		if slices.ContainsFunc(ws, func(w *wanted) bool { return w.ref.Field == string(vault.Code) }) {
 			return res, proto.NewError(proto.NoField) // codes are for sign-ins only
 		}
-		if err := s.choose(ctx, set, agent, req.Program, ws, open); err != nil {
+		if err := s.choose(ctx, set, agent, prog, ws, open); err != nil {
 			return res, err
 		}
 		if history.Check() != nil {
@@ -117,7 +124,7 @@ func wipe(ws []*wanted) {
 }
 
 // choose finds the entry of each key, asking the user about those in open.
-func (s *server) choose(ctx context.Context, set *rules.Set, agent, program string, ws, open []*wanted) error {
+func (s *server) choose(ctx context.Context, set *rules.Set, agent string, prog rules.Program, ws, open []*wanted) error {
 	found := map[string][]entry{}
 	var qs []*question
 	groups := map[string]*question{} // keys of the same site and entries
@@ -134,7 +141,7 @@ func (s *server) choose(ctx context.Context, set *rules.Set, agent, program stri
 			if es, err = s.find(ctx, w.page, w.ref.Account); err != nil {
 				return err
 			}
-			es = slices.DeleteFunc(es, func(e entry) bool { return forbidden(set, agent, e) })
+			es = slices.DeleteFunc(es, func(e entry) bool { return forbidden(set, agent, prog, e) })
 			found[key] = es
 		}
 		if len(es) == 0 {
@@ -153,8 +160,7 @@ func (s *server) choose(ctx context.Context, set *rules.Set, agent, program stri
 		}
 		q := groups[key]
 		if q == nil {
-			q = newQuestion(set, agent, rules.Command, w.page.Host(), es)
-			q.Program = program
+			q = newQuestion(set, agent, rules.Command, w.page.Host(), prog, es)
 			groups[key] = q
 			qs = append(qs, q)
 		}
@@ -178,24 +184,24 @@ func (s *server) choose(ctx context.Context, set *rules.Set, agent, program stri
 
 // forbidden reports whether a never rule for commands covers any address of
 // the entry. One that cannot be read counts as covered, if there is any.
-func forbidden(set *rules.Set, agent string, e entry) bool {
+func forbidden(set *rules.Set, agent string, prog rules.Program, e entry) bool {
 	return slices.ContainsFunc(e.URLs, func(u string) bool {
 		if strings.TrimSpace(u) == "" {
 			return false
 		}
 		host, err := site.HostOf(u)
 		if err != nil {
-			return set.HasNever(agent, rules.Command)
+			return set.HasNever(agent, prog)
 		}
-		return set.Forbids(agent, rules.Command, host)
+		return set.Forbids(agent, host, prog)
 	})
 }
 
 // recordSecrets writes one line for each entry, with the names it was for.
-func recordSecrets(agent, program, outcome string, ws []*wanted) error {
+func recordSecrets(agent string, prog rules.Program, outcome string, ws []*wanted) error {
 	var lines []*history.Entry
 	for _, w := range ws {
-		h := history.Entry{Agent: agent, Use: rules.Command, Site: w.page.Host(), Decision: w.decision, Outcome: outcome, Program: program}
+		h := history.Entry{Agent: agent, Use: rules.Command, Site: w.page.Host(), Decision: w.decision, Outcome: outcome, Program: prog.Path, Inline: prog.Inline}
 		if w.entry.from != nil {
 			h.Vault, h.Entry, h.Account = w.entry.from.Name(), clip(w.entry.Name), w.entry.label()
 		}

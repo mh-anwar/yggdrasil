@@ -59,11 +59,20 @@ async function main() {
   check('pair', r.code === 0, r);
   rig.i3('[class="(?i)keepassxc"] move container to workspace 9');
 
+  // Programs of their own, since no rule allows a shell.
+  const tool = `${rig.T}/tool`;
+  fs.writeFileSync(tool, `#!/bin/sh
+case "$1" in
+  forms) echo "len \${#K} $K"; for f in base64 base32; do printf %s "u:$K" | $f; done; python3 -c 'import os; print(os.environ["K"][::-1])'; echo "$X" >&2;;
+  length) echo \${#K};;
+  copy) cat; echo "$K"; exit 3;;
+esac
+`, { mode: 0o755 });
   const config = `${rig.config}/yggdrasil/rules.json`;
   fs.mkdirSync(path.dirname(config), { recursive: true, mode: 0o700 });
   fs.writeFileSync(config, JSON.stringify({ version: 1, default: 'ask', rules: [
     { agent: 'claude', site: 'localhost', use: 'sign_in', action: 'allow' }, { agent: '*', site: '127.0.0.1', use: '*', action: 'never' },
-    { agent: 'claude', site: 'example.com', use: 'command', action: 'allow' }] }), { mode: 0o600 });
+    ...[tool, '/usr/bin/true'].map(program => ({ agent: 'claude', site: 'example.com', use: 'command', program, action: 'allow' }))] }), { mode: 0o600 });
 
   rig.i3('workspace 2');
   const [firefox, chromium] = [await rig.browser('firefox'), await rig.browser('chromium')];
@@ -130,16 +139,19 @@ async function main() {
   check('nothing is filled while the question is open', firefox.posts(asked).length === 0);
 
   // --- commands
-  r = await claude.command({ argv: ['sh', '-c', 'echo "len ${#K} $K"; printf %s "u:$K" | base64; echo "$X" >&2'], secrets: { K: { url: 'api.example.com' }, X: { url: 'api.example.com', field: 'extra' } } });
-  check('a command gets the key and its output does not have it', r.status === 'exited' && r.exit_code === 0 && r.stdout.startsWith(`len ${S.key.length} [redacted`) && !forms(S.key).some(f => r.stdout.includes(f)) && /^\[redacted/.test(r.stderr), r);
+  r = await claude.command({ argv: [tool, 'forms'], secrets: { K: { url: 'api.example.com' }, X: { url: 'api.example.com', field: 'extra' } } });
+  check('a command gets the key and its output does not have it', r.status === 'exited' && r.exit_code === 0 && r.stdout.startsWith(`len ${S.key.length} [redacted`) && ![...forms(S.key), [...S.key].reverse().join('')].some(f => r.stdout.includes(f)) && r.stdout.split('[redacted').length === 5 && /^\[redacted/.test(r.stderr), r);
   r = await claude.command({ argv: ['true'], secrets: { K: { url: 'dup.example.com' } } });
   check('several accounts are named with ids', r.code === 'ambiguous_account' && r.accounts?.length === 2 && r.accounts.every(a => a.id), r);
-  r = await claude.command({ argv: ['sh', '-c', 'echo ${#K}'], secrets: { K: { url: 'dup.example.com', account: r.accounts?.[1]?.id } } });
+  r = await claude.command({ argv: [tool, 'length'], secrets: { K: { url: 'dup.example.com', account: r.accounts?.[1]?.id } } });
   check('and one can be picked by its id', r.stdout === `${S.dup1.length}\n`, r);
-  r = await rig.run(['run', '--agent', 'claude', 'K=api.example.com', '--', 'sh', '-c', 'cat; echo "$K"; exit 3'], { stdin: 'in ' });
+  r = await rig.run(['run', '--agent', 'claude', 'K=api.example.com', '--', tool, 'copy'], { stdin: 'in ' });
   check('ygg run', r.code === 3 && r.out === 'in [redacted by yggdrasil]\n', r);
   r = await rig.run(['run', '--agent', 'claude', 'K=http://127.0.0.1', '--', 'touch', `${rig.T}/ran`]);
   check('ygg run: never is 125 and the command does not run', r.code === 125 && !fs.existsSync(`${rig.T}/ran`), r);
+
+  // The rules name two programs. Everything else asks, and a shell whatever the rules say.
+  const spot = claude.command({ argv: ['sh', '-c', 'echo "$K" | tr a-z b-za'], secrets: { K: { url: 'api.example.com' } } });
 
   // --- the user was never disturbed
   typing = false; await typist; await sleep(500);
@@ -159,6 +171,14 @@ async function main() {
   r = await question;
   used.push(firefox.posts(asked).at(-1)?.params.code);
   check('allowed once in the popup: signed in', r.status === 'signed_in' && firefox.posts(asked).length === 2, r);
+  const spotPopup = await chromium.popup();
+  await until('the question about the shell', () => spotPopup.js(`document.querySelector('article')?.textContent.includes('/sh')`));
+  check('a shell is asked about in spite of the rule, and cannot be allowed for good', await spotPopup.js(`!document.querySelector('button[data-decision="allow_always"]')`));
+  await sleep(600);
+  await spotPopup.click('button[data-decision="refuse"]');
+  r = await spot;
+  check('and gets nothing when refused', r.code === 'refused_by_user', r);
+  await spotPopup.close();
   const againUrl = `${chromium.http}/${chromium.mount(PAGES)}/login`;
   await chromium.open(againUrl);
   const second = codex.signIn({ url: againUrl });
@@ -181,7 +201,7 @@ async function main() {
 
   // --- what the user can read afterwards
   const history = await rig.run(['history']), rules = await rig.run(['rules']);
-  check('the history shows who did what', /claude +sign in to localhost as mo@example.com \(Site\).*signed in/.test(history.out) && /refused by a rule/.test(history.out) && /codex.*refused by you/.test(history.out) && /run \S+\/sh, running code typed on the spot with K from api.example.com/.test(history.out), history.out);
+  check('the history shows who did what', /claude +sign in to localhost as mo@example.com \(Site\).*signed in/.test(history.out) && /refused by a rule/.test(history.out) && /codex.*refused by you/.test(history.out) && /run \S+\/sh, which runs what it is given, with K from api.example.com.*refused by you/.test(history.out), history.out);
   check('the rules show the new one', /codex +localhost +signing in +never/.test(rules.out), rules.out);
 
   // --- stop, search, uninstall

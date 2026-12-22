@@ -1,8 +1,10 @@
 package redact
 
 import (
+	"encoding/base32"
 	"encoding/base64"
 	"encoding/hex"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -10,8 +12,8 @@ import (
 	"github.com/mh-anwar/yggdrasil/internal/proto"
 )
 
-// A pattern is something to find: a secret as text, or its hex or base64
-// digits. It is matched unit by unit, and every unit accepts all the ways in
+// A pattern is something to find: a secret as text, or its hex, base64
+// or base32 digits. It is matched unit by unit, and every unit accepts all the ways in
 // which encoders write that character. So it does not matter which characters
 // an encoder leaves alone, or how deeply JSON is nested in JSON.
 type pattern struct {
@@ -26,6 +28,7 @@ const (
 	text kind = iota
 	hexDigits
 	base64Digits
+	base32Digits
 )
 
 type unit struct {
@@ -76,7 +79,7 @@ func patterns(secret string) []*pattern {
 			continue
 		}
 		seen[s] = true
-		out = append(out, newPattern(text, s, 0))
+		out = append(out, newPattern(text, s, 0), newPattern(text, reversed(s), 0))
 		out = append(out, encoded(s)...)
 		if strings.Contains(s, "\n") {
 			out = append(out, encoded(strings.ReplaceAll(s, "\n", "\r\n"))...)
@@ -116,7 +119,13 @@ func echoed(s string) string {
 	return b.String()
 }
 
-// encoded returns hex, and base64 of anything that contains s, such as
+func reversed(s string) string {
+	r := []rune(s)
+	slices.Reverse(r)
+	return string(r)
+}
+
+// encoded returns hex, and base64 and base32 of anything that contains s, such as
 // "user:secret" in a Basic header: the characters that depend on s alone at
 // each offset, and those after them for when nothing follows.
 func encoded(s string) []*pattern {
@@ -135,6 +144,14 @@ func encoded(s string) []*pattern {
 			out = append(out, newPattern(base64Digits, enc[from:], core))
 		}
 	}
+	// Base32 has five offsets: 5 bytes are 8 digits.
+	for pad := range 5 {
+		enc := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(append(make([]byte, pad), s...))
+		from := (8*pad + 4) / 5
+		if core := 8*(pad+len(s))/5 - from; core >= 4 {
+			out = append(out, newPattern(base32Digits, enc[from:], core))
+		}
+	}
 	return out
 }
 
@@ -142,8 +159,8 @@ func encoded(s string) []*pattern {
 func (p *pattern) starts() []byte {
 	u := p.units[0]
 	switch p.kind {
-	case hexDigits:
-		return []byte{u.b[0], byte(unicode.ToUpper(u.r))}
+	case hexDigits, base32Digits:
+		return []byte{lower(u.b[0]), byte(unicode.ToUpper(u.r))}
 	case base64Digits:
 		switch u.r {
 		case '+':
@@ -180,8 +197,8 @@ func (m *matcher) match(p *pattern, t []byte) (n int, more bool) {
 			switch p.kind {
 			case text:
 				m.char(u, at)
-			case hexDigits:
-				if lower(t[at]) == u.b[0] {
+			case hexDigits, base32Digits:
+				if lower(t[at]) == lower(u.b[0]) {
 					m.reach(at + 1)
 				}
 			case base64Digits:

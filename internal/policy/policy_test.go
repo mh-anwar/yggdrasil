@@ -120,7 +120,7 @@ func checkLinked(root, goos, overlay string) ([]string, error) {
 var importers = map[string][]string{
 	"net":                           {"internal/ipc"},
 	"github.com/Microsoft/go-winio": {"internal/ipc"},
-	"os/exec":                       {"internal/run", "internal/vault/child", "internal/client", "internal/install"},
+	"os/exec":                       {"internal/run", "internal/program", "internal/vault/child", "internal/client", "internal/install"},
 	module + "internal/run":         {"internal/cli", "internal/mcpserver"},
 	module + "internal/vault/child": {"internal/vault"},
 	"unsafe":                        {},
@@ -137,7 +137,8 @@ var allowedNames = map[string][]string{
 	"golang.org/x/sys/unix": strings.Fields(`Flock LOCK_EX LOCK_NB EWOULDBLOCK
 		GetsockoptUcred GetsockoptXucred SOL_SOCKET SO_PEERCRED SOL_LOCAL LOCAL_PEERCRED
 		Getpgrp IoctlGetInt IoctlSetPointerInt TIOCGPGRP TIOCSPGRP Kill SIGCHLD SIGCONT SIGKILL SIGTSTP SIGTTOU
-		Waitid Siginfo P_PID WNOHANG WSTOPPED SysctlKinfoProc`),
+		Waitid Siginfo P_PID WNOHANG WSTOPPED SysctlKinfoProc
+		Prctl PR_SET_DUMPABLE PtraceDenyAttach Getrlimit Setrlimit Rlimit RLIMIT_CORE`),
 	"golang.org/x/sys/windows": strings.Fields(`Handle CloseHandle SID GetCurrentProcessToken GetSecurityInfo SE_KERNEL_OBJECT OWNER_SECURITY_INFORMATION
 		LockFileEx LOCKFILE_EXCLUSIVE_LOCK LOCKFILE_FAIL_IMMEDIATELY Overlapped ERROR_IO_PENDING ERROR_LOCK_VIOLATION
 		CREATE_BREAKAWAY_FROM_JOB CREATE_NEW_PROCESS_GROUP CREATE_NO_WINDOW DETACHED_PROCESS
@@ -149,7 +150,7 @@ var allowedNames = map[string][]string{
 // The calls that start a program or open a pipe, word for word by file. No
 // other call, and no other use of these names, is possible.
 var calls = map[string][]string{
-	"internal/run/run.go":           {`exec.CommandContext(limited, s.Argv[0], s.Argv[1:]...)`},
+	"internal/run/run.go":           {`exec.CommandContext(limited, s.Program, s.Argv[1:]...)`},
 	"internal/vault/child/child.go": {`exec.CommandContext(ctx, program, args...)`},
 	"internal/client/start.go":      {`exec.Command(exe, "daemon")`},
 	"internal/install/system.go":    {`exec.CommandContext(ctx, name, args...)`},
@@ -159,8 +160,8 @@ var calls = map[string][]string{
 		`s.Command(ctx, at(agent, home), exe, addArgs(agent, env, want)...)`,
 		`s.Command(ctx, at(a.Name, a.Home), exe, removeArgs(a.Name)...)`,
 	},
-	"internal/cli/use.go":                       {`run.Run(ctx, run.Spec{Argv: argv, Stdin: os.Stdin, Secrets: secrets}, os.Stdout, os.Stderr)`},
-	"internal/mcpserver/tools.go":               {`run.Run(ctx, run.Spec{ Argv: q.Argv, Dir: q.Cwd, Stdin: io.Reader(strings.NewReader(q.Stdin)), Secrets: secrets, Timeout: time.Duration(timeout) * time.Second, }, &stdout, &stderr)`},
+	"internal/cli/use.go":                       {`run.Run(ctx, run.Spec{Program: path, Argv: argv, Stdin: os.Stdin, Secrets: secrets}, os.Stdout, os.Stderr)`},
+	"internal/mcpserver/tools.go":               {`run.Run(ctx, run.Spec{ Program: path, Argv: q.Argv, Dir: q.Cwd, Stdin: io.Reader(strings.NewReader(q.Stdin)), Secrets: secrets, Timeout: time.Duration(timeout) * time.Second, }, &stdout, &stderr)`},
 	"internal/vault/keepassxc/folder_darwin.go": {`child.Run(ctx, "/usr/bin/getconf", []string{"DARWIN_USER_TEMP_DIR"}, nil, nil)`},
 	"internal/vault/bitwarden/bitwarden.go":     {`child.Run(ctx, p.command, append(args, "--nointeraction"), extra, []byte(stdin))`},
 	"internal/vault/onepassword/onepassword.go": {`child.Run(ctx, p.command, args, []string{"OP_SERVICE_ACCOUNT_TOKEN=" + token, "OP_BIOMETRIC_UNLOCK_ENABLED=false"}, nil)`},
@@ -402,7 +403,7 @@ func TestSourceFindsMistakes(t *testing.T) {
 		{"internal/ipc/x_windows.go", `import w "golang.org/x/sys/windows"; var _ = w.DnsQuery`},
 		{"internal/ipc/x_windows.go", `import "golang.org/x/sys/windows"; var _ = windows.GetAddrInfoW`},
 		{"internal/run/run.go", `import "os/exec"; var _ = exec.Command("curl", "https://example.com")`},
-		{"internal/run/other.go", `import "os/exec"; var _ = exec.CommandContext(limited, s.Argv[0], s.Argv[1:]...)`},
+		{"internal/run/other.go", `import "os/exec"; var _ = exec.CommandContext(limited, s.Program, s.Argv[1:]...)`},
 		{"internal/run/run.go", `import "os/exec"; var _ = &exec.Cmd{Path: "/usr/bin/curl"}`},
 		{"internal/run/run.go", `import "os/exec"; var start = exec.Command`},
 		{"internal/run/run.go", `func f() { cmd.Path = "/usr/bin/curl" }`},

@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mh-anwar/yggdrasil/internal/program"
 	"github.com/mh-anwar/yggdrasil/internal/proto"
 	"github.com/mh-anwar/yggdrasil/internal/redact"
 	"github.com/mh-anwar/yggdrasil/internal/vault"
@@ -27,10 +28,19 @@ func sh(script string) Spec {
 	return Spec{Argv: []string{"sh", "-c", script}, Secrets: map[string]vault.Secret{"KEY": vault.NewSecret([]byte("test-hunter2"))}}
 }
 
+// start is Run as our callers use it.
+func start(ctx context.Context, s Spec, stdout, stderr io.Writer) (Result, error) {
+	var err error
+	if s.Program, err = program.Resolve(s.Argv[0], s.Dir); err != nil {
+		return NotStarted(err, stderr)
+	}
+	return Run(ctx, s, stdout, stderr)
+}
+
 func do(t *testing.T, s Spec) (Result, string, string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	r, err := Run(t.Context(), s, &out, &errOut)
+	r, err := start(t.Context(), s, &out, &errOut)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,11 +68,14 @@ func TestRefuses(t *testing.T) {
 	s := sh("echo ran")
 	s.Secrets["PIN"] = vault.NewSecret([]byte("123"))
 	var out bytes.Buffer
-	if _, err := Run(t.Context(), s, &out, &out); !errors.Is(err, proto.NewError(proto.SecretTooShort)) || out.Len() > 0 {
+	if _, err := start(t.Context(), s, &out, &out); !errors.Is(err, proto.NewError(proto.SecretTooShort)) || out.Len() > 0 {
 		t.Error(err, out.String())
 	}
 	if _, err := Run(t.Context(), Spec{}, &out, &out); err == nil {
 		t.Error("no command")
+	}
+	if _, err := Run(t.Context(), Spec{Program: "sh", Argv: []string{"sh"}}, &out, &out); err == nil {
+		t.Error("a name without its path")
 	}
 }
 
@@ -118,7 +131,7 @@ func TestCancelKillsTheGroup(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	time.AfterFunc(500*time.Millisecond, cancel)
 	var out bytes.Buffer
-	_, err := Run(ctx, sh("sleep 60 & echo $! > "+file+"; wait"), &out, &out)
+	_, err := start(ctx, sh("sleep 60 & echo $! > "+file+"; wait"), &out, &out)
 	if !errors.Is(err, proto.NewError(proto.Cancelled)) {
 		t.Error(err)
 	}
@@ -144,7 +157,7 @@ func TestHelper(t *testing.T) {
 		s.Argv = []string{os.Getenv("YGG_TEST_NOEXEC")}
 	}
 	s.Stdin = os.Stdin
-	r, err := Run(t.Context(), s, os.Stdout, os.Stderr)
+	r, err := start(t.Context(), s, os.Stdout, os.Stderr)
 	fmt.Printf("ended %d %v\n", r.ExitCode, err)
 	b := make([]byte, 10)
 	n, err := os.Stdin.Read(b)
@@ -216,4 +229,20 @@ func TestCtrlZ(t *testing.T) {
 	terminal(t, "bash --norc -i", []string{script},
 		"$ ", "$ME &\n", "ready", "\n", "$ ", "sleep 2; jobs\n", "Stopped", "fg\n", "$ME", "hello\n", "command got hello", "x\n",
 		"we got x", "exit\n")
+}
+
+// The file that was found and asked about is the one that runs, whatever its
+// name means by then.
+func TestRunsTheProgramThatWasResolved(t *testing.T) {
+	bin, work := t.TempDir(), t.TempDir()
+	os.WriteFile(bin+"/tool", []byte("#!/bin/sh\necho right\n"), 0o700)
+	os.WriteFile(work+"/tool", []byte("#!/bin/sh\necho wrong\n"), 0o700)
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	s := Spec{Argv: []string{"tool"}, Dir: work}
+	s.Program, _ = program.Resolve("tool", work)
+	t.Setenv("PATH", work+":/usr/bin:/bin")
+	var out bytes.Buffer
+	if _, err := Run(t.Context(), s, &out, &out); err != nil || out.String() != "right\n" {
+		t.Error(out.String(), err)
+	}
 }

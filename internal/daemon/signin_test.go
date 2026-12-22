@@ -968,6 +968,10 @@ func TestThingsBreak(t *testing.T) {
 		b.send(op, done("ended", ""))
 		a.result("1", "failed", "unclear")
 	})
+	run("tab is not loaded", func(h *harness, a, b *peer) {
+		b.send(h.begin(a, b, "1"), done("error", proto.TabNotLoaded))
+		a.failsWith("1", proto.TabNotLoaded)
+	})
 	run("extension names a daemon error", func(h *harness, a, b *peer) {
 		b.send(h.begin(a, b, "1"), done("error", proto.DeniedByRule))
 		a.failsWith("1", proto.Internal)

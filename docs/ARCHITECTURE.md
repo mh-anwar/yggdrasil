@@ -934,7 +934,8 @@ internal/client                       A   connect, start the daemon, typed calls
 internal/daemon internal/paths        A
 internal/site internal/rules          A   (site holds public_suffix_list.dat)
 internal/history internal/redact      A
-internal/run internal/vault           A   (vault/keepassxc, vault/onepassword, vault/bitwarden)
+internal/run internal/program         A
+internal/harden internal/vault        A   (vault/keepassxc, vault/onepassword, vault/bitwarden)
 extension/                            B   src/ manifests/ build.mjs test/
 cmd/ygg                               C
 internal/cli internal/mcpserver       C

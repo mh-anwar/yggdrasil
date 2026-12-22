@@ -12,6 +12,7 @@ const (
 	NoTab             = "no_tab"
 	AmbiguousTab      = "ambiguous_tab"
 	TabBusy           = "tab_busy"
+	TabNotLoaded      = "tab_not_loaded"
 	NotHTTPS          = "not_https"
 	NoSiteAccess      = "no_site_access"
 	NoForm            = "no_form"
@@ -47,6 +48,7 @@ var errorTexts = map[string]string{
 	"no_tab":             "No open tab shows that address.",
 	"ambiguous_tab":      "Several tabs show that address. Call again with the choice of one of these tabs.",
 	"tab_busy":           "A sign-in is already running in that tab.",
+	"tab_not_loaded":     "The browser has not loaded that tab, so nothing was filled. Load its page, then call sign_in again.",
 	"not_https":          "Passwords are only filled on https pages, or on localhost.",
 	"no_site_access":     "The user has not given the extension access to this site.",
 	"no_form":            "No sign-in form is visible. Open it first. Forms inside a frame of another site are not supported.",

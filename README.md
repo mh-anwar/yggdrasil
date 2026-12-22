@@ -53,6 +53,7 @@ If the site wants something only you can do, such as a code from a text message,
 *Always allow* and *Never* make a rule for that agent and that site. To see, add, change or remove rules, click the Yggdrasil button and open **Rules**.
 
 - A rule says **allow**, **ask** or **never**, for one agent or all, for one site (with everything below it) or all, and for signing in, for keys for commands, or for both.
+- A rule that **allows** keys for commands always names one program, see [below](#api-keys-for-commands).
 - If several rules fit, the strictest wins: never, then ask, then allow.
 - What no rule covers, you are asked about.
 - An agent that works while you are away needs an **allow** rule, since nobody is there to answer.
@@ -87,7 +88,21 @@ An agent can run a command that needs a key. The command gets the key in a varia
 
 The first form uses the password of the entry for that site, the second an extra field of it, the third picks one of several accounts. In KeePassXC, an extra field is an additional attribute whose name starts with `KPH: `, here `KPH: api-key`.
 
-**A command that has a key can do anything with it**, such as send it away or print it in a scrambled form. So allow this only to agents you trust with the key. The question shows which program would run, and whether it would run code typed on the spot.
+**A command that has a key can do anything with it**, such as send it away or print it in a scrambled form. A web page could try to talk your agent into just that. So the question shows which program would run, and *Always allow* counts only for that one program, with its full path.
+
+A shell, a language such as Python or Node, or a program that starts others (`env`, `make`, `npm`) runs whatever the agent gives it. You are asked about those every time, and no rule can change that. If an agent has to work alone with such a thing, put the commands into a script of its own and allow that script.
+
+Before you choose *Always allow* for a program:
+
+- It may then be used with any arguments. `curl` can send the key to any address, so think twice about it.
+- Some programs can show their own key, such as `gh auth token`. In its usual forms it is still taken out of the output.
+- Whoever can replace the file decides what you have allowed. For programs in your own folders, and those from Homebrew, that is every program of yours, and also an agent that may write files. `ygg rules` marks these with (!).
+
+In the rules file such a rule looks like this. A rule for commands that allows without naming a program is a mistake, and then everything is refused until you add it:
+
+```json
+{"agent": "claude", "site": "github.com", "use": "command", "program": "/usr/bin/gh", "action": "allow"}
+```
 
 ## 1Password and Bitwarden
 
@@ -139,7 +154,9 @@ You do not have to take our word for it:
 **It keeps secrets from an agent that uses its tools as intended. It does not stop a program that is out to get them.**
 
 - Any program that runs as you can call itself "claude", change the rules file, or ask your password manager itself. The name of an agent is a label, not a proof.
-- A command that is given a key has that key.
+- It can also pretend to be your browser. Then `ygg` hands it the password and the current code of any site where a rule says **allow**. That is as easy as asking your password manager, which also answers it.
+- A command that is given a key has that key. On Linux, other programs of yours can read it from the command while it runs.
+- On Linux other programs cannot look into the memory of `ygg` itself. That closes the easiest way only; the ones above remain. On Windows not even that is so.
 - The site gets your password, as always, and so do the scripts the site itself loads.
 - What an agent does once it is signed in is up to the agent.
 

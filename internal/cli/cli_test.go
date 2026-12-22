@@ -81,3 +81,14 @@ func TestHostilePicture(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestHistoryNamesTheProgram(t *testing.T) {
+	got := historyLine([]byte(`{"v":1,"time":"2026-01-01T00:02:00.000Z","agent":"a","use":"command","site":"x.example","outcome":"released","program":"/usr/bin/sh","inline":true,"names":["K"]}`))
+	if !strings.Contains(got, "run /usr/bin/sh, which runs what it is given, with K from x.example: allowed") {
+		t.Error(got)
+	}
+	got = historyLine([]byte(`{"v":1,"time":"2026-01-01T00:02:00.000Z","use":"rules","outcome":"changed","via":"browser","rule":{"agent":"a","site":"x.example","use":"command","program":"/usr/bin/gh","action":"allow"}}`))
+	if !strings.Contains(got, "(command /usr/bin/gh)") {
+		t.Error(got)
+	}
+}

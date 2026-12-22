@@ -16,6 +16,7 @@ import (
 	"github.com/mh-anwar/yggdrasil/internal/client"
 	"github.com/mh-anwar/yggdrasil/internal/history"
 	"github.com/mh-anwar/yggdrasil/internal/paths"
+	"github.com/mh-anwar/yggdrasil/internal/program"
 	"github.com/mh-anwar/yggdrasil/internal/proto"
 	"github.com/mh-anwar/yggdrasil/internal/rules"
 	"github.com/mh-anwar/yggdrasil/internal/run"
@@ -32,7 +33,10 @@ are taken out of what the command prints.
 
 The second form picks one of several accounts. The rules for agent "terminal"
 apply, or for the one named with --agent. The exit code is that of the command,
-or 125 if it was not started.`
+or 125 if it was not started.
+
+A rule can allow a program for good, but not a shell, an interpreter or a
+program that starts others: those are asked about every time.`
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
@@ -60,7 +64,12 @@ func runCmd(ctx context.Context, _ *command, args []string) error {
 	if len(names) > proto.MaxSecrets {
 		return usageError{fmt.Sprintf("At most %d variables are possible.", proto.MaxSecrets)}
 	}
-	q := proto.SecretsRequest{Program: run.Describe(argv, ""), Secrets: map[string]proto.SecretRef{}}
+	path, err := program.Resolve(argv[0], "")
+	if err != nil { // before anybody is asked for a key
+		r, _ := run.NotStarted(err, os.Stderr)
+		return exitError{r.ExitCode, nil}
+	}
+	q := proto.SecretsRequest{Program: path, Inline: program.Inline(path), Secrets: map[string]proto.SecretRef{}}
 	for _, n := range names {
 		name, ref, err := parseRef(n)
 		if err != nil {
@@ -89,7 +98,7 @@ func runCmd(ctx context.Context, _ *command, args []string) error {
 			v.Wipe()
 		}
 	}()
-	r, err := run.Run(ctx, run.Spec{Argv: argv, Stdin: os.Stdin, Secrets: secrets}, os.Stdout, os.Stderr)
+	r, err := run.Run(ctx, run.Spec{Program: path, Argv: argv, Stdin: os.Stdin, Secrets: secrets}, os.Stdout, os.Stderr)
 	if ctx.Err() != nil {
 		return errStopped
 	}
@@ -183,11 +192,22 @@ func rulesCmd(_ context.Context, _ *command, args []string) error {
 	if len(f.Rules) > 0 {
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(w, "AGENT\tSITE\tFOR\tRULE")
+		loose := false
 		for _, r := range f.Rules {
 			use := map[string]string{"sign_in": "signing in", "command": "commands", "code": "authenticator codes", "*": "everything"}[r.Use]
+			if r.Program != "" {
+				use = "the command " + line(r.Program)
+				if r.Action == "allow" && program.Replaceable(r.Program) {
+					use += " (!)"
+					loose = true
+				}
+			}
 			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", star(r.Agent, "every agent"), star(r.Site, "every site"), use, r.Action)
 		}
 		w.Flush()
+		if loose {
+			fmt.Println("\n(!) Any program of yours, and so any agent that can write files, can put\nsomething else in the place of this one and get the key that way.")
+		}
 		fmt.Println("\nIf several rules fit, the strictest wins: never, then ask, then allow.")
 	}
 	if f.Default == "never" {
@@ -269,11 +289,15 @@ func historyLine(b []byte) string {
 	case "sign_in":
 		what = "sign in to " + u.Site
 	case "command":
-		what = "run " + u.Program + " with " + strings.Join(u.Names, ", ") + " from " + u.Site
+		what = "run " + u.Program
+		if u.Inline {
+			what += ", which runs what it is given,"
+		}
+		what += " with " + strings.Join(u.Names, ", ") + " from " + u.Site
 	case "rules":
 		who, what = "you", "rules"
 		if u.Rule != nil {
-			what += ": " + u.Rule.Action + " " + star(u.Rule.Agent, "every agent") + " on " + star(u.Rule.Site, "every site") + " (" + u.Rule.Use + ")"
+			what += ": " + u.Rule.Action + " " + star(u.Rule.Agent, "every agent") + " on " + star(u.Rule.Site, "every site") + " (" + strings.TrimSpace(u.Rule.Use+" "+u.Rule.Program) + ")"
 		}
 		if u.Via != "browser" {
 			who, what = "someone", "rules file" // the daemon sees that, but not who

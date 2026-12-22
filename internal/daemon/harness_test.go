@@ -152,7 +152,7 @@ type harness struct {
 	peers []*peer
 }
 
-const allowAll = `{"version":1,"default":"ask","rules":[{"agent":"*","site":"*","use":"sign_in","action":"allow"},{"agent":"*","site":"*","use":"command","action":"allow"}]}`
+const allowAll = `{"version":1,"default":"ask","rules":[{"agent":"*","site":"*","use":"sign_in","action":"allow"},{"agent":"*","site":"*","use":"command","program":"/usr/bin/gh","action":"allow"}]}`
 
 // bubble runs f with a server whose rules allow everything.
 func bubble(t *testing.T, f func(h *harness), providers ...vault.Provider) {

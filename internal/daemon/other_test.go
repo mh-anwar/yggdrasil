@@ -92,7 +92,7 @@ func TestOneReplyEach(t *testing.T) {
 	bubble(t, func(h *harness) {
 		h.v.delay["api-key"] = time.Second
 		a := h.agent("claude")
-		req := proto.SecretsRequest{Program: "gh", Secrets: map[string]proto.SecretRef{"K": {URL: "github.com", Field: "api-key"}}}
+		req := proto.SecretsRequest{Program: "/usr/bin/gh", Secrets: map[string]proto.SecretRef{"K": {URL: "github.com", Field: "api-key"}}}
 		a.send("1", req)
 		a.send("2", req)
 		a.send("1", req) // the id is in use
@@ -136,7 +136,7 @@ func TestSlowReaderHoldsNobodyUp(t *testing.T) {
 		stuck.send("", proto.Hello{Protocol: 1, Role: proto.RoleBrowser, Browser: "chrome"})
 		stuck.rw.r.CloseWithError(fmt.Errorf("x")) // as if it had crashed while we write
 		a := h.agent("claude")
-		a.send("1", proto.SecretsRequest{Program: "gh", Secrets: map[string]proto.SecretRef{"K": {URL: "github.com"}}})
+		a.send("1", proto.SecretsRequest{Program: "/usr/bin/gh", Secrets: map[string]proto.SecretRef{"K": {URL: "github.com"}}})
 		_, m := want[proto.Approvals](b)
 		b.send(m.Items[0].ID, proto.Answer{Decision: "refuse"})
 		a.failsWith("1", proto.RefusedByUser)
@@ -254,7 +254,7 @@ func TestAsk(t *testing.T) {
 }
 
 func command(refs map[string]proto.SecretRef) proto.SecretsRequest {
-	return proto.SecretsRequest{Program: "gh", Secrets: refs}
+	return proto.SecretsRequest{Program: "/usr/bin/gh", Secrets: refs}
 }
 
 func TestSecrets(t *testing.T) {
@@ -270,7 +270,7 @@ func TestSecrets(t *testing.T) {
 			t.Errorf("%v", err)
 		}
 		ls := h.history()
-		if len(ls) != 2 || !strings.HasSuffix(ls[0], `"agent":"codex","use":"command","site":"github.com","vault":"keepassxc","entry":"GitHub","account":"mo@example.com","decision":"rule","outcome":"released","program":"gh","names":["GH_TOKEN","PW"]}`) {
+		if len(ls) != 2 || !strings.HasSuffix(ls[0], `"agent":"codex","use":"command","site":"github.com","vault":"keepassxc","entry":"GitHub","account":"mo@example.com","decision":"rule","outcome":"released","program":"/usr/bin/gh","names":["GH_TOKEN","PW"]}`) {
 			t.Error(strings.Join(ls, "\n"))
 		}
 	})
@@ -339,7 +339,7 @@ func TestAskForSecrets(t *testing.T) {
 		a, b := h.agent("codex"), h.browser("firefox")
 		a.send("1", command(refs))
 		_, m := want[proto.Approvals](b)
-		if len(m.Items) != 2 || m.Items[0].Use != "command" || m.Items[0].Program != "gh" || m.Items[1].Site != "example.com" {
+		if len(m.Items) != 2 || m.Items[0].Use != "command" || m.Items[0].Program != "/usr/bin/gh" || m.Items[1].Site != "example.com" {
 			t.Fatalf("%+v", m)
 		}
 		// One refusal is enough and takes the other question away.
@@ -425,23 +425,24 @@ func TestKeysOfOneSite(t *testing.T) {
 
 // A never that comes while the command waits for anything still counts.
 func TestNeverWhileACommandWaits(t *testing.T) {
-	const both = `{"version":1,"default":"ask","rules":[{"agent":"*","site":"github.com","use":"command","action":"%s"}]}`
+	const both = `{"version":1,"default":"ask","rules":[{"agent":"*","site":"github.com","use":"command",%s}]}`
+	const allow, never, ask = `"program":"/usr/bin/gh","action":"allow"`, `"action":"never"`, `"action":"ask"`
 	refs := map[string]proto.SecretRef{"A": {URL: "github.com", Field: "api-key"}, "B": {URL: "example.com", Account: "one"}}
 	bubble(t, func(h *harness) {
-		h.setRules(fmt.Sprintf(both, "allow"))
+		h.setRules(fmt.Sprintf(both, allow))
 		a, b := h.agent("codex"), h.browser("firefox")
 		a.send("1", command(refs))
 		_, m := want[proto.Approvals](b)
-		h.setRules(fmt.Sprintf(both, "never"))
+		h.setRules(fmt.Sprintf(both, never))
 		b.send(m.Items[0].ID, proto.Answer{Decision: "allow_once"})
 		want[proto.Approvals](b)
 		a.failsWith("1", proto.DeniedByRule)
 
 		// Another address of the chosen entry.
-		h.setRules(fmt.Sprintf(both, "allow"))
+		h.setRules(fmt.Sprintf(both, allow))
 		a.send("2", command(refs))
 		_, m = want[proto.Approvals](b)
-		h.setRules(strings.Replace(fmt.Sprintf(both, "allow"), `[{`, `[{"agent":"*","site":"hidden.org","use":"command","action":"never"},{`, 1))
+		h.setRules(strings.Replace(fmt.Sprintf(both, allow), `[{`, `[{"agent":"*","site":"hidden.org","use":"command","action":"never"},{`, 1))
 		b.send(m.Items[0].ID, proto.Answer{Decision: "allow_once"})
 		want[proto.Approvals](b)
 		a.failsWith("2", proto.DeniedByRule)
@@ -451,14 +452,14 @@ func TestNeverWhileACommandWaits(t *testing.T) {
 		h.v.delay["api-key"] = 2 * time.Second
 		a.send("3", command(refs))
 		time.Sleep(time.Second)
-		h.setRules(fmt.Sprintf(both, "never"))
+		h.setRules(fmt.Sprintf(both, never))
 		a.failsWith("3", proto.DeniedByRule)
 
 		// Allow turned into ask: the user is asked before anything goes out.
-		h.setRules(fmt.Sprintf(both, "allow"))
+		h.setRules(fmt.Sprintf(both, allow))
 		a.send("4", command(map[string]proto.SecretRef{"A": {URL: "github.com", Field: "api-key"}}))
 		time.Sleep(time.Second)
-		h.setRules(fmt.Sprintf(both, "ask"))
+		h.setRules(fmt.Sprintf(both, ask))
 		_, m = want[proto.Approvals](b)
 		b.send(m.Items[0].ID, proto.Answer{Decision: "refuse"})
 		want[proto.Approvals](b)
@@ -734,4 +735,74 @@ func TestConfig(t *testing.T) {
 			t.Errorf("accepted %s", bad)
 		}
 	}
+}
+
+// Only the named program gets a key without a question, and nothing that runs
+// what it is given ever does.
+func TestPrograms(t *testing.T) {
+	refs := map[string]proto.SecretRef{"A": {URL: "github.com", Field: "api-key"}}
+	bubble(t, func(h *harness) {
+		a, b := h.agent("claude"), h.browser("firefox")
+		ask := func(id, path string, inline bool) proto.Approval {
+			h.Helper()
+			a.send(id, proto.SecretsRequest{Program: path, Inline: inline, Secrets: refs})
+			_, m := want[proto.Approvals](b)
+			return m.Items[0]
+		}
+		refuse := func(id string, q proto.Approval) {
+			h.Helper()
+			b.send(q.ID, proto.Answer{Decision: "refuse"})
+			want[proto.Approvals](b)
+			a.failsWith(id, proto.RefusedByUser)
+		}
+		a.send("1", proto.SecretsRequest{Program: "/usr/bin/gh", Secrets: refs})
+		want[proto.Result](a)
+		refuse("2", ask("2", "/tmp/gh", false))
+		a.send("3", proto.SecretsRequest{Program: "gh", Secrets: refs})
+		a.failsWith("3", proto.BadRequest)
+
+		// Said by the client, and noticed by us although it was not said.
+		for i, path := range []string{"/usr/bin/gh", "/usr/bin/python3"} {
+			q := ask("4", path, i == 0)
+			if !q.Inline || q.Always || q.Program != path {
+				t.Errorf("%+v", q)
+			}
+			refuse("4", q)
+			h.logged(`"program":"` + path + `","inline":true`)
+		}
+		// Always for it counts once, and writes nothing.
+		q := ask("5", "/usr/bin/bash", true)
+		before, _ := os.ReadFile(paths.Rules())
+		b.send(q.ID, proto.Answer{Decision: "allow_always"})
+		want[proto.Approvals](b)
+		b.failsWith(q.ID, proto.BadRequest)
+		want[proto.Result](a)
+		if after, _ := os.ReadFile(paths.Rules()); string(after) != string(before) {
+			t.Error("a rule for a shell")
+		}
+
+		// Always names the program, Never does not.
+		q = ask("6", "/opt/tool", false)
+		if !q.Always || q.Inline {
+			t.Errorf("%+v", q)
+		}
+		b.send(q.ID, proto.Answer{Decision: "allow_always"})
+		want[proto.Approvals](b)
+		want[proto.Result](a)
+		h.logged(`"decision":"asked","outcome":"released","program":"/opt/tool"`)
+		a.send("7", proto.SecretsRequest{Program: "/opt/tool", Secrets: refs})
+		want[proto.Result](a)
+		q = ask("8", "/opt/other", false)
+		b.send(q.ID, proto.Answer{Decision: "never"})
+		want[proto.Approvals](b)
+		a.failsWith("8", proto.RefusedByUser)
+		calls := h.v.called()
+		for _, path := range []string{"/opt/tool", "/opt/other", "/usr/bin/gh"} {
+			a.send("9", proto.SecretsRequest{Program: path, Secrets: refs})
+			a.failsWith("9", proto.DeniedByRule)
+		}
+		if h.v.called() != calls {
+			t.Error("never must not reach the vault")
+		}
+	})
 }

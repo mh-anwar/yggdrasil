@@ -126,7 +126,7 @@ func TestRealDaemon(t *testing.T) {
 	}
 	_, err = a.SignIn(t.Context(), proto.SignIn{URL: "https://github.com"})
 	fails(t, err, proto.NoBrowser)
-	_, err = a.Secrets(t.Context(), proto.SecretsRequest{Program: "x", Secrets: map[string]proto.SecretRef{"A": {URL: "github.com"}}})
+	_, err = a.Secrets(t.Context(), proto.SecretsRequest{Program: "/usr/bin/x", Secrets: map[string]proto.SecretRef{"A": {URL: "github.com"}}})
 	fails(t, err, proto.VaultNotRunning)
 	fails(t, a.Stop(t.Context()), proto.NotAllowed)
 
@@ -233,7 +233,7 @@ func TestCalls(t *testing.T) {
 		t.Error(err)
 	}
 	ask := func(names ...string) error {
-		r := proto.SecretsRequest{Program: "x", Secrets: map[string]proto.SecretRef{}}
+		r := proto.SecretsRequest{Program: "/usr/bin/x", Secrets: map[string]proto.SecretRef{}}
 		for _, n := range names {
 			r.Secrets[n] = proto.SecretRef{URL: "x"}
 		}

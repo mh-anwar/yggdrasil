@@ -28,10 +28,12 @@ type answer struct {
 	err   error
 }
 
-func newQuestion(set *rules.Set, agent, use, host string, entries []entry) *question {
+func newQuestion(set *rules.Set, agent, use, host string, prog rules.Program, entries []entry) *question {
 	q := &question{
-		Approval: proto.Approval{Agent: agent, Use: use, Site: host, Always: set.CanAllow(agent, use, host)},
-		entries:  entries, answered: make(chan answer, 1),
+		Approval: proto.Approval{
+			Agent: agent, Use: use, Site: host, Program: prog.Path, Inline: prog.Inline, Always: set.CanAllow(agent, use, host, prog),
+		},
+		entries: entries, answered: make(chan answer, 1),
 	}
 	for _, e := range entries {
 		q.Accounts = append(q.Accounts, proto.Account{ID: e.fullID(), Account: clip(e.Username), Name: clip(e.Name)})
@@ -191,7 +193,7 @@ func (s *server) answer(c *conn, id string, m proto.Answer) {
 
 	if action != "" {
 		// Before the answer is passed on, so that it holds for what comes next.
-		if err := s.putAnswer(proto.Rule{Agent: q.Agent, Site: q.Site, Use: q.Use, Action: action}); err != nil {
+		if err := s.putAnswer(q.Always, q.rule(action)); err != nil {
 			c.send(q.ID, asError(err))
 		}
 	}
@@ -229,11 +231,21 @@ func (s *server) putRule(r proto.Rule) error {
 	return s.changeRules(r, false, func(set *rules.Set) (*rules.Set, error) { return set.With(r) })
 }
 
+// rule is what Always allow and Never write. Always is for this program only,
+// Never for all of them, since a copy of the program would get around it.
+func (q *question) rule(action string) proto.Rule {
+	r := proto.Rule{Agent: q.Agent, Site: q.Site, Use: q.Use, Action: action}
+	if action == string(rules.Allow) {
+		r.Program = q.Program
+	}
+	return r
+}
+
 // putAnswer writes the rule of an answer, but not one that would change nothing
 // because a wider rule is stricter.
-func (s *server) putAnswer(r proto.Rule) error {
+func (s *server) putAnswer(always bool, r proto.Rule) error {
 	return s.changeRules(r, false, func(set *rules.Set) (*rules.Set, error) {
-		if r.Action == string(rules.Allow) && !set.CanAllow(r.Agent, r.Use, r.Site) {
+		if r.Action == string(rules.Allow) && (!always || !set.CanAllow(r.Agent, r.Use, r.Site, rules.Program{Path: r.Program})) {
 			return nil, proto.NewError(proto.BadRequest)
 		}
 		return set.With(r)

@@ -16,6 +16,7 @@ import (
 
 	"github.com/mh-anwar/yggdrasil/internal/client"
 	"github.com/mh-anwar/yggdrasil/internal/daemon"
+	"github.com/mh-anwar/yggdrasil/internal/harden"
 	"github.com/mh-anwar/yggdrasil/internal/mcpserver"
 	"github.com/mh-anwar/yggdrasil/internal/nativehost"
 	"github.com/mh-anwar/yggdrasil/internal/proto"
@@ -78,6 +79,7 @@ func init() { // not a literal, since help refers back to the list
 
 // Main runs one process of any role and returns its exit code.
 func Main(args []string) int {
+	harden.Process()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if nativehost.Started(args) {

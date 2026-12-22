@@ -37,6 +37,7 @@ type Entry struct {
 	Reason   string      `json:"reason,omitempty"`
 	CodeUsed bool        `json:"code_used,omitempty"`
 	Program  string      `json:"program,omitempty"`
+	Inline   bool        `json:"inline,omitempty"`
 	Names    []string    `json:"names,omitempty"`
 	Via      string      `json:"via,omitempty"`     // browser or file
 	Removed  bool        `json:"removed,omitempty"` // the rule was deleted

@@ -2,6 +2,7 @@ package redact
 
 import (
 	"bytes"
+	"encoding/base32"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"html"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -64,7 +66,15 @@ func encodings(s string) map[string]string {
 	e.SetEscapeHTML(false)
 	e.Encode(inside)
 	b := []byte(s)
+	backwards := []rune(s)
+	slices.Reverse(backwards)
 	return map[string]string{
+		"reversed":                  string(backwards),
+		"base32":                    base32.StdEncoding.EncodeToString(b),
+		"base32 at 1":               base32.StdEncoding.EncodeToString([]byte("a" + s + "xyzw")),
+		"base32 at 2":               base32.StdEncoding.EncodeToString([]byte("me" + s + "xyzw")),
+		"base32 at 3":               strings.ToLower(base32.StdEncoding.EncodeToString([]byte("use" + s + "xyzw"))),
+		"base32 at 4":               base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte("user" + s)),
 		"raw":                       s,
 		"encodeURIComponent (node)": "c0rrect%20%22horse%22%20%3Cb%26t%3E%2F%C3%A9%2Bawait%209",
 		"URLSearchParams (node)":    "c0rrect+%22horse%22+%3Cb%26t%3E%2F%C3%A9%2Bawait+9",
@@ -92,7 +102,7 @@ func encodings(s string) map[string]string {
 // For base64 a few characters at the edges also depend on the neighbours and
 // may stay. No run of the encoding longer than that may survive.
 func leaks(name, out, enc string) bool {
-	if !strings.Contains(name, "base64") {
+	if !strings.Contains(name, "base") {
 		return strings.Contains(out, enc[:len(enc)/2]) || strings.Contains(out, enc[len(enc)/2:])
 	}
 	enc = strings.TrimRight(enc, "=")

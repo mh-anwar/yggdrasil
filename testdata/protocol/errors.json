@@ -39,6 +39,10 @@
     "message": "A sign-in is already running in that tab.",
     "when": "second sign_in for the same tab"
   },
+  "tab_not_loaded": {
+    "message": "The browser has not loaded that tab, so nothing was filled. Load its page, then call sign_in again.",
+    "when": "the browser unloaded the tab to save memory, or restored it without loading it"
+  },
   "not_https": {
     "message": "Passwords are only filled on https pages, or on localhost.",
     "when": "scheme check on the origin the browser reports"

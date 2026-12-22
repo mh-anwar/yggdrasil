@@ -26,7 +26,10 @@ func read(t *testing.T, name string, v any) {
 func TestDecisions(t *testing.T) {
 	var f struct {
 		Rules string
-		Cases []struct{ Agent, Site, Use, Want, Why string }
+		Cases []struct {
+			Agent, Site, Use, Program, Want, Why string
+			Inline                               bool
+		}
 	}
 	read(t, "decisions.json", &f)
 	s, err := Load(dir + f.Rules)
@@ -34,7 +37,7 @@ func TestDecisions(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range f.Cases {
-		if got := s.Decide(c.Agent, c.Use, c.Site); string(got) != c.Want {
+		if got := s.decide(c.Agent, c.Use, c.Site, Program{c.Program, c.Inline}); string(got) != c.Want {
 			t.Errorf("%s: got %s, want %s", c.Why, got, c.Want)
 		}
 	}
@@ -92,7 +95,7 @@ func TestStrictestWins(t *testing.T) {
 	}
 	s := &Set{Version: 1, Default: "never", Rules: []proto.Rule{
 		r("a", "x.test", "sign_in", "allow"), r("*", "*", "sign_in", "ask"), r("a", "y.x.test", "*", "never"),
-		r("b", "z.test", "*", "allow"),
+		r("b", "z.test", "sign_in", "allow"), {Agent: "b", Site: "z.test", Use: "command", Program: "/usr/bin/gh", Action: "allow"},
 	}}
 	for _, c := range []struct {
 		agent, use, host string
@@ -102,7 +105,7 @@ func TestStrictestWins(t *testing.T) {
 		{"b", Command, "z.test", Allow}, {"b", SignIn, "z.test", Ask}, {"b", Code, "z.test", Allow},
 		{"a", Code, "y.x.test", Never}, {"b", "read", "z.test", Never}, {"b", Any, "z.test", Never}, {"b", Command, "", Never},
 	} {
-		if got := s.Decide(c.agent, c.use, c.host); got != c.want {
+		if got := s.decide(c.agent, c.use, c.host, Program{Path: "/usr/bin/gh"}); got != c.want {
 			t.Errorf("%v: %s", c, got)
 		}
 	}
@@ -148,7 +151,7 @@ func TestPublicSuffix(t *testing.T) {
 	if err != nil || n.Decide("a", SignIn, "netlify.app") != Never || n.Decide("a", SignIn, "x.netlify.app") != Never {
 		t.Error(err, n)
 	}
-	if s.CanAllow("a", SignIn, "netlify.app") || !s.CanAllow("a", SignIn, "x.netlify.app") {
+	if s.CanAllow("a", SignIn, "netlify.app", Program{}) || !s.CanAllow("a", SignIn, "x.netlify.app", Program{}) {
 		t.Error("CanAllow")
 	}
 }
@@ -160,17 +163,59 @@ func TestQuestionsAboutRules(t *testing.T) {
 	s := &Set{Version: 1, Default: "ask", Rules: []proto.Rule{
 		r("a", "x.test", SignIn, "ask"), r("*", "auth.x.test", Any, "ask"), r("*", "z.test", Command, "never"),
 	}}
-	if !s.CanAllow("a", SignIn, "x.test") { // it would replace the ask
+	if !s.CanAllow("a", SignIn, "x.test", Program{}) { // it would replace the ask
 		t.Error("the same rule is in its own way")
 	}
-	if s.CanAllow("a", SignIn, "auth.x.test") || s.CanAllow("a", SignIn, "www.x.test") || !s.CanAllow("b", SignIn, "x.test") {
+	if s.CanAllow("a", SignIn, "auth.x.test", Program{}) || s.CanAllow("a", SignIn, "www.x.test", Program{}) || !s.CanAllow("b", SignIn, "x.test", Program{}) {
 		t.Error("CanAllow")
 	}
-	if s.AsksFor("a", SignIn, "www.x.test", "x.test") || !s.AsksFor("a", SignIn, "auth.x.test", "x.test") ||
-		!s.AsksFor("a", SignIn, "www.x.test", "") || s.AsksFor("a", SignIn, "other.test", "") {
+	if s.AsksFor("a", "www.x.test", "x.test") || !s.AsksFor("a", "auth.x.test", "x.test") ||
+		!s.AsksFor("a", "www.x.test", "") || s.AsksFor("a", "other.test", "") {
 		t.Error("AsksFor")
 	}
-	if !s.HasNever("a", Command) || s.HasNever("a", SignIn) {
+	if !s.HasNever("a", Program{Path: "/usr/bin/gh"}) || (&Set{Rules: s.Rules[:2]}).HasNever("a", Program{}) {
 		t.Error("HasNever")
+	}
+}
+
+func TestPrograms(t *testing.T) {
+	gh, sh := Program{Path: "/usr/bin/gh"}, Program{Path: "/usr/bin/sh", Inline: true}
+	allow := func(p Program) proto.Rule {
+		return proto.Rule{Agent: "a", Site: "x.test", Use: Command, Program: p.Path, Action: string(Allow)}
+	}
+	s := &Set{Version: 1, Default: "ask"}
+	s, err := s.With(allow(gh))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err = s.With(allow(sh)); err != nil || len(s.Rules) != 2 {
+		t.Fatal(err, s)
+	}
+	for _, c := range []struct {
+		p    Program
+		want Action
+	}{{gh, Allow}, {sh, Ask}, {Program{Path: "/usr/bin/sh"}, Allow}, {Program{Path: "/tmp/gh"}, Ask}, {Program{Path: gh.Path, Inline: true}, Ask}, {Program{}, Ask}} {
+		if got := s.DecideCommand("a", "x.test", c.p); got != c.want {
+			t.Errorf("%v: %s", c.p, got)
+		}
+	}
+	if s.Decide("a", Command, "x.test") != Ask {
+		t.Error("allowed without a program")
+	}
+	if s.CanAllow("a", Command, "x.test", sh) || !s.CanAllow("a", Command, "y.test", gh) || s.CanAllow("a", Command, "y.test", Program{}) {
+		t.Error("CanAllow")
+	}
+	// Never is for all programs, unless it names one.
+	never, _ := s.With(proto.Rule{Agent: "a", Site: "x.test", Use: Command, Action: string(Never)})
+	if never.DecideCommand("a", "x.test", gh) != Never || !never.Forbids("a", "x.test", sh) {
+		t.Error("never")
+	}
+	never, _ = s.With(proto.Rule{Agent: "a", Site: "x.test", Use: Command, Program: gh.Path, Action: string(Never)})
+	if len(never.Rules) != 2 || never.DecideCommand("a", "x.test", gh) != Never || never.Forbids("a", "x.test", sh) {
+		t.Error("never for one", never)
+	}
+	_, err = Parse([]byte(`{"version":1,"default":"ask","rules":[{"agent":"a","site":"x.test","use":"command","action":"allow"}]}`))
+	if err == nil || !strings.Contains(err.Error(), `add "program"`) {
+		t.Error(err)
 	}
 }

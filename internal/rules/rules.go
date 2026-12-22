@@ -9,8 +9,10 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/mh-anwar/yggdrasil/internal/proto"
 	"github.com/mh-anwar/yggdrasil/internal/site"
@@ -145,6 +147,20 @@ func Check(r proto.Rule) error {
 	if r.Site != Any && r.Action != string(Never) && site.IsPublicSuffix(r.Site) {
 		return fmt.Errorf(`anybody can own a site below %s, so a rule for it can only be "never"`, r.Site)
 	}
+	if r.Program != "" {
+		if r.Use != Command {
+			return errors.New(`"program" can only be there when "use" is "command"`)
+		}
+		if !filepath.IsAbs(r.Program) || filepath.Clean(r.Program) != r.Program || utf8.RuneCountInString(r.Program) > proto.MaxProgram {
+			return errors.New(`"program" must be the full path of a program, such as "/usr/bin/gh"`)
+		}
+	}
+	if r.Action == string(Allow) && r.Use == Command && r.Program == "" {
+		return errors.New(`a rule that allows commands must say which program: add "program" with its full path, such as "/usr/bin/gh"`)
+	}
+	if r.Action == string(Allow) && r.Use == Any {
+		return errors.New(`"use" cannot be "*" in a rule that allows: make one rule with "sign_in", and one with "command" for each program, with its full path in "program"`)
+	}
 	switch r.Use {
 	case SignIn, Command, Any:
 	case Code:
@@ -161,15 +177,33 @@ func Check(r proto.Rule) error {
 	return errors.New(`"action" must be "allow", "ask" or "never"`)
 }
 
-// Decide answers for use sign_in, command or code. The strictest rule that
-// matches wins. A code follows its sign-in unless a never rule forbids it.
+// Program is what a command would start.
+type Program struct {
+	Path string
+	// Inline means that it only runs what it is given. Such a one is never
+	// allowed by a rule.
+	Inline bool
+}
+
+// Decide answers for use sign_in or code, and for a command whose program is
+// not known, which no rule allows. The strictest rule that matches wins. A
+// code follows its sign-in unless a never rule forbids it.
 func (s *Set) Decide(agent, use, host string) Action {
+	return s.decide(agent, use, host, Program{})
+}
+
+// DecideCommand answers for a command.
+func (s *Set) DecideCommand(agent, host string, p Program) Action {
+	return s.decide(agent, Command, host, p)
+}
+
+func (s *Set) decide(agent, use, host string, p Program) Action {
 	if use != SignIn && use != Command && use != Code || host == "" {
 		return Never
 	}
 	found := map[Action]bool{}
 	for _, r := range s.Rules {
-		if concerns(r, agent, use) && covers(r, host) {
+		if concerns(r, agent, use, p) && covers(r, host) {
 			found[Action(r.Action)] = true
 		}
 	}
@@ -186,43 +220,47 @@ func (s *Set) Decide(agent, use, host string) Action {
 	return Action(s.Default)
 }
 
-func concerns(r proto.Rule, agent, use string) bool {
-	return (r.Agent == Any || r.Agent == agent) && (r.Use == Any || r.Use == use)
+func concerns(r proto.Rule, agent, use string, p Program) bool {
+	return (r.Agent == Any || r.Agent == agent) && (r.Use == Any || r.Use == use) &&
+		(r.Program == "" || r.Program == p.Path) && !(p.Inline && r.Action == string(Allow))
 }
 
 func covers(r proto.Rule, host string) bool { return r.Site == Any || site.Covers(r.Site, host) }
 
-// AsksFor reports whether an ask rule covers host that does not cover allowed,
+// AsksFor reports whether an ask rule for sign-ins covers host that does not cover allowed,
 // the host for which the user was asked already, if any.
-func (s *Set) AsksFor(agent, use, host, allowed string) bool {
+func (s *Set) AsksFor(agent, host, allowed string) bool {
 	return slices.ContainsFunc(s.Rules, func(r proto.Rule) bool {
-		return r.Action == string(Ask) && concerns(r, agent, use) && covers(r, host) && (allowed == "" || !covers(r, allowed))
+		return r.Action == string(Ask) && concerns(r, agent, SignIn, Program{}) && covers(r, host) && (allowed == "" || !covers(r, allowed))
 	})
 }
 
-// Forbids reports whether a never rule, and not just the default, covers host.
-func (s *Set) Forbids(agent, use, host string) bool {
+// Forbids reports whether a never rule, and not just the default, forbids a
+// command to use a key of host.
+func (s *Set) Forbids(agent, host string, p Program) bool {
 	return slices.ContainsFunc(s.Rules, func(r proto.Rule) bool {
-		return r.Action == string(Never) && concerns(r, agent, use) && covers(r, host)
+		return r.Action == string(Never) && concerns(r, agent, Command, p) && covers(r, host)
 	})
 }
 
-// HasNever reports whether any never rule concerns this agent and use.
-func (s *Set) HasNever(agent, use string) bool {
-	return slices.ContainsFunc(s.Rules, func(r proto.Rule) bool { return r.Action == string(Never) && concerns(r, agent, use) })
+// HasNever reports whether any never rule concerns this command.
+func (s *Set) HasNever(agent string, p Program) bool {
+	return slices.ContainsFunc(s.Rules, func(r proto.Rule) bool { return r.Action == string(Never) && concerns(r, agent, Command, p) })
 }
 
 // CanAllow reports whether a rule for exactly this agent, use and host would
 // lead to allow. It does not if a wider rule is stricter.
-func (s *Set) CanAllow(agent, use, host string) bool {
-	n, err := s.With(proto.Rule{Agent: agent, Site: host, Use: use, Action: string(Allow)})
-	return err == nil && n.Decide(agent, use, host) == Allow
+func (s *Set) CanAllow(agent, use, host string, p Program) bool {
+	n, err := s.With(proto.Rule{Agent: agent, Site: host, Use: use, Program: p.Path, Action: string(Allow)})
+	return err == nil && n.decide(agent, use, host, p) == Allow
 }
 
-func same(a, b proto.Rule) bool { return a.Agent == b.Agent && a.Site == b.Site && a.Use == b.Use }
+func same(a, b proto.Rule) bool {
+	return a.Agent == b.Agent && a.Site == b.Site && a.Use == b.Use && a.Program == b.Program
+}
 
-// With returns a set where r replaces the rule for the same agent, site and
-// use.
+// With returns a set where r replaces the rule for the same agent, site, use
+// and program.
 func (s *Set) With(r proto.Rule) (*Set, error) {
 	if err := Check(r); err != nil {
 		return nil, err
@@ -232,7 +270,8 @@ func (s *Set) With(r proto.Rule) (*Set, error) {
 	return n, nil
 }
 
-// Without returns a set that lacks the rule for the same agent, site and use.
+// Without returns a set that lacks the rule for the same agent, site, use
+// and program.
 func (s *Set) Without(r proto.Rule) *Set {
 	n := *s
 	n.Rules = slices.DeleteFunc(slices.Clone(s.Rules), func(o proto.Rule) bool { return same(o, r) })

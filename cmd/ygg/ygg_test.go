@@ -7,11 +7,14 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -55,7 +58,7 @@ func TestMCPProcess(t *testing.T) {
 			e.Tabs = []proto.Tab{{TabID: 42, Browser: "firefox", Choice: "k3f9-42"}}
 			return e
 		case proto.SecretsRequest:
-			if sh, _ := exec.LookPath("sh"); q.Program != sh+", running code typed on the spot" {
+			if sh, _ := exec.LookPath("sh"); q.Program != sh || !q.Inline {
 				t.Errorf("the question would show %q", q.Program)
 			}
 			return values("K")
@@ -196,10 +199,13 @@ func TestRun(t *testing.T) {
 	}
 	q := d.requests()[0].Message.(proto.SecretsRequest)
 	sh, _ := exec.LookPath("sh")
-	if q.Program != sh+", running code typed on the spot" || q.Secrets["K"] != (proto.SecretRef{URL: "site.example.com", Account: "me", Field: "api-key"}) || d.helloed()[0].Agent != "terminal" {
+	if q.Program != sh || !q.Inline || q.Secrets["K"] != (proto.SecretRef{URL: "site.example.com", Account: "me", Field: "api-key"}) || d.helloed()[0].Agent != "terminal" {
 		t.Errorf("%+v %+v", q, d.helloed())
 	}
-	do(t, "", "run", "--agent", "cron", "K=site.example.com", "--", "true")
+	do(t, "", "run", "--agent", "cron", "K=site.example.com", "--", "touch", "made")
+	if q := d.requests()[1].Message.(proto.SecretsRequest); q.Inline || filepath.Base(q.Program) != "touch" {
+		t.Errorf("%+v", q)
+	}
 	if h := d.helloed()[1]; h.Agent != "cron" || h.Role != proto.RoleAgent {
 		t.Errorf("%+v", h)
 	}
@@ -228,6 +234,9 @@ func TestRun(t *testing.T) {
 		if o := do(t, "", append([]string{"run"}, args...)...); o.code != 125 || o.errOut == "" || o.out != "" {
 			t.Errorf("%q: %+v", args, o)
 		}
+	}
+	if o := do(t, "", "run", "K=site.example.com", "--", "no-such-command"); o.code != 127 || !strings.Contains(o.errOut, "not found") {
+		t.Errorf("%+v", o)
 	}
 	if len(d.requests()) != asked {
 		t.Error("a mistake reached the daemon")
@@ -327,7 +336,7 @@ func TestHistory(t *testing.T) {
 	for i, want := range []string{
 		"claude     sign in to github.com as mo@example.com (GitHub) in firefox: signed in, with a code",
 		"codex      sign in to mybank.example in chrome: refused by a rule",
-		"claude     run curl with API_TOKEN from api.example.com as svc (Example API): allowed, you were asked",
+		"claude     run /usr/bin/curl with API_TOKEN from api.example.com as svc (Example API): allowed, you were asked",
 		"you        rules: allow claude on github.com (sign_in): changed",
 		"you        authenticator code for github.com (GitHub): stored",
 		"claude     sign in to a.example.com (\uFFFD[2Jx y): no entry",
@@ -534,6 +543,62 @@ func TestWords(t *testing.T) {
 		a, b := do(t, "", "help", name), do(t, "", name, "--help")
 		if name != "version" && (a.code != 0 || a != b || !strings.HasPrefix(a.out, "ygg "+name)) {
 			t.Errorf("%s: %+v %+v", name, a, b)
+		}
+	}
+}
+
+// Other programs of the user cannot read the memory of ygg, and a command that
+// it runs does not notice.
+func TestHardened(t *testing.T) {
+	if runtime.GOOS != "linux" || os.Getuid() == 0 {
+		t.Skip("needs /proc, and root may read everything")
+	}
+	home(t)
+	reached := make(chan bool, 1)
+	startDaemon(t, func(h proto.Hello, f proto.Frame) proto.Message {
+		if f.Message.(proto.SecretsRequest).Secrets["K"].URL == "wait.example.com" {
+			reached <- true
+			return nil
+		}
+		return values("K")
+	})
+	readable := func(pid int) string {
+		out := ""
+		for _, name := range []string{"environ", "mem", "maps"} {
+			if f, err := os.Open(fmt.Sprintf("/proc/%d/%s", pid, name)); err == nil {
+				out += name + " "
+				f.Close()
+			}
+		}
+		return out
+	}
+	cmd := exec.Command(ygg, "run", "K=wait.example.com", "--", "touch", "x")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	<-reached
+	if got := readable(cmd.Process.Pid); got != "" {
+		t.Errorf("others can read %s", got)
+	}
+	if b, _ := os.ReadFile(fmt.Sprintf("/proc/%d/limits", cmd.Process.Pid)); !regexp.MustCompile(`Max core file size +0 `).Match(b) {
+		t.Errorf("%s", b)
+	}
+	other := exec.Command("sleep", "10")
+	other.Start()
+	defer func() { other.Process.Kill(); other.Wait() }()
+	if readable(other.Process.Pid) == "" {
+		t.Skip("this system lets nobody read any other process, so there is nothing to compare with")
+	}
+
+	// head is another process than the shell whose memory it asks for.
+	const look = `ulimit -Sc; ulimit -Hc; head -c 1 /proc/$$/environ | wc -c`
+	for _, limit := range []string{"0", "7", "$(ulimit -Hc)"} {
+		plain, _ := exec.Command("sh", "-c", "ulimit -Sc "+limit+"; exec sh -c '"+look+"'").Output()
+		through := exec.Command("sh", "-c", "ulimit -Sc "+limit+`; exec "$0" run K=site.example.com -- sh -c '`+look+"'", ygg)
+		got, err := through.Output()
+		if string(got) != string(plain) || !strings.HasSuffix(string(got), "1\n") {
+			t.Errorf("limit %s: %q, without ygg %q %v", limit, got, plain, err)
 		}
 	}
 }

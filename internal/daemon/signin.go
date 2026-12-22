@@ -111,7 +111,7 @@ func (s *server) signIn(ctx context.Context, agent string, req proto.SignIn) (re
 		if action != rules.Allow { // 5.
 			p.decision, h.Decision = "asked", "asked"
 			start := time.Now()
-			got, err := s.ask(ctx, b, nil, newQuestion(set, agent, rules.SignIn, page.Host(), es))
+			got, err := s.ask(ctx, b, nil, newQuestion(set, agent, rules.SignIn, page.Host(), rules.Program{}, es))
 			asked = time.Since(start)
 			if err == errBrowserGone {
 				return proto.NewSignInResult("failed", "browser_gone"), nil
@@ -424,6 +424,7 @@ func (f *filling) end(ctx context.Context, id string, replies <-chan proto.Messa
 // pageErrors are the codes the extension may give.
 var pageErrors = []string{
 	proto.NoForm, proto.AmbiguousForm, proto.CrossSiteForm, proto.NoSubmit, proto.NoSiteAccess, proto.NoTab, proto.NotHTTPS,
+	proto.TabNotLoaded,
 }
 
 func (f *filling) done(d proto.Done) *verdict {
@@ -479,9 +480,9 @@ func (f *filling) permit(ctx context.Context, host string, password bool, page <
 		// A step on another host of the site asks only because of a rule that
 		// does not cover a host allowed before.
 		if host != f.page.Host() {
-			covered := !set.AsksFor(f.agent, rules.SignIn, host, "")
+			covered := !set.AsksFor(f.agent, host, "")
 			for allowed := range f.p.asked {
-				covered = covered || !set.AsksFor(f.agent, rules.SignIn, host, allowed)
+				covered = covered || !set.AsksFor(f.agent, host, allowed)
 			}
 			if covered {
 				return set, false, nil
@@ -490,7 +491,7 @@ func (f *filling) permit(ctx context.Context, host string, password bool, page <
 	}
 	f.clock.Stop()
 	f.left -= time.Since(f.since)
-	_, err = f.s.ask(ctx, f.b, page, newQuestion(set, f.agent, rules.SignIn, host, []entry{f.p.entry}))
+	_, err = f.s.ask(ctx, f.b, page, newQuestion(set, f.agent, rules.SignIn, host, rules.Program{}, []entry{f.p.entry}))
 	f.since = time.Now()
 	f.clock.Reset(f.left)
 	if err != nil {
