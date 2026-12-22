@@ -57,6 +57,7 @@ func TestMCPProcess(t *testing.T) {
 			return values("K")
 		case proto.Cancel:
 			cancelled <- true
+			return proto.NewError(proto.Cancelled) // under the id of the call
 		}
 		return nil
 	})
