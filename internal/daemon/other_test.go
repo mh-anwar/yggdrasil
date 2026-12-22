@@ -2,11 +2,14 @@ package daemon
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/mh-anwar/yggdrasil/internal/paths"
 	"github.com/mh-anwar/yggdrasil/internal/proto"
 	"github.com/mh-anwar/yggdrasil/internal/vault"
 )
@@ -357,13 +360,203 @@ func TestAskForSecrets(t *testing.T) {
 	bubble(t, func(h *harness) {
 		h.setRules(askAll)
 		a, b := h.agent("codex"), h.browser("firefox")
-		for i := range 10 {
-			a.send(fmt.Sprint(i), command(refs))
+		one := map[string]proto.SecretRef{"A": {URL: "github.com"}}
+		for i := range 5 {
+			a.send(fmt.Sprint(i), command(one))
 			want[proto.Approvals](b)
 		}
-		a.send("x", command(refs))
+		a.send("x", command(one))
 		a.failsWith("x", proto.NoAnswer)
 		b.quiet()
+		for n := range 3 { // others still can, up to 20
+			o := h.agent(fmt.Sprint("other", n))
+			for i := range 5 {
+				o.send(fmt.Sprint(i), command(one))
+				want[proto.Approvals](b)
+			}
+		}
+		o := h.agent("last")
+		o.send("x", command(one))
+		o.failsWith("x", proto.NoAnswer)
+	})
+}
+
+// Keys of the same site and entry are one question that names them all.
+func TestKeysOfOneSite(t *testing.T) {
+	bubble(t, func(h *harness) {
+		h.setRules(askAll)
+		a, b := h.agent("codex"), h.browser("firefox")
+		a.send("1", command(map[string]proto.SecretRef{
+			"TOKEN": {URL: "github.com", Field: "api-key"}, "PW": {URL: gh + "/x"}, "C": {URL: "example.com", Account: "two"}, "D": {URL: "example.com"},
+		}))
+		_, m := want[proto.Approvals](b)
+		if len(m.Items) != 3 || len(m.Items[0].Accounts) != 1 || len(m.Items[1].Accounts) != 2 {
+			t.Fatalf("%+v", m)
+		}
+		if got := fmt.Sprint(m.Items[2].Keys); got != "[{PW password} {TOKEN api-key}]" {
+			t.Error(got)
+		}
+		for i := range 3 {
+			b.send(m.Items[i].ID, proto.Answer{Decision: "allow_once", AccountID: m.Items[i].Accounts[0].ID})
+			want[proto.Approvals](b)
+		}
+		want[proto.Result](a)
+		if n := len(h.history()); n != 1+3 { // and that the rules changed
+			t.Error(h.history())
+		}
+	})
+}
+
+// A never that comes while the command waits for anything still counts.
+func TestNeverWhileACommandWaits(t *testing.T) {
+	const both = `{"version":1,"default":"ask","rules":[{"agent":"*","site":"github.com","use":"command","action":"%s"}]}`
+	refs := map[string]proto.SecretRef{"A": {URL: "github.com", Field: "api-key"}, "B": {URL: "example.com", Account: "one"}}
+	bubble(t, func(h *harness) {
+		h.setRules(fmt.Sprintf(both, "allow"))
+		a, b := h.agent("codex"), h.browser("firefox")
+		a.send("1", command(refs))
+		_, m := want[proto.Approvals](b)
+		h.setRules(fmt.Sprintf(both, "never"))
+		b.send(m.Items[0].ID, proto.Answer{Decision: "allow_once"})
+		want[proto.Approvals](b)
+		a.failsWith("1", proto.DeniedByRule)
+
+		// Another address of the chosen entry.
+		h.setRules(fmt.Sprintf(both, "allow"))
+		a.send("2", command(refs))
+		_, m = want[proto.Approvals](b)
+		h.setRules(strings.Replace(fmt.Sprintf(both, "allow"), `[{`, `[{"agent":"*","site":"hidden.test","use":"command","action":"never"},{`, 1))
+		b.send(m.Items[0].ID, proto.Answer{Decision: "allow_once"})
+		want[proto.Approvals](b)
+		a.failsWith("2", proto.DeniedByRule)
+
+		// It comes while the vault works.
+		h.setRules(allowAll)
+		h.v.delay["api-key"] = 2 * time.Second
+		a.send("3", command(refs))
+		time.Sleep(time.Second)
+		h.setRules(fmt.Sprintf(both, "never"))
+		a.failsWith("3", proto.DeniedByRule)
+
+		// Allow turned into ask: the user is asked before anything goes out.
+		h.setRules(fmt.Sprintf(both, "allow"))
+		a.send("4", command(map[string]proto.SecretRef{"A": {URL: "github.com", Field: "api-key"}}))
+		time.Sleep(time.Second)
+		h.setRules(fmt.Sprintf(both, "ask"))
+		_, m = want[proto.Approvals](b)
+		b.send(m.Items[0].ID, proto.Answer{Decision: "refuse"})
+		want[proto.Approvals](b)
+		a.failsWith("4", proto.RefusedByUser)
+	})
+}
+
+func TestAddressesOfAnEntry(t *testing.T) {
+	never := strings.Replace(allowAll, `[{`, `[{"agent":"*","site":"hidden.test","use":"command","action":"never"},{`, 1)
+	for name, c := range map[string]struct {
+		url, rules string
+		denied     bool
+	}{
+		"trailing dot":               {"https://hidden.test./x", never, true},
+		"other scheme":               {"ssh://git@hidden.test", never, true},
+		"unreadable":                 {`^https://.*\.example$`, never, true},
+		"unreadable, but no never":   {`^https://.*\.example$`, allowAll, false},
+		"empty":                      {"", never, false},
+		"harmless":                   {"https://fine.test", never, false},
+		"harmless and default never": {"https://fine.test", strings.Replace(never, `"ask"`, `"never"`, 1), false},
+	} {
+		bubble(t, func(h *harness) {
+			h.v.entries[0].URLs = append(h.v.entries[0].URLs, c.url)
+			h.setRules(c.rules)
+			a := h.agent("codex")
+			a.send("1", command(map[string]proto.SecretRef{"A": {URL: "github.com", Field: "api-key"}}))
+			if c.denied {
+				a.failsWith("1", proto.DeniedByRule)
+				if h.v.called() != "find" {
+					t.Error(name, h.v.called())
+				}
+			} else if f := a.next(); f.Type != "result" {
+				t.Errorf("%s: %+v", name, f.Message)
+			}
+		})
+	}
+}
+
+// Always and Never either write a rule that works, or the browser hears of it.
+func TestAnswersWithRules(t *testing.T) {
+	bubble(t, func(h *harness) {
+		const site = "https://netlify.app" // anybody can own a site below it
+		h.v.entries = append(h.v.entries, vault.Entry{ID: "nl", Name: "N", URLs: []string{site}})
+		h.setRules(askAll)
+		a, b := h.agent("claude"), h.browser("firefox")
+		q := h.askSignIn(a, b, "1", site, 1)
+		if q.Always {
+			t.Error("offers a rule that cannot be")
+		}
+		b.send(q.ID, proto.Answer{Decision: "allow_always"})
+		want[proto.Approvals](b)
+		b.failsWith(q.ID, proto.BadRequest)
+		op, _ := want[proto.Start](b) // it counts this once
+		b.send(op, done("signed_in", ""))
+		a.result("1", "signed_in", "")
+
+		q = h.askSignIn(a, b, "2", site, 1)
+		b.send(q.ID, proto.Answer{Decision: "never"})
+		want[proto.Approvals](b)
+		a.failsWith("2", proto.RefusedByUser)
+		a.send("3", signIn(site))
+		b.tabs("exact", at(1, site))
+		a.failsWith("3", proto.DeniedByRule)
+
+		// A wider ask is in the way.
+		h.setRules(strings.Replace(rule("*", "github.com", "*", "ask"), `[{`, `[{"agent":"claude","site":"example.com","use":"sign_in","action":"ask"},{`, 1))
+		if q = h.askSignIn(a, b, "4", gh, 2); q.Always {
+			t.Error("offers a rule that would not help")
+		}
+		b.send(q.ID, proto.Answer{Decision: "refuse"})
+		want[proto.Approvals](b)
+		a.failsWith("4", proto.RefusedByUser)
+		if q = h.askSignIn(a, b, "5", "https://example.com", 2); !q.Always { // it would replace its own ask
+			t.Error("does not offer a rule that helps")
+		}
+
+		// The rule cannot be written.
+		os.Remove(paths.Rules())
+		os.Symlink(filepath.Join(h.home, "no such folder", "rules.json"), paths.Rules())
+		b.send(q.ID, proto.Answer{Decision: "never"})
+		want[proto.Approvals](b)
+		b.failsWith(q.ID, proto.Internal)
+		a.failsWith("5", proto.RefusedByUser)
+	})
+}
+
+// Nothing that a vault or an agent names can make the list of questions too
+// long to be sent.
+func TestLongNames(t *testing.T) {
+	bubble(t, func(h *harness) {
+		long := strings.Repeat("ä", 700_000)
+		h.v.entries[0].Name = long
+		h.setRules(askAll)
+		a, b := h.agent("codex"), h.browser("firefox")
+		a.send("1", command(map[string]proto.SecretRef{"A": {URL: "github.com"}}))
+		_, m := want[proto.Approvals](b)
+		if n := len([]rune(m.Items[0].Accounts[0].Name)); n != 256 {
+			t.Error(n)
+		}
+		b.send(m.Items[0].ID, proto.Answer{Decision: "refuse"})
+		want[proto.Approvals](b)
+		a.failsWith("1", proto.RefusedByUser)
+		if n := len(h.history()[0]); n > 2000 {
+			t.Error("history line of", n)
+		}
+		// Even so it can be too long: then this request fails, not the others.
+		h.v.entries[0].ID = long
+		a.send("2", command(map[string]proto.SecretRef{"A": {URL: "github.com"}}))
+		a.failsWith("2", proto.Internal)
+		b.quiet()
+		h.setRules(allowAll)
+		h.v.entries = append(h.v.entries, vault.Entry{ID: "2", URLs: []string{gh}})
+		a.send("3", command(map[string]proto.SecretRef{"A": {URL: "github.com"}}))
+		a.failsWith("3", proto.Internal) // the list of accounts
 	})
 }
 

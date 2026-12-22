@@ -50,10 +50,10 @@ func (s *server) nextLocked(prefix string) string {
 func (c *conn) send(id string, m proto.Message) {
 	b, err := proto.Encode(id, m)
 	if err != nil {
-		if m.Type() != "result" {
-			return
-		}
-		if b, err = proto.Encode(id, proto.NewError(proto.Internal)); err != nil {
+		// Nothing is dropped silently: a request gets an error instead, and
+		// without a request the peer has to come back and ask anew.
+		if b, err = proto.Encode(id, proto.NewError(proto.Internal)); err != nil || id == "" {
+			c.rw.Close()
 			return
 		}
 	}
@@ -170,7 +170,7 @@ func (c *conn) handle(f proto.Frame, work *sync.WaitGroup) {
 	case proto.Pong:
 		c.missed.Store(0)
 	case proto.Answer:
-		s.answer(f.ID, m)
+		s.answer(c, f.ID, m)
 	case proto.GetRules:
 		c.sendRules(f.ID, nil)
 	case proto.PutRule:

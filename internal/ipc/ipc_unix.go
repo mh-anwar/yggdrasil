@@ -101,6 +101,7 @@ func dialUnix(addr string) (net.Conn, error) {
 var checkTime = time.Minute
 
 type listener struct {
+	net.Listener // the first one, for Addr
 	lock    *os.File
 	stop    chan struct{}
 	watcher sync.WaitGroup
@@ -127,6 +128,7 @@ func Listen() (net.Listener, error) {
 		lock.Close()
 		return nil, err
 	}
+	l.Listener = l.l
 	l.watcher.Go(l.watch)
 	return l, nil
 }
@@ -246,12 +248,6 @@ func (l *listener) Accept() (net.Conn, error) {
 		}
 		c.Close()
 	}
-}
-
-func (l *listener) Addr() net.Addr {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.l.Addr()
 }
 
 func (l *listener) Close() error {

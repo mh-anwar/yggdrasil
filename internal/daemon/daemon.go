@@ -25,6 +25,7 @@ const (
 	idleTime     = 5 * time.Minute
 	codeMinLeft  = 5 * time.Second
 	maxQuestions = 20
+	maxOfOne     = 5 // questions of one agent
 
 	pairTime  = 10 * time.Minute // the user looks for the dialog
 	flushTime = 5 * time.Second

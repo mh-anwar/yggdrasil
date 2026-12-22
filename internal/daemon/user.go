@@ -10,6 +10,7 @@ import (
 
 	"github.com/mh-anwar/yggdrasil/internal/history"
 	"github.com/mh-anwar/yggdrasil/internal/proto"
+	"github.com/mh-anwar/yggdrasil/internal/redact"
 	"github.com/mh-anwar/yggdrasil/internal/rules"
 	"github.com/mh-anwar/yggdrasil/internal/site"
 	"github.com/mh-anwar/yggdrasil/internal/vault"
@@ -21,7 +22,8 @@ type wanted struct {
 	ref      proto.SecretRef
 	page     site.Site
 	entry    entry
-	decision string
+	decision string // rule, or asked once the user has allowed it
+	value    vault.Secret
 }
 
 // secrets releases the keys of one command: all or none.
@@ -54,84 +56,139 @@ func (s *server) secrets(ctx context.Context, agent string, req proto.SecretsReq
 			err = proto.NewError(proto.Internal) // nothing is released without a record
 		}
 		if err != nil {
-			for _, v := range res.Values {
-				v.Wipe()
-			}
-			res = proto.SecretsResult{}
+			wipe(ws)
+			return
+		}
+		res.Values = map[string]vault.Secret{}
+		for _, w := range ws {
+			res.Values[w.name] = w.value
 		}
 	}()
 
-	set, err := s.rules()
-	if err != nil {
-		return res, err
-	}
-	actions := map[*wanted]rules.Action{}
-	for _, w := range ws {
-		if actions[w] = set.Decide(agent, rules.Command, w.page.Host()); actions[w] == rules.Never {
-			return res, proto.NewError(proto.DeniedByRule)
+	// The rules are read again after every wait, for the user may have changed
+	// them. A round that finds nothing to ask with all values at hand is the
+	// last. Each round asks for a key at most once, so there is an end.
+	for fetched := false; ; fetched = true {
+		set, err := s.rules()
+		if err != nil {
+			return res, err
+		}
+		var open []*wanted
+		for _, w := range ws {
+			action := set.Decide(agent, rules.Command, w.page.Host())
+			if action == rules.Never || w.entry.from != nil && forbidden(set, agent, w.entry) {
+				return res, proto.NewError(proto.DeniedByRule)
+			}
+			if action == rules.Ask && w.decision == "rule" {
+				open = append(open, w)
+			}
+		}
+		if fetched && len(open) == 0 {
+			return res, ctx.Err()
+		}
+		if slices.ContainsFunc(ws, func(w *wanted) bool { return w.ref.Field == string(vault.Code) }) {
+			return res, proto.NewError(proto.NoField) // codes are for sign-ins only
+		}
+		if err := s.choose(ctx, set, agent, req.Program, ws, open); err != nil {
+			return res, err
+		}
+		if history.Check() != nil {
+			return res, proto.NewError(proto.Internal)
+		}
+		wipe(ws)
+		for _, w := range ws {
+			if w.value, err = w.entry.get(ctx, w.page, vault.Field(w.ref.Field)); err != nil {
+				return res, err
+			}
+			if redact.TooShort(w.value) {
+				return res, proto.NewError(proto.SecretTooShort)
+			}
+			if v := w.value.Reveal(); len(v) > proto.MaxSecret || !utf8.Valid(v) || slices.Contains(v, 0) {
+				return res, proto.NewError(proto.VaultError)
+			}
 		}
 	}
-	for _, w := range ws {
-		if w.ref.Field == string(vault.Code) { // codes are for sign-ins only
-			return res, proto.NewError(proto.NoField)
-		}
-	}
+}
 
+func wipe(ws []*wanted) {
+	for _, w := range ws {
+		w.value.Wipe()
+	}
+}
+
+// choose finds the entry of each key, asking the user about those in open.
+func (s *server) choose(ctx context.Context, set *rules.Set, agent, program string, ws, open []*wanted) error {
+	found := map[string][]entry{}
 	var qs []*question
-	var asked []*wanted
+	groups := map[string]*question{} // keys of the same site and entries
+	members := map[*question][]*wanted{}
 	for _, w := range ws {
-		es, err := s.find(ctx, w.page, w.ref.Account)
-		if err != nil {
-			return res, err
+		ask := slices.Contains(open, w)
+		if w.entry.from != nil && !ask {
+			continue
 		}
-		// A never rule for any address of an entry counts, too.
-		es = slices.DeleteFunc(es, func(e entry) bool {
-			return slices.ContainsFunc(e.URLs, func(u string) bool {
-				host, err := site.HostOf(u)
-				return err == nil && set.Decide(agent, rules.Command, host) == rules.Never
-			})
-		})
-		switch {
-		case len(es) == 0:
-			return res, proto.NewError(proto.DeniedByRule)
-		case actions[w] != rules.Allow:
-			w.decision = "asked"
-			qs = append(qs, newQuestion(agent, rules.Command, w.page.Host(), req.Program, es))
-			asked = append(asked, w)
-		case len(es) > 1:
-			return res, ambiguous(es)
-		default:
+		key := w.page.Origin() + "\n" + w.ref.Account
+		es, ok := found[key]
+		if !ok {
+			var err error
+			if es, err = s.find(ctx, w.page, w.ref.Account); err != nil {
+				return err
+			}
+			es = slices.DeleteFunc(es, func(e entry) bool { return forbidden(set, agent, e) })
+			found[key] = es
+		}
+		if len(es) == 0 {
+			return proto.NewError(proto.DeniedByRule)
+		}
+		if !ask {
+			if len(es) > 1 {
+				return ambiguous(es)
+			}
 			w.entry = es[0]
+			continue
+		}
+		key = w.page.Origin()
+		for _, e := range es {
+			key += "\n" + e.fullID()
+		}
+		q := groups[key]
+		if q == nil {
+			q = newQuestion(set, agent, rules.Command, w.page.Host(), es)
+			q.Program = program
+			groups[key] = q
+			qs = append(qs, q)
+		}
+		q.Keys = append(q.Keys, proto.Key{Variable: w.name, Field: w.ref.Field})
+		members[q] = append(members[q], w)
+	}
+	if len(qs) == 0 {
+		return nil
+	}
+	got, err := s.ask(ctx, nil, nil, qs...)
+	for i, q := range qs {
+		for _, w := range members[q] {
+			w.decision = "asked"
+			if err == nil {
+				w.entry = got[i]
+			}
 		}
 	}
-	if len(qs) > 0 {
-		got, err := s.ask(ctx, nil, qs...)
-		if err != nil {
-			return res, err
-		}
-		for i, w := range asked {
-			w.entry = got[i]
-		}
-	}
+	return err
+}
 
-	if history.Check() != nil {
-		return res, proto.NewError(proto.Internal)
-	}
-	res.Values = map[string]vault.Secret{}
-	for _, w := range ws {
-		v, err := w.entry.get(ctx, w.page, vault.Field(w.ref.Field))
+// forbidden reports whether a never rule for commands covers any address of
+// the entry. One that cannot be read counts as covered, if there is any.
+func forbidden(set *rules.Set, agent string, e entry) bool {
+	return slices.ContainsFunc(e.URLs, func(u string) bool {
+		if strings.TrimSpace(u) == "" {
+			return false
+		}
+		host, err := site.HostOf(u)
 		if err != nil {
-			return res, err
+			return set.HasNever(agent, rules.Command)
 		}
-		res.Values[w.name] = v
-		switch n := len(v.Reveal()); {
-		case n < proto.MinSecret:
-			return res, proto.NewError(proto.SecretTooShort)
-		case n > proto.MaxSecret || !utf8.Valid(v.Reveal()) || slices.Contains(v.Reveal(), 0):
-			return res, proto.NewError(proto.VaultError)
-		}
-	}
-	return res, ctx.Err()
+		return set.Forbids(agent, rules.Command, host)
+	})
 }
 
 // recordSecrets writes one line for each entry, with the names it was for.
@@ -140,7 +197,7 @@ func recordSecrets(agent, program, outcome string, ws []*wanted) error {
 	for _, w := range ws {
 		h := history.Entry{Agent: agent, Use: rules.Command, Site: w.page.Host(), Decision: w.decision, Outcome: outcome, Program: program}
 		if w.entry.from != nil {
-			h.Vault, h.Entry, h.Account = w.entry.from.Name(), w.entry.Name, w.entry.label()
+			h.Vault, h.Entry, h.Account = w.entry.from.Name(), clip(w.entry.Name), w.entry.label()
 		}
 		i := slices.IndexFunc(lines, func(o *history.Entry) bool {
 			return o.Site == h.Site && o.Vault == h.Vault && o.Entry == h.Entry && o.Account == h.Account && o.Decision == h.Decision
@@ -244,7 +301,7 @@ func (s *server) addCode(ctx context.Context, m proto.AddCode) error {
 		return ambiguous(es)
 	}
 	e := es[0]
-	h := history.Entry{Use: "add_code", Site: page.Host(), Vault: e.from.Name(), Entry: e.Name}
+	h := history.Entry{Use: "add_code", Site: page.Host(), Vault: e.from.Name(), Entry: clip(e.Name)}
 	err = func() error {
 		if old, err := e.get(ctx, page, vault.Code); err == nil {
 			old.Wipe()
@@ -253,7 +310,7 @@ func (s *server) addCode(ctx context.Context, m proto.AddCode) error {
 		store, ok := e.from.(vault.CodeStore)
 		if !ok {
 			step := proto.NewError(proto.ManualStep)
-			step.Vault, step.Name = e.from.Name(), e.Name
+			step.Vault, step.Name = e.from.Name(), clip(e.Name)
 			return step
 		}
 		if history.Check() != nil {

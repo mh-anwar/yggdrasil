@@ -129,7 +129,7 @@ func TestWithAndMissingFile(t *testing.T) {
 	if len(two.Without(r).Rules) != 0 {
 		t.Error("Without")
 	}
-	r.Site = "co.uk"
+	r.Site, r.Action = "co.uk", "allow"
 	if _, err := s.With(r); err == nil {
 		t.Error("invalid rule accepted")
 	}

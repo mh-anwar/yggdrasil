@@ -107,9 +107,17 @@ func (e entry) named(account string) bool {
 // label is how a reply names the account.
 func (e entry) label() string {
 	if e.Username != "" {
-		return e.Username
+		return clip(e.Username)
 	}
-	return e.Name
+	return clip(e.Name)
+}
+
+// clip shortens a name for showing it. A vault may hold names of any length.
+func clip(s string) string {
+	if r := []rune(s); len(r) > proto.MaxAccount {
+		return string(r[:proto.MaxAccount-1]) + "…"
+	}
+	return s
 }
 
 // call runs one provider call within its time. The error is a *proto.Error,
@@ -140,7 +148,7 @@ func vaultError(err error) error {
 	}
 	for from, code := range map[error]string{
 		vault.ErrNotRunning: proto.VaultNotRunning, vault.ErrNotPaired: proto.VaultNotPaired,
-		vault.ErrLocked: proto.VaultLocked, vault.ErrNoField: proto.NoField, vault.ErrCodeExists: proto.CodeExists,
+		vault.ErrLocked: proto.VaultLocked, vault.ErrNoField: proto.NoField, vault.ErrCodeExists: proto.CodeExists, vault.ErrTooOld: proto.VaultTooOld,
 	} {
 		if errors.Is(err, from) {
 			return proto.NewError(code)
@@ -205,7 +213,7 @@ func findIn(ctx context.Context, p vault.Provider, page site.Site) ([]entry, err
 func accounts(es []entry) []proto.Account {
 	var out []proto.Account
 	for _, e := range es {
-		out = append(out, proto.Account{ID: e.fullID(), Account: e.Username, Name: e.Name, Vault: e.from.Name()})
+		out = append(out, proto.Account{ID: e.fullID(), Account: clip(e.Username), Name: clip(e.Name), Vault: e.from.Name()})
 	}
 	return out
 }

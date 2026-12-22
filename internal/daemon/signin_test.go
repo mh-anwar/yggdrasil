@@ -260,7 +260,7 @@ func TestFormChecks(t *testing.T) {
 		"never for the later host":    {forms: []proto.Form{first, with(code, "https://auth.github.com", gh)}, rules: rule("claude", "auth.github.com", "sign_in", "never"), code: proto.DeniedByRule, calls: "find password"},
 		"rules broken in between":     {forms: []proto.Form{first, code}, rules: "{", code: proto.RulesInvalid, calls: "find password"},
 		"entry is not for later host": {forms: []proto.Form{first, with(code, "https://auth.github.com", gh)}, noFind: true, status: "needs_user/other_site", calls: "find password find"},
-		"codes kept to the user":      {forms: []proto.Form{first, code}, rules: rule("*", "github.com", "code", "never"), status: "needs_code/forbidden_by_rule", calls: "find password"},
+		"codes kept to the user":      {forms: []proto.Form{first, code}, rules: strings.Replace(allowAll, `[{`, `[{"agent":"*","site":"github.com","use":"code","action":"never"},{`, 1), status: "needs_code/forbidden_by_rule", calls: "find password"},
 		"wrong step":                  {forms: []proto.Form{first, form(3, "code")}, status: "failed/unclear", calls: "find password"},
 		"password again":              {forms: []proto.Form{first, form(2, "password")}, status: "failed/rejected", calls: "find password"},
 	} {
@@ -432,99 +432,308 @@ func TestCodeRejected(t *testing.T) {
 	})
 }
 
-// Section 3.5: the half-finished sign-in goes on.
+// allowed answers the open question of a sign-in.
+func (p *peer) allowed(m proto.Approvals) {
+	p.h.Helper()
+	if len(m.Items) != 1 {
+		p.h.Fatalf("%+v", m)
+	}
+	p.send(m.Items[0].ID, proto.Answer{Decision: "allow_once", AccountID: m.Items[0].Accounts[0].ID})
+	if _, m := want[proto.Approvals](p); len(m.Items) != 0 {
+		p.h.Error(m)
+	}
+}
+
+// askedFirst begins a sign-in that needs a question.
+func (h *harness) askedFirst(a, b *peer, id string) (op string) {
+	h.Helper()
+	a.send(id, signIn(gh))
+	b.tabs("exact", at(42, gh))
+	_, m := want[proto.Approvals](b)
+	b.allowed(m)
+	op, _ = want[proto.Start](b)
+	return op
+}
+
+// Section 3.5: the half-finished sign-in goes on, and what the user allowed
+// once is not worth more than that.
 func TestResume(t *testing.T) {
+	const ask = `{"version":1,"default":"ask"}`
+	halt := func(h *harness, a, b *peer, op, id string) {
+		h.Helper()
+		b.send(op, done("needs_user", "text_message"))
+		a.result(id, "needs_user", "text_message")
+	}
 	pause := func(h *harness, a, b *peer) {
 		h.Helper()
-		op := h.begin(a, b, "1")
+		op := h.askedFirst(a, b, "1")
 		b.send(op, form(1, "username", "password"))
 		want[proto.Fill](b)
-		b.send(op, done("needs_user", "text_message"))
-		a.result("1", "needs_user", "text_message")
+		halt(h, a, b, op, "1")
 	}
-	ask := `{"version":1,"default":"ask"}`
-
-	bubble(t, func(h *harness) {
-		a, b := h.agent("claude"), h.browser("firefox")
-		pause(h, a, b)
-		h.setRules(ask) // would ask now, but the permission still counts
-		time.Sleep(14 * time.Minute)
-		op := h.begin(a, b, "2")
-		b.send(op, form(1, "code"))
-		want[proto.Fill](b)
-		b.send(op, done("signed_in", ""))
-		a.result("2", "signed_in", "")
-		// It counts once.
-		a.send("3", signIn(gh))
-		b.tabs("exact", at(42, gh))
-		if _, m := want[proto.Approvals](b); len(m.Items) != 1 {
-			t.Error(m)
-		}
-		a.send("3", proto.Cancel{})
-		a.failsWith("3", proto.Cancelled)
-		want[proto.Approvals](b)
-	})
-	// The user finished it: no form is left.
-	bubble(t, func(h *harness) {
-		a, b := h.agent("claude"), h.browser("firefox")
-		pause(h, a, b)
-		op := h.begin(a, b, "2")
-		b.send(op, done("error", proto.NoForm))
-		a.result("2", "signed_in", "")
-		op = h.begin(a, b, "3")
-		b.send(op, done("error", proto.NoForm))
-		a.failsWith("3", proto.NoForm)
-	})
-	// Not for another agent, not too late, not for another account or site,
-	// and never against a new rule.
 	for name, c := range map[string]func(h *harness, a, b *peer){
-		"other agent": func(h *harness, a, b *peer) {
+		"goes on without a question": func(h *harness, a, b *peer) {
+			time.Sleep(14 * time.Minute)
+			op := h.begin(a, b, "2")
+			b.send(op, form(1, "code"))
+			want[proto.Fill](b)
+			b.send(op, done("signed_in", ""))
+			a.result("2", "signed_in", "")
+			a.send("3", signIn(gh)) // and that was it
+			b.tabs("exact", at(42, gh))
+			want[proto.Approvals](b)
+		},
+		"a pause does not extend the time": func(h *harness, a, b *peer) {
+			time.Sleep(10 * time.Minute)
+			op := h.begin(a, b, "2")
+			halt(h, a, b, op, "2")
+			time.Sleep(6 * time.Minute)
+			a.send("3", signIn(gh))
+			b.tabs("exact", at(42, gh))
+			want[proto.Approvals](b)
+		},
+		"the password again is a new question": func(h *harness, a, b *peer) {
+			op := h.begin(a, b, "2")
+			halt(h, a, b, op, "2") // a pause in between does not make it forget
+			op = h.begin(a, b, "3")
+			b.send(op, form(1, "username", "password"))
+			_, m := want[proto.Approvals](b)
+			if strings.Count(h.v.called(), "password") != 1 {
+				h.Error("fetched before the question")
+			}
+			b.allowed(m)
+			want[proto.Fill](b)
+			time.Sleep(time.Minute)
+			halt(h, a, b, op, "3")
+			time.Sleep(14*time.Minute + 30*time.Second) // counts from the new permission
+			op = h.begin(a, b, "4")
+			b.send(op, done("signed_in", ""))
+			a.result("4", "signed_in", "")
+		},
+		"refused then": func(h *harness, a, b *peer) {
+			op := h.begin(a, b, "2")
+			b.send(op, form(1, "password"))
+			_, m := want[proto.Approvals](b)
+			b.send(m.Items[0].ID, proto.Answer{Decision: "refuse"})
+			want[proto.Approvals](b)
+			want[proto.End](b)
+			b.send(op, done("ended", ""))
+			a.failsWith("2", proto.RefusedByUser)
+		},
+		"another host": func(h *harness, a, b *peer) {
+			a.send("2", signIn("https://login.github.com"))
+			b.tabs("exact", at(42, "https://login.github.com"))
+			if _, m := want[proto.Approvals](b); m.Items[0].Site != "login.github.com" {
+				h.Error(m)
+			}
+		},
+		"another agent": func(h *harness, a, b *peer) {
 			x := h.agent("codex")
 			x.send("2", signIn(gh))
 			b.tabs("exact", at(42, gh))
+			_, m := want[proto.Approvals](b)
+			b.send(m.Items[0].ID, proto.Answer{Decision: "refuse"})
 			want[proto.Approvals](b)
-		},
-		"too late": func(h *harness, a, b *peer) {
-			time.Sleep(15*time.Minute + time.Second)
-			a.send("2", signIn(gh))
+			x.failsWith("2", proto.RefusedByUser)
+			x.send("3", proto.SignIn{URL: gh, Account: "nobody"})
 			b.tabs("exact", at(42, gh))
-			want[proto.Approvals](b)
+			x.failsWith("3", proto.NoEntry)
+			// The first one can still go on.
+			op := h.begin(a, b, "4")
+			b.send(op, done("signed_in", ""))
+			a.result("4", "signed_in", "")
 		},
-		"other account": func(h *harness, a, b *peer) {
+		"another account": func(h *harness, a, b *peer) {
 			a.send("2", proto.SignIn{URL: gh, Account: "someone"})
 			b.tabs("exact", at(42, gh))
 			a.failsWith("2", proto.NoEntry)
 		},
-		"other site": func(h *harness, a, b *peer) {
+		"another site": func(h *harness, a, b *peer) {
 			a.send("2", signIn("https://pin.test"))
 			b.tabs("exact", at(42, "https://pin.test"))
 			want[proto.Approvals](b)
 		},
 		"never since": func(h *harness, a, b *peer) {
 			h.setRules(rule("*", "github.com", "*", "never"))
-			op := h.begin(a, b, "2")
 			calls := h.v.called()
-			b.send(op, form(1, "code"))
-			want[proto.End](b)
-			b.send(op, done("ended", ""))
+			a.send("2", signIn(gh))
+			b.tabs("exact", at(42, gh))
 			a.failsWith("2", proto.DeniedByRule)
 			if h.v.called() != calls {
 				h.Error("the vault was asked")
 			}
 		},
+		"no form is left": func(h *harness, a, b *peer) {
+			op := h.begin(a, b, "2")
+			b.send(op, done("error", proto.NoForm))
+			a.result("2", "failed", "unclear")
+			op = h.askedFirst(a, b, "3")
+			b.send(op, done("error", proto.NoForm))
+			a.failsWith("3", proto.NoForm)
+		},
+		"locked meanwhile, then cancelled": func(h *harness, a, b *peer) {
+			h.v.fail("code", vault.ErrLocked)
+			op := h.begin(a, b, "2")
+			b.send(op, form(1, "code"))
+			want[proto.End](b)
+			b.send(op, done("ended", ""))
+			if e := a.failsWith("2", proto.VaultLocked); e.AfterSubmit {
+				h.Error("nothing was submitted in this call")
+			}
+			h.v.fail("code", nil)
+			op = h.begin(a, b, "3")
+			a.send("3", proto.Cancel{})
+			want[proto.End](b)
+			b.send(op, done("ended", ""))
+			a.failsWith("3", proto.Cancelled)
+			time.Sleep(14 * time.Minute)
+			op = h.begin(a, b, "4")
+			b.send(op, done("signed_in", ""))
+			a.result("4", "signed_in", "")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bubble(t, func(h *harness) {
+				h.setRules(ask)
+				a, b := h.agent("claude"), h.browser("firefox")
+				pause(h, a, b)
+				c(h, a, b)
+			})
+		})
+	}
+	// Begun under an allow rule that is an ask now.
+	bubble(t, func(h *harness) {
+		a, b := h.agent("claude"), h.browser("firefox")
+		halt(h, a, b, h.begin(a, b, "1"), "1")
+		h.setRules(ask)
+		op := h.askedFirst(a, b, "2")
+		b.send(op, done("signed_in", ""))
+		a.result("2", "signed_in", "")
+	})
+}
+
+// A later step on another host obeys a rule of its own.
+func TestLaterHost(t *testing.T) {
+	const auth = "https://auth.github.com"
+	base := `{"version":1,"default":"ask","rules":[{"agent":"*","site":"github.com","use":"sign_in","action":"ask"}`
+	step := form(2, "password")
+	step.Origin, step.ActionOrigin = auth, auth
+	for name, c := range map[string]struct {
+		rules string
+		asks  bool
+		code  string
+	}{
+		"covered by the same ask": {base + `]}`, false, ""},
+		"only the default":        {`{"version":1,"default":"ask"}`, false, ""},
+		"its own ask":             {base + `,{"agent":"claude","site":"auth.github.com","use":"*","action":"ask"}]}`, true, ""},
+		"its own never":           {base + `,{"agent":"claude","site":"auth.github.com","use":"*","action":"never"}]}`, false, proto.DeniedByRule},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bubble(t, func(h *harness) {
+				h.setRules(c.rules)
+				a, b := h.agent("claude"), h.browser("firefox")
+				op := h.askedFirst(a, b, "1")
+				b.send(op, form(1, "username"))
+				want[proto.Fill](b)
+				b.send(op, step)
+				if c.code != "" {
+					want[proto.End](b)
+					b.send(op, done("ended", ""))
+					if e := a.failsWith("1", c.code); !e.AfterSubmit {
+						t.Error("not marked")
+					}
+					return
+				}
+				if c.asks {
+					_, m := want[proto.Approvals](b)
+					if m.Items[0].Site != "auth.github.com" || len(m.Items[0].Accounts) != 1 {
+						t.Error(m)
+					}
+					time.Sleep(100 * time.Second) // does not count
+					b.allowed(m)
+				}
+				if _, f := want[proto.Fill](b); values(f) != password {
+					t.Error(values(f))
+				}
+				time.Sleep(110 * time.Second)
+				b.send(op, done("signed_in", ""))
+				a.result("1", "signed_in", "")
+			})
+		})
+	}
+	// Under an allow for the first host, an ask for the later one asks. The
+	// page closes before anybody answers.
+	bubble(t, func(h *harness) {
+		h.setRules(`{"version":1,"default":"ask","rules":[{"agent":"*","site":"github.com","use":"sign_in","action":"allow"},{"agent":"*","site":"auth.github.com","use":"sign_in","action":"ask"}]}`)
+		a, b := h.agent("claude"), h.browser("firefox")
+		op := h.begin(a, b, "1")
+		b.send(op, form(1, "username"))
+		want[proto.Fill](b)
+		b.send(op, step)
+		want[proto.Approvals](b)
+		b.send(op, done("failed", "page_closed"))
+		if _, m := want[proto.Approvals](b); len(m.Items) != 0 {
+			t.Error("the question stays")
+		}
+		a.result("1", "failed", "page_closed")
+	})
+}
+
+// The rules change while the vault works or a code is waited for.
+func TestRuleChangesBeforeTheFill(t *testing.T) {
+	for name, c := range map[string]struct {
+		rules string
+		needs string
+		code  string
+	}{
+		"never, password":  {rule("*", "github.com", "sign_in", "never"), "password", proto.DeniedByRule},
+		"never, code":      {rule("*", "github.com", "sign_in", "never"), "code", proto.DeniedByRule},
+		"broken":           {"{", "password", proto.RulesInvalid},
+		"never for codes":  {strings.Replace(allowAll, `[{`, `[{"agent":"*","site":"github.com","use":"code","action":"never"},{`, 1), "code", ""},
+		"ask, then refuse": {`{"version":1,"default":"ask"}`, "password", proto.RefusedByUser},
 	} {
 		t.Run(name, func(t *testing.T) {
 			bubble(t, func(h *harness) {
 				a, b := h.agent("claude"), h.browser("firefox")
-				pause(h, a, b)
-				h.setRules(ask)
-				c(h, a, b)
-				if name == "never since" || name == "other account" {
-					return
+				h.v.delay["password"] = 2 * time.Second
+				op := h.begin(a, b, "1")
+				time.Sleep(27 * time.Second) // so that a code has to wait
+				b.send(op, form(1, c.needs))
+				time.Sleep(time.Second)
+				h.setRules(c.rules)
+				if strings.HasPrefix(name, "ask") {
+					_, m := want[proto.Approvals](b)
+					b.send(m.Items[0].ID, proto.Answer{Decision: "refuse"})
+					want[proto.Approvals](b)
+				}
+				want[proto.End](b)
+				b.send(op, done("ended", ""))
+				if c.code == "" {
+					a.result("1", "needs_code", "forbidden_by_rule")
+				} else {
+					a.failsWith("1", c.code)
 				}
 			})
 		})
 	}
+}
+
+// The use is on record before the page gets anything, in case we are killed.
+func TestStartedLine(t *testing.T) {
+	bubble(t, func(h *harness) {
+		a, b := h.agent("claude"), h.browser("firefox")
+		op := h.begin(a, b, "1")
+		b.send(op, form(1, "username"))
+		want[proto.Fill](b)
+		h.logged(`"agent":"claude","use":"sign_in","site":"github.com"`, `"account":"mo@example.com","decision":"rule","outcome":"started"}`)
+		b.send(op, form(2, "password"))
+		want[proto.Fill](b)
+		b.send(op, done("signed_in", ""))
+		a.result("1", "signed_in", "")
+		if n := len(h.history()); n != 2 {
+			t.Error(h.history())
+		}
+	})
 }
 
 // A vault that is locked halfway leaves the sign-in to be continued.
@@ -538,10 +747,15 @@ func TestLockedHalfway(t *testing.T) {
 		b.send(op, form(2, "password"))
 		want[proto.End](b)
 		b.send(op, done("ended", ""))
-		a.failsWith("1", proto.VaultLocked)
+		if e := a.failsWith("1", proto.VaultLocked); !e.AfterSubmit {
+			t.Error("not marked")
+		}
 		h.v.fail("password", nil)
-		h.setRules(`{"version":1,"default":"ask"}`)
+		calls := h.v.called()
 		op = h.begin(a, b, "2")
+		if h.v.called() != calls {
+			t.Error("began anew")
+		}
 		b.send(op, done("signed_in", ""))
 		a.result("2", "signed_in", "")
 	})

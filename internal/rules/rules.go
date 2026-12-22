@@ -200,6 +200,13 @@ func (s *Set) AsksFor(agent, use, host, allowed string) bool {
 	})
 }
 
+// Forbids reports whether a never rule, and not just the default, covers host.
+func (s *Set) Forbids(agent, use, host string) bool {
+	return slices.ContainsFunc(s.Rules, func(r proto.Rule) bool {
+		return r.Action == string(Never) && concerns(r, agent, use) && covers(r, host)
+	})
+}
+
 // HasNever reports whether any never rule concerns this agent and use.
 func (s *Set) HasNever(agent, use string) bool {
 	return slices.ContainsFunc(s.Rules, func(r proto.Rule) bool { return r.Action == string(Never) && concerns(r, agent, use) })

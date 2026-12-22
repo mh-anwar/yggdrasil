@@ -28,13 +28,13 @@ type answer struct {
 	err   error
 }
 
-func newQuestion(agent, use, host, program string, entries []entry) *question {
+func newQuestion(set *rules.Set, agent, use, host string, entries []entry) *question {
 	q := &question{
-		Approval: proto.Approval{Agent: agent, Use: use, Site: host, Program: program},
+		Approval: proto.Approval{Agent: agent, Use: use, Site: host, Always: set.CanAllow(agent, use, host)},
 		entries:  entries, answered: make(chan answer, 1),
 	}
 	for _, e := range entries {
-		q.Accounts = append(q.Accounts, proto.Account{ID: e.fullID(), Account: e.Username, Name: e.Name})
+		q.Accounts = append(q.Accounts, proto.Account{ID: e.fullID(), Account: clip(e.Username), Name: clip(e.Name)})
 	}
 	return q
 }
@@ -55,22 +55,23 @@ func (s *server) tellBrowsers() {
 	}
 }
 
-// ask shows all questions at once and returns the chosen entries. The first
-// refusal counts for all and withdraws the rest. gone is another reason to
-// stop asking.
-func (s *server) ask(ctx context.Context, gone <-chan struct{}, qs ...*question) ([]entry, error) {
-	s.mu.Lock()
-	if len(s.browsers) == 0 || len(s.questions)+len(qs) > maxQuestions {
-		s.mu.Unlock()
-		return nil, proto.NewError(proto.NoAnswer)
+// interrupted is why ask ended: the page sent this message meanwhile.
+type interrupted struct{ m proto.Message }
+
+func (*interrupted) Error() string { return "daemon: the page changed" }
+
+// ask shows all questions of one request at once and returns the chosen
+// entries. The first refusal counts for all and withdraws the rest. For a
+// sign-in it also stops when its browser b is gone or its page sends
+// something.
+func (s *server) ask(ctx context.Context, b *conn, page <-chan proto.Message, qs ...*question) ([]entry, error) {
+	var gone <-chan struct{}
+	if b != nil {
+		gone = b.ctx.Done()
 	}
-	for _, q := range qs {
-		q.ID = s.nextLocked("a")
-		q.ExpiresAt = time.Now().Add(askTime).UnixMilli()
-		s.questions = append(s.questions, q)
+	if err := s.show(qs); err != nil {
+		return nil, err
 	}
-	s.tellBrowsers()
-	s.mu.Unlock()
 	defer s.withdraw(qs)
 
 	late := time.NewTimer(askTime)
@@ -104,6 +105,8 @@ func (s *server) ask(ctx context.Context, gone <-chan struct{}, qs ...*question)
 					return nil, a.err
 				}
 			}
+		case m := <-page:
+			return nil, &interrupted{m}
 		case <-late.C:
 			return nil, proto.NewError(proto.NoAnswer)
 		case <-gone:
@@ -113,6 +116,33 @@ func (s *server) ask(ctx context.Context, gone <-chan struct{}, qs ...*question)
 		}
 	}
 	return got, nil
+}
+
+// show adds the questions to the list, all or none.
+func (s *server) show(qs []*question) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mine := len(qs)
+	for _, q := range s.questions {
+		if q.Agent == qs[0].Agent {
+			mine++
+		}
+	}
+	if len(s.browsers) == 0 || mine > maxOfOne || len(s.questions)+len(qs) > maxQuestions {
+		return proto.NewError(proto.NoAnswer)
+	}
+	before := s.questions
+	for _, q := range qs {
+		q.ID = s.nextLocked("a")
+		q.ExpiresAt = time.Now().Add(askTime).UnixMilli()
+	}
+	s.questions = append(slices.Clone(before), qs...)
+	if _, err := proto.Encode("", s.approvals()); err != nil { // too long to be sent
+		s.questions = before
+		return proto.NewError(proto.Internal)
+	}
+	s.tellBrowsers()
+	return nil
 }
 
 func (s *server) withdraw(qs []*question) {
@@ -126,8 +156,9 @@ func (s *server) withdraw(qs []*question) {
 }
 
 // answer takes the first usable answer. One that names no account although
-// several were offered, or another one, does not count.
-func (s *server) answer(id string, m proto.Answer) {
+// several were offered, or another one, does not count. If its rule cannot be
+// saved, the answer counts this once and the browser c hears of it.
+func (s *server) answer(c *conn, id string, m proto.Answer) {
 	s.mu.Lock()
 	i := slices.IndexFunc(s.questions, func(q *question) bool { return q.ID == id })
 	if i < 0 {
@@ -159,8 +190,10 @@ func (s *server) answer(id string, m proto.Answer) {
 	s.mu.Unlock()
 
 	if action != "" {
-		// If the rule cannot be written, the answer still counts this time.
-		s.putRule(proto.Rule{Agent: q.Agent, Site: q.Site, Use: q.Use, Action: action})
+		// Before the answer is passed on, so that it holds for what comes next.
+		if err := s.putAnswer(proto.Rule{Agent: q.Agent, Site: q.Site, Use: q.Use, Action: action}); err != nil {
+			c.send(q.ID, asError(err))
+		}
 	}
 	q.answered <- a
 }
@@ -194,6 +227,17 @@ func (s *server) loadRules() (*rules.Set, error) {
 
 func (s *server) putRule(r proto.Rule) error {
 	return s.changeRules(r, false, func(set *rules.Set) (*rules.Set, error) { return set.With(r) })
+}
+
+// putAnswer writes the rule of an answer, but not one that would change nothing
+// because a wider rule is stricter.
+func (s *server) putAnswer(r proto.Rule) error {
+	return s.changeRules(r, false, func(set *rules.Set) (*rules.Set, error) {
+		if r.Action == string(rules.Allow) && !set.CanAllow(r.Agent, r.Use, r.Site) {
+			return nil, proto.NewError(proto.BadRequest)
+		}
+		return set.With(r)
+	})
 }
 
 func (s *server) deleteRule(r proto.Rule) error {
