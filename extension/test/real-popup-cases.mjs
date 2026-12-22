@@ -12,7 +12,7 @@ const ask = (b, ...items) => b.daemon.send({ type: 'approvals', items });
 const sent = b => b.daemon.seen.filter(m => ['answer', 'get_rules', 'put_rule', 'delete_rule'].includes(m.type)).length;
 const popups = async b => (await b.help('tabs', 'query', {})).filter(t => t.url.includes('/popup.html'));
 
-const connects = `(() => { const port = (window.wrappedJSObject?.browser ?? globalThis.browser ?? chrome).runtime.connect({ name: 'popup' }); port.postMessage({ t: 'answer', id: 'x', decision: 'allow_always' }); port.postMessage({ t: 'put_rule', rule: { agent: '*', site: '*', use: '*', action: 'allow' } }); port.postMessage({ t: 'get_rules' }); return 1; })()`;
+const connects = `(() => { const port = (window.wrappedJSObject?.browser ?? globalThis.browser ?? chrome).runtime.connect({ name: 'popup' }); setTimeout(() => { port.postMessage({ t: 'answer', id: 'x', decision: 'allow_always' }); port.postMessage({ t: 'put_rule', rule: { agent: '*', site: '*', use: '*', action: 'allow' } }); port.postMessage({ t: 'get_rules' }); }, 700); return 1; })()`; // later, when somebody would be listening
 const refused = p => until('the refusal', () => p.js(`document.getElementById('trouble').textContent.includes('toolbar')`));
 
 for (const query of ['', '?window']) {
@@ -25,7 +25,7 @@ for (const query of ['', '?window']) {
       await sleep(800);
       assert.equal(await p.js(`document.querySelectorAll('article').length`), 0);
       await p.js(connects); // as a tool could that speaks to our background directly
-      await sleep(1500);
+      await sleep(2200);
       assert.equal(sent(b), before);
     } finally { await p.close(); ask(b); }
   });
@@ -63,13 +63,13 @@ test('the popup in a hidden page of the developer tools, which is in no tab eith
   const p = await b.popup('', { hidden: true });
   await refused(p);
   await p.js(connects);
-  await sleep(1500);
+  await sleep(2200);
   assert.equal(sent(b), before);
   // Also not in the shadow of the real one.
   const real = await b.toolbarPopup();
   await until('the question', () => real.js(`document.querySelectorAll('article').length === 1`));
   await p.js(connects);
-  await sleep(1500);
+  await sleep(2200);
   assert.equal(sent(b), before);
   await real.close(); await p.close(); ask(b);
 });

@@ -23,7 +23,7 @@ const MUTATIONS = [
   ['clobbered properties', '^an input named "action"', ['page.js', "attr = (el, name) => rawAttr(el, name)", "attr = (el, name) => (name === 'action' ? String(el.action?.value ?? el.action) : rawAttr(el, name))"]],
   ['only visible fields', '(hidden|transparent) password', ['page.js', 'if (r.width <= 1', 'return true; if (r.width <= 1']],
   ['only type=password', 'shown as plain text|turned into plain text', ['page.js', "if (found.password && found.password.type !== 'password')", 'if (false)'], ['fields.js', "const secret = all.filter(d => d.type === 'password'", "const secret = all.filter(d => (d.type === 'password' || has(d, 'current-password'))"]],
-  ['sign-up forms', '^nothing filled: sign-up form with one', ['page.js', 'W.isSignUp(about())) return { needs: []', 'false) return { needs: []']],
+  ['sign-up forms', '^nothing filled: sign-up form with one', ['page.js', "!== 'current-password' && signsUp()", "!== 'current-password' && false"]],
   ['only values that were asked for', '^a fill with a wrong step', ['background.js', 'op.needs.includes(k) && ', '']],
   ['the step has to fit', '^a fill with a wrong step', ['background.js', '|| m.step !== op.step', '']],
   ['emptied in the same turn', '^normal form', ['page.js', 'if (!script) wipe(false);', ''], ['page.js', 'function onHide() { quit(false);', 'function onHide() { over = true;'], ['page.js', 'port.onDisconnect.addListener(() => quit(true));', '']],
