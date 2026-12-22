@@ -1,0 +1,168 @@
+package redact
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"html"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/mh-anwar/yggdrasil/internal/vault"
+)
+
+func fixture(t *testing.T) (secret string) {
+	var f struct{ Mark, Secret string }
+	b, err := os.ReadFile("../../testdata/protocol/redaction.json")
+	if err == nil {
+		err = json.Unmarshal(b, &f)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Mark != Mark {
+		t.Errorf("mark is %q", Mark)
+	}
+	return f.Secret
+}
+
+func run(t *testing.T, chunks []string, secrets ...string) string {
+	t.Helper()
+	var ss []vault.Secret
+	for _, s := range secrets {
+		ss = append(ss, vault.NewSecret([]byte(s)))
+	}
+	var b bytes.Buffer
+	w := NewWriter(&b, ss...)
+	for _, c := range chunks {
+		if n, err := w.Write([]byte(c)); n != len(c) || err != nil {
+			t.Fatal(n, err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+// The expected encodings are written down or come from other code, not from
+// this package. Those marked "node" were printed by Node 24.
+func encodings(s string) map[string]string {
+	js, _ := json.Marshal(s)
+	var plain bytes.Buffer
+	e := json.NewEncoder(&plain)
+	e.SetEscapeHTML(false)
+	e.Encode(s)
+	inside := strings.Trim(plain.String(), "\n")
+	inside = inside[1 : len(inside)-1]
+	var twice bytes.Buffer
+	e = json.NewEncoder(&twice)
+	e.SetEscapeHTML(false)
+	e.Encode(inside)
+	b := []byte(s)
+	return map[string]string{
+		"raw":                       s,
+		"encodeURIComponent (node)": "c0rrect%20%22horse%22%20%3Cb%26t%3E%2F%C3%A9%2Bawait%209",
+		"URLSearchParams (node)":    "c0rrect+%22horse%22+%3Cb%26t%3E%2F%C3%A9%2Bawait+9",
+		"QueryEscape":               url.QueryEscape(s),
+		"PathEscape":                strings.ReplaceAll(url.QueryEscape(s), "+", "%20"),
+		"JSON (node)":               `c0rrect \"horse\" <b&t>/é+await 9`,
+		"JSON twice (node)":         `c0rrect \\\"horse\\\" <b&t>/é+await 9`,
+		"JSON twice":                strings.Trim(twice.String(), "\"\n"),
+		"JSON by Go":                string(js[1 : len(js)-1]),
+		"JSON by Python":            `c0rrect \"horse\" <b&t>/\u00e9+await 9`,
+		"HTML text":                 `c0rrect "horse" &lt;b&amp;t&gt;/é+await 9`,
+		"HTML attribute":            `c0rrect &quot;horse&quot; &lt;b&amp;t&gt;/é+await 9`,
+		"HTML by Go":                html.EscapeString(s),
+		"hex":                       hex.EncodeToString(b),
+		"HEX":                       strings.ToUpper(hex.EncodeToString(b)),
+		"base64":                    base64.StdEncoding.EncodeToString(b),
+		"base64 at 1":               base64.StdEncoding.EncodeToString([]byte("a" + s + "xyz")),
+		"base64 at 2":               base64.StdEncoding.EncodeToString([]byte("me" + s + "xyz")),
+		"base64url at 0":            base64.RawURLEncoding.EncodeToString([]byte("use" + s + "xy")),
+		"base64url at 1":            base64.RawURLEncoding.EncodeToString([]byte("u:me" + s)),
+		"base64url at 2":            base64.RawURLEncoding.EncodeToString([]byte("me" + s)),
+	}
+}
+
+// For base64 a few characters at the edges also depend on the neighbours and
+// may stay. No run of the encoding longer than that may survive.
+func leaks(name, out, enc string) bool {
+	if !strings.Contains(name, "base64") {
+		return strings.Contains(out, enc[:len(enc)/2]) || strings.Contains(out, enc[len(enc)/2:])
+	}
+	enc = strings.TrimRight(enc, "=")
+	for i := 0; i+8 <= len(enc); i++ {
+		if strings.Contains(out, enc[i:i+8]) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestEncodingsAtEveryCut(t *testing.T) {
+	secret := fixture(t)
+	for name, enc := range encodings(secret) {
+		text := "before " + enc + " after"
+		whole := run(t, []string{text}, secret)
+		if strings.Count(whole, Mark) != 1 || !strings.HasPrefix(whole, "before ") || !strings.HasSuffix(whole, " after") || leaks(name, whole, enc) {
+			t.Errorf("%s: %q became %q", name, text, whole)
+			continue
+		}
+		for i := range text {
+			if got := run(t, []string{text[:i], text[i:]}, secret); got != whole {
+				t.Errorf("%s cut at %d: %q", name, i, got)
+			}
+		}
+		if got := run(t, strings.Split(text, ""), secret); got != whole {
+			t.Errorf("%s in single bytes: %q", name, got)
+		}
+	}
+}
+
+func TestWriter(t *testing.T) {
+	for _, c := range []struct {
+		in, want string
+		secrets  []string
+	}{
+		{"nothing here", "nothing here", []string{"hunter22"}},
+		{"", "", []string{"hunter22"}},
+		{"xhunter22hunter22y", "x" + Mark + Mark + "y", []string{"hunter22"}},
+		{"long: hunter22-and-more.", "long: " + Mark + ".", []string{"hunter22", "hunter22-and-more"}},
+		{"[abcdefgh]", "[" + Mark + "]", []string{"abcdef", "defgh"}}, // overlapping
+		{"\xff\xfe hunter22 \x00", "\xff\xfe " + Mark + " \x00", []string{"hunter22"}},
+		{"plain", "plain", nil},
+	} {
+		for _, chunks := range [][]string{{c.in}, bytesOf(c.in)} {
+			if got := run(t, chunks, c.secrets...); got != c.want {
+				t.Errorf("%q: got %q, want %q", c.in, got, c.want)
+			}
+		}
+	}
+	// What cannot be the start of a secret does not wait for Close for ever.
+	var b bytes.Buffer
+	w := NewWriter(&b, vault.NewSecret([]byte("hunter22")))
+	w.Write(make([]byte, 1000))
+	if b.Len() < 900 {
+		t.Error("held back too much")
+	}
+	bad := NewWriter(failing{}, vault.NewSecret([]byte("hunter22")))
+	if _, err := bad.Write(make([]byte, 1000)); err == nil {
+		t.Error("lost the error")
+	}
+}
+
+func bytesOf(s string) (out []string) {
+	for i := range len(s) {
+		out = append(out, s[i:i+1])
+	}
+	return out
+}
+
+type failing struct{}
+
+func (failing) Write([]byte) (int, error) { return 0, errors.New("x") }
