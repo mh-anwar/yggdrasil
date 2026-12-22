@@ -38,10 +38,13 @@ var (
 )
 
 // signIn makes the checks in the order of section 3.2.
-func (s *server) signIn(ctx context.Context, agent string, req proto.SignIn) (res proto.SignInResult, err error) {
-	began := time.Now()
+func (s *server) signIn(ctx context.Context, c *conn, req proto.SignIn) (res proto.SignInResult, err error) {
+	began, agent, way := time.Now(), c.hello.Agent, rules.Way{}
+	if c.hello.Role == proto.RoleSurface {
+		way.Through = c.hello.Browser
+	}
 	// 1. The tab. What it shows decides, not what the agent says.
-	b, tab, err := s.findTab(ctx, req)
+	b, tab, err := s.findTab(ctx, c, req)
 	if err != nil {
 		return res, err
 	}
@@ -88,7 +91,7 @@ func (s *server) signIn(ctx context.Context, agent string, req proto.SignIn) (re
 	if err != nil {
 		return res, err
 	}
-	action := set.Decide(agent, rules.SignIn, page.Host())
+	action := set.DecideFor(agent, rules.SignIn, page.Host(), way)
 	if action == rules.Never { // before any password manager hears of this
 		return res, proto.NewError(proto.DeniedByRule)
 	}
@@ -111,7 +114,7 @@ func (s *server) signIn(ctx context.Context, agent string, req proto.SignIn) (re
 		if action != rules.Allow { // 5.
 			p.decision, h.Decision = "asked", "asked"
 			start := time.Now()
-			got, err := s.ask(ctx, b, nil, newQuestion(set, agent, rules.SignIn, page.Host(), rules.Program{}, es))
+			got, err := s.ask(ctx, b, nil, newQuestion(set, agent, rules.SignIn, page.Host(), way, es))
 			asked = time.Since(start)
 			if err == errBrowserGone {
 				return proto.NewSignInResult("failed", "browser_gone"), nil
@@ -128,7 +131,7 @@ func (s *server) signIn(ctx context.Context, agent string, req proto.SignIn) (re
 	h.Decision, h.Vault, h.Entry, h.Account = p.decision, p.entry.from.Name(), clip(p.entry.Name), p.entry.label()
 
 	f := &filling{
-		s: s, b: b, tab: tab.TabID, page: page, agent: agent, p: p, resumed: resumed, again: p.sentPassword, h: &h,
+		s: s, b: b, tab: tab.TabID, page: page, agent: agent, way: way, p: p, resumed: resumed, again: p.sentPassword, h: &h,
 		checked: map[string]bool{page.Host(): !resumed}, left: signInTime - time.Since(began) + asked,
 	}
 	v := f.run(ctx)
@@ -140,7 +143,7 @@ func (s *server) signIn(ctx context.Context, agent string, req proto.SignIn) (re
 	defer s.mu.Unlock()
 	switch {
 	case v.keep(resumed):
-		if slices.Contains(s.browsers, b) {
+		if s.open[b] {
 			s.paused[key] = *p
 		}
 	case v.err == nil || v.mid: // this sign-in is over, and an older one with it
@@ -156,8 +159,9 @@ func (s *server) signIn(ctx context.Context, agent string, req proto.SignIn) (re
 
 var ranks = map[string]int{"exact": 4, "no_fragment": 3, "no_query": 2, "origin": 1}
 
-// findTab asks the browsers for the tab that shows the address.
-func (s *server) findTab(ctx context.Context, req proto.SignIn) (*conn, proto.FoundTab, error) {
+// findTab asks the browsers for the tab that shows the address. A surface has
+// only its own tabs, and nobody else sees those.
+func (s *server) findTab(ctx context.Context, c *conn, req proto.SignIn) (*conn, proto.FoundTab, error) {
 	fail := func(code string) (*conn, proto.FoundTab, error) { return nil, proto.FoundTab{}, proto.NewError(code) }
 	want, err := site.Origin(req.URL)
 	if err == site.ErrNotHTTPS {
@@ -169,6 +173,9 @@ func (s *server) findTab(ctx context.Context, req proto.SignIn) (*conn, proto.Fo
 	s.mu.Lock()
 	browsers := slices.Clone(s.browsers)
 	s.mu.Unlock()
+	if c.hello.Role == proto.RoleSurface {
+		browsers = []*conn{c}
+	}
 	if len(browsers) == 0 {
 		return fail(proto.NoBrowser)
 	}
@@ -259,7 +266,7 @@ func result(status, reason string) *verdict {
 // goOn are the errors after which a sign-in can be continued.
 var goOn = []string{
 	proto.VaultLocked, proto.VaultNotRunning, proto.VaultNotPaired, proto.VaultTimeout, proto.VaultError,
-	proto.Cancelled, proto.NoAnswer,
+	proto.Cancelled, proto.NoAnswer, proto.TabHidden,
 }
 
 // keep reports whether the sign-in can be continued: the tab waits for the
@@ -278,6 +285,7 @@ type filling struct {
 	tab     int
 	page    site.Site // of the first step
 	agent   string
+	way     rules.Way
 	p       *paused // what will be remembered
 	resumed bool
 	h       *history.Entry
@@ -424,7 +432,7 @@ func (f *filling) end(ctx context.Context, id string, replies <-chan proto.Messa
 // pageErrors are the codes the extension may give.
 var pageErrors = []string{
 	proto.NoForm, proto.AmbiguousForm, proto.CrossSiteForm, proto.NoSubmit, proto.NoSiteAccess, proto.NoTab, proto.NotHTTPS,
-	proto.TabNotLoaded,
+	proto.TabNotLoaded, proto.TabHidden,
 }
 
 func (f *filling) done(d proto.Done) *verdict {
@@ -467,7 +475,7 @@ func (f *filling) permit(ctx context.Context, host string, password bool, page <
 	if set, err = f.s.rules(); err != nil {
 		return nil, false, err
 	}
-	switch set.Decide(f.agent, rules.SignIn, host) {
+	switch set.DecideFor(f.agent, rules.SignIn, host, f.way) {
 	case rules.Never:
 		return nil, false, proto.NewError(proto.DeniedByRule)
 	case rules.Allow:
@@ -480,9 +488,9 @@ func (f *filling) permit(ctx context.Context, host string, password bool, page <
 		// A step on another host of the site asks only because of a rule that
 		// does not cover a host allowed before.
 		if host != f.page.Host() {
-			covered := !set.AsksFor(f.agent, host, "")
+			covered := !set.AsksFor(f.agent, host, "", f.way)
 			for allowed := range f.p.asked {
-				covered = covered || !set.AsksFor(f.agent, host, allowed)
+				covered = covered || !set.AsksFor(f.agent, host, allowed, f.way)
 			}
 			if covered {
 				return set, false, nil
@@ -491,7 +499,7 @@ func (f *filling) permit(ctx context.Context, host string, password bool, page <
 	}
 	f.clock.Stop()
 	f.left -= time.Since(f.since)
-	_, err = f.s.ask(ctx, f.b, page, newQuestion(set, f.agent, rules.SignIn, host, rules.Program{}, []entry{f.p.entry}))
+	_, err = f.s.ask(ctx, f.b, page, newQuestion(set, f.agent, rules.SignIn, host, f.way, []entry{f.p.entry}))
 	f.since = time.Now()
 	f.clock.Reset(f.left)
 	if err != nil {
@@ -528,7 +536,7 @@ func (f *filling) form(ctx context.Context, m proto.Form, page <-chan proto.Mess
 	if err != nil {
 		return pass(err)
 	}
-	if set.Decide(f.agent, rules.SignIn, here.Host()) == rules.Never {
+	if set.DecideFor(f.agent, rules.SignIn, here.Host(), f.way) == rules.Never {
 		return fail(proto.DeniedByRule)
 	}
 	if !f.checked[here.Host()] {
@@ -570,7 +578,7 @@ func (f *filling) form(ctx context.Context, m proto.Form, page <-chan proto.Mess
 	var out *fill
 	for {
 		set, asked, err := f.permit(ctx, here.Host(), password, page)
-		if err == nil && out != nil && !asked && !(code && set.Decide(f.agent, rules.Code, here.Host()) == rules.Never) {
+		if err == nil && out != nil && !asked && !(code && set.DecideFor(f.agent, rules.Code, here.Host(), f.way) == rules.Never) {
 			return out, nil
 		}
 		if out != nil {
@@ -579,7 +587,7 @@ func (f *filling) form(ctx context.Context, m proto.Form, page <-chan proto.Mess
 		if err != nil {
 			return pass(err)
 		}
-		if code && set.Decide(f.agent, rules.Code, here.Host()) == rules.Never {
+		if code && set.DecideFor(f.agent, rules.Code, here.Host(), f.way) == rules.Never {
 			return nil, result("needs_code", "forbidden_by_rule")
 		}
 		if !f.started {

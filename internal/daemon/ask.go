@@ -28,11 +28,11 @@ type answer struct {
 	err   error
 }
 
-func newQuestion(set *rules.Set, agent, use, host string, prog rules.Program, entries []entry) *question {
+func newQuestion(set *rules.Set, agent, use, host string, way rules.Way, entries []entry) *question {
 	q := &question{
 		Approval: proto.Approval{
-			Agent: agent, Use: use, Site: host, Program: prog.Path, Inline: prog.Inline, Replaceable: prog.Replaceable,
-			Always: set.CanAllow(agent, use, host, prog),
+			Agent: agent, Use: use, Site: host, Through: way.Through, Program: way.Path, Inline: way.Inline, Replaceable: way.Replaceable,
+			Always: set.CanAllow(agent, use, host, way),
 		},
 		entries: entries, answered: make(chan answer, 1),
 	}
@@ -251,7 +251,7 @@ func (s *server) putRule(r proto.Rule) error {
 // rule is what Always allow and Never write. Always is for this program only,
 // Never for all of them, since a copy of the program would get around it.
 func (q *question) rule(action string) proto.Rule {
-	r := proto.Rule{Agent: q.Agent, Site: q.Site, Use: q.Use, Action: action}
+	r := proto.Rule{Agent: q.Agent, Through: q.Through, Site: q.Site, Use: q.Use, Action: action}
 	if action == string(rules.Allow) {
 		r.Program = q.Program
 	}
@@ -262,7 +262,7 @@ func (q *question) rule(action string) proto.Rule {
 // because a wider rule is stricter.
 func (s *server) putAnswer(always bool, r proto.Rule) error {
 	return s.changeRules(r, false, func(set *rules.Set) (*rules.Set, error) {
-		if r.Action == string(rules.Allow) && (!always || !set.CanAllow(r.Agent, r.Use, r.Site, rules.Program{Path: r.Program})) {
+		if r.Action == string(rules.Allow) && (!always || !set.CanAllow(r.Agent, r.Use, r.Site, rules.Way{Path: r.Program, Through: r.Through})) {
 			return nil, proto.NewError(proto.BadRequest)
 		}
 		return set.With(r)

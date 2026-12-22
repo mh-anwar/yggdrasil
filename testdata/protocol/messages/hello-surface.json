@@ -1,0 +1,11 @@
+{
+  "from": "surface",
+  "message": {
+    "type": "hello",
+    "protocol": 1,
+    "role": "surface",
+    "agent": "claude",
+    "browser": "agentsurf",
+    "version": "0.1.0"
+  }
+}

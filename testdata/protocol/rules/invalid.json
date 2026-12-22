@@ -128,5 +128,25 @@
       "program": "/usr/bin/gh",
       "action": "allow"
     }
+  },
+  {
+    "why": "a real browser is no surface",
+    "rule": {
+      "agent": "claude",
+      "through": "firefox",
+      "site": "github.com",
+      "use": "sign_in",
+      "action": "allow"
+    }
+  },
+  {
+    "why": "commands do not go through a surface",
+    "rule": {
+      "agent": "claude",
+      "through": "agentsurf",
+      "site": "github.com",
+      "use": "command",
+      "action": "ask"
+    }
   }
 ]

@@ -203,7 +203,7 @@ func rulesCmd(_ context.Context, _ *command, args []string) error {
 					loose = true
 				}
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", star(r.Agent, "every agent"), star(r.Site, "every site"), use, r.Action)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", through(r), star(r.Site, "every site"), use, r.Action)
 		}
 		w.Flush()
 		if loose {
@@ -218,6 +218,14 @@ func rulesCmd(_ context.Context, _ *command, args []string) error {
 	}
 	fmt.Printf("To change rules, click the Yggdrasil button in your browser, or edit %s\n", clean(path))
 	return nil
+}
+
+func through(r proto.Rule) string {
+	who := star(r.Agent, "every agent")
+	if r.Through != "" {
+		who += " through " + line(r.Through)
+	}
+	return who
 }
 
 func star(s, all string) string {
@@ -298,7 +306,7 @@ func historyLine(b []byte) string {
 	case "rules":
 		who, what = "you", "rules"
 		if u.Rule != nil {
-			what += ": " + u.Rule.Action + " " + star(u.Rule.Agent, "every agent") + " on " + star(u.Rule.Site, "every site") + " (" + strings.TrimSpace(u.Rule.Use+" "+u.Rule.Program) + ")"
+			what += ": " + u.Rule.Action + " " + through(*u.Rule) + " on " + star(u.Rule.Site, "every site") + " (" + strings.TrimSpace(u.Rule.Use+" "+u.Rule.Program) + ")"
 		}
 		if u.Via != "browser" {
 			who, what = "someone", "rules file" // the daemon sees that, but not who

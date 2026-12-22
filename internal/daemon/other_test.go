@@ -983,3 +983,166 @@ func TestReplaceableAndUnreadablePrograms(t *testing.T) {
 		}
 	})
 }
+
+// A surface signs in on its own tabs only. It hears of no question, cannot
+// answer or touch the rules, and what an agent may do in a browser it may not
+// do through a surface before the user has said so.
+func TestSurface(t *testing.T) {
+	bubble(t, func(h *harness) { // the rules allow every agent
+		connect := func(agent, name string) *peer {
+			p := h.connect()
+			p.role = proto.RoleBrowser // it gets fill
+			p.send("", proto.Hello{Protocol: 1, Role: proto.RoleSurface, Agent: agent, Browser: name, Version: "0.1.0"})
+			if _, w := want[proto.Welcome](p); w.MayAnswer != nil {
+				t.Error("may answer?")
+			}
+			go func() {
+				for {
+					select {
+					case <-time.After(pingTime):
+						p.raw(`{"type":"pong"}`)
+					case <-p.stop:
+						return
+					}
+				}
+			}()
+			return p
+		}
+		surf := connect("claude", "agentsurf")
+		r := proto.Rule{Agent: "claude", Through: "agentsurf", Site: "github.com", Use: "sign_in", Action: "allow"}
+		for _, m := range []proto.Message{proto.Answer{Decision: "allow_once"}, proto.GetRules{}, proto.PutRule{Rule: r}, proto.DeleteRule{Rule: r}, proto.StatusRequest{},
+			proto.Questions{}, proto.Stop{}, proto.SecretsRequest{Program: "/usr/bin/gh", Secrets: map[string]proto.SecretRef{"A": {URL: "github.com"}}}} {
+			surf.send("9", m)
+			surf.failsWith("9", proto.NotAllowed)
+		}
+		a := h.agent("claude")
+		a.send("1", signIn(gh))
+		a.failsWith("1", proto.NoBrowser)
+
+		// Although claude is allowed in browsers.
+		b := h.browser("firefox")
+		ask := func(id string) proto.Approval {
+			h.Helper()
+			surf.send(id, signIn(gh))
+			surf.tabs("exact", at(7, gh))
+			_, m := want[proto.Approvals](b)
+			return m.Items[0]
+		}
+		q := ask("1")
+		if q.Agent != "claude" || q.Through != "agentsurf" || !q.Always {
+			t.Errorf("%+v", q)
+		}
+		if h.v.called() != "find" {
+			t.Error(h.v.called())
+		}
+		b.send(q.ID, proto.Answer{Decision: "allow_once"})
+		want[proto.Approvals](b)
+		op, _ := want[proto.Start](surf)
+		surf.send(op, form(1, "username", "password"))
+		if _, f := want[proto.Fill](surf); string(f.Values.Password.Reveal()) != password {
+			t.Error("wrong password")
+		}
+		surf.send(op, done("needs_user", "text_message"))
+		surf.result("1", "needs_user", "text_message")
+		h.logged(`"agent":"claude","use":"sign_in","site":"github.com","browser":"agentsurf"`)
+
+		// Going on after a pause works as in a browser.
+		surf.send("2", signIn(gh))
+		surf.tabs("exact", at(7, gh))
+		op, _ = want[proto.Start](surf)
+		surf.send(op, form(1, "code"))
+		want[proto.Fill](surf)
+		surf.send(op, done("signed_in", ""))
+		surf.result("2", "signed_in", "")
+
+		// Always writes both names, and is good for this surface alone.
+		q = ask("3")
+		b.send(q.ID, proto.Answer{Decision: "allow_always"})
+		want[proto.Approvals](b)
+		op, _ = want[proto.Start](surf)
+		surf.send(op, done("signed_in", ""))
+		surf.result("3", "signed_in", "")
+		if set, _ := h.s.rules(); set.Rules[len(set.Rules)-1] != r {
+			t.Error(set.Rules)
+		}
+		h.logged(`"browser":"agentsurf"`)
+		surf.send("4", signIn(gh))
+		surf.tabs("exact", at(7, gh))
+		op, _ = want[proto.Start](surf)
+		surf.send(op, done("signed_in", ""))
+		surf.result("4", "signed_in", "")
+		other := connect("claude", "othersurf")
+		other.send("1", signIn(gh))
+		other.tabs("exact", at(7, gh))
+		if _, m := want[proto.Approvals](b); m.Items[0].Through != "othersurf" {
+			t.Errorf("%+v", m)
+		}
+		other.send("1", proto.Cancel{})
+		other.failsWith("1", proto.Cancelled)
+		want[proto.Approvals](b)
+		surf.quiet()
+
+		// A choice of its own tabs, and nobody else can use it.
+		surf.send("5", signIn(gh))
+		surf.tabs("exact", at(7, gh), at(8, gh))
+		e := surf.failsWith("5", proto.AmbiguousTab)
+		if e.Tabs[0].Browser != "agentsurf" {
+			t.Error(e.Tabs)
+		}
+		a.send("5", proto.SignIn{URL: gh, Choice: e.Tabs[1].Choice})
+		a.failsWith("5", proto.NoTab)
+		surf.send("6", proto.SignIn{URL: gh, Choice: e.Tabs[1].Choice})
+		surf.tabs("origin", at(8, gh))
+		op, s := want[proto.Start](surf)
+		if s.TabID != 8 {
+			t.Error(s)
+		}
+		surf.send(op, done("signed_in", ""))
+		surf.result("6", "signed_in", "")
+
+		// Never for the agent holds here, too, before the vault.
+		h.setRules(strings.Replace(allowAll, `[{`, `[{"agent":"claude","site":"github.com","use":"*","action":"never"},{"agent":"claude","through":"agentsurf","site":"github.com","use":"sign_in","action":"allow"},{`, 1))
+		calls := h.v.called()
+		surf.send("7", signIn(gh))
+		surf.tabs("exact", at(7, gh))
+		surf.failsWith("7", proto.DeniedByRule)
+		if h.v.called() != calls {
+			t.Error("the vault was asked")
+		}
+
+		// It goes away in the middle; nothing is left of it.
+		h.setRules(strings.Replace(allowAll, `[{`, `[{"agent":"claude","through":"agentsurf","site":"github.com","use":"sign_in","action":"allow"},{`, 1))
+		surf.send("8", signIn(gh))
+		surf.tabs("exact", at(7, gh))
+		op, _ = want[proto.Start](surf)
+		surf.send(op, form(1, "password"))
+		want[proto.Fill](surf)
+		surf.send(op, done("needs_user", "push"))
+		surf.result("8", "needs_user", "push")
+		h.s.mu.Lock()
+		if len(h.s.paused) != 1 {
+			t.Error(h.s.paused)
+		}
+		h.s.mu.Unlock()
+		surf.close()
+		synctest.Wait()
+		h.s.mu.Lock()
+		if len(h.s.paused) != 0 {
+			t.Error("a paused sign-in of nobody")
+		}
+		h.s.mu.Unlock()
+	})
+	// A code kept to the user stays with the user.
+	bubble(t, func(h *harness) {
+		h.setRules(strings.Replace(rule("claude", "github.com", "code", "never"), `[{`, `[{"agent":"claude","through":"agentsurf","site":"github.com","use":"sign_in","action":"allow"},{`, 1))
+		surf := h.connect()
+		surf.role = proto.RoleBrowser
+		surf.send("", proto.Hello{Protocol: 1, Role: proto.RoleSurface, Agent: "claude", Browser: "agentsurf"})
+		want[proto.Welcome](surf)
+		op := h.begin(surf, surf, "1")
+		surf.send(op, form(1, "code"))
+		want[proto.End](surf)
+		surf.send(op, done("ended", ""))
+		surf.result("1", "needs_code", "forbidden_by_rule")
+	})
+}

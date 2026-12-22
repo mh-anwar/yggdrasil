@@ -613,7 +613,7 @@ func TestApprove(t *testing.T) {
 	}
 	accounts := []proto.Account{{ID: "keepassxc:1", Account: "mo", Name: "One"}, {ID: "keepassxc:2", Account: "", Name: "T\x1b[2Jwo"}}
 	open := []proto.Approval{
-		{ID: "a1", Agent: "claude", Use: "sign_in", Site: "github.com", Accounts: accounts, Always: true},
+		{ID: "a1", Agent: "claude", Through: "agentsurf", Use: "sign_in", Site: "github.com", Accounts: accounts, Always: true},
 		{ID: "a2", Agent: "codex", Use: "command", Site: "x.example", Program: "/usr/bin/gh", Accounts: accounts[:1], Always: true,
 			Keys: []proto.Key{{Variable: "TOKEN", Field: "api-key"}, {Variable: "PW", Field: "password"}}},
 		{ID: "a3", Agent: "codex", Use: "command", Site: "x.example", Program: "/usr/bin/sh", Inline: true, Accounts: accounts[:1], Keys: []proto.Key{{Variable: "U", Field: "username"}}},
@@ -641,7 +641,8 @@ func TestApprove(t *testing.T) {
 		return nil
 	})
 	p := atTerminal(t, ygg, "approve")
-	p.waitFor("claude wants to sign in to github.com")
+	p.waitFor("claude through agentsurf wants to sign in to github.com")
+	p.waitFor("agentsurf shows pages itself and is handed the password and the code.")
 	p.waitFor("2  Always allow\r\n")
 	p.waitFor("4  Never")
 	p.waitFor("(1-4)")

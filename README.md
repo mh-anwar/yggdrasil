@@ -60,6 +60,7 @@ If the site wants something only you can do, such as a code from a text message,
 - A rule that **allows** keys for commands always names one program, see [below](#api-keys-for-commands).
 - If several rules fit, the strictest wins: never, then ask, then allow.
 - What no rule covers, you are asked about.
+- Some programs browse by themselves and show pages of their own, such as agentsurf. Such a program is handed the password and the code directly, so trust it like a browser. What you allow an agent in your browser does not count there: you are asked again, about "claude through agentsurf", and rules name both. A **never** for an agent holds everywhere.
 - An agent that works while you are away needs an **allow** rule, since nobody is there to answer.
 - If you want to answer only in a terminal, put `"answers": "terminal"` into [`config.json`](#1password-and-bitwarden), for example `{"version": 1, "answers": "terminal"}`, and run `ygg stop`. Then no browser can answer or change rules; you take a rule back by editing the file.
 

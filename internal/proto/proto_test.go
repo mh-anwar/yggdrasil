@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -80,6 +81,9 @@ func TestMessages(t *testing.T) {
 			seen[f.Type] = true
 
 			role := map[string]string{"agent": RoleAgent, "user": RoleUser, "extension": RoleBrowser}[x.From]
+			if got := Allowed(RoleSurface, f.Type); got != slices.Contains([]string{"sign_in", "cancel", "tabs", "form", "done", "pong"}, f.Type) {
+				t.Errorf("a surface and %s: %v", f.Type, got)
+			}
 			for _, r := range []string{RoleAgent, RoleUser, RoleBrowser} {
 				want := r == role && f.Type != "hello" || f.Type == "cancel" && r != RoleBrowser || f.Type == "answer" && r != RoleAgent
 				if Allowed(r, f.Type) != want {
@@ -206,6 +210,9 @@ func TestDecodeRefuses(t *testing.T) {
 		`{"type":"hello","role":"user"}`, `{"type":"hello","protocol":1,"role":"root"}`,
 		`{"type":"hello","protocol":1,"role":"agent","agent":"Claude"}`,
 		`{"type":"hello","protocol":1,"role":"browser"}`,
+		`{"type":"hello","protocol":1,"role":"surface","browser":"agentsurf"}`, `{"type":"hello","protocol":1,"role":"surface","agent":"a"}`,
+		`{"type":"hello","protocol":1,"role":"surface","agent":"a","browser":"firefox"}`, `{"type":"hello","protocol":1,"role":"surface","agent":"a","browser":"chromium-2"}`,
+		`{"type":"hello","protocol":1,"role":"surface","agent":"a","browser":"Agent Surf"}`,
 		`{"type":"tabs","id":"1","match":"exact","tabs":[]}`, `{"type":"tabs","id":"1","match":"near","tabs":[]}`,
 		`{"type":"form","id":"1","step":1,"origin":"o","action_origin":"o","needs":[]}`,
 		`{"type":"form","id":"1","step":1,"origin":"o","action_origin":"o","needs":["code","code"]}`,

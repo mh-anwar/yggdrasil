@@ -63,6 +63,8 @@ func (g *group) started() {
 	}()
 }
 
+const lastWords = 200 * time.Millisecond
+
 // suspend is called when the command was stopped, by Ctrl-Z or because it
 // wanted the terminal while in the background. We stop as well, so that the
 // shell can go on, and wake the command when the shell wakes us.
@@ -75,6 +77,7 @@ func (g *group) suspend() {
 	if fg != unix.Getpgrp() { // else we were brought to the foreground, but not yet the command
 		woken := make(chan os.Signal, 1)
 		signal.Notify(woken, unix.SIGCONT)
+		time.Sleep(lastWords) // what it printed just before still has to pass through us
 		unix.Kill(0, unix.SIGTSTP)
 		select {
 		case <-woken:

@@ -121,6 +121,9 @@ func describe(q proto.Approval) string {
 	var b strings.Builder
 	say := func(format string, v ...any) { fmt.Fprintf(&b, format+"\n", v...) }
 	agent, host := line(q.Agent), line(q.Site)
+	if q.Through != "" {
+		agent += " through " + line(q.Through)
+	}
 	if q.Use == "command" {
 		say("%s wants to use a key for %s", agent, host)
 	} else {
@@ -128,6 +131,9 @@ func describe(q proto.Approval) string {
 	}
 	if len(q.Accounts) == 1 {
 		say("Account: %s", accountName(q.Accounts[0]))
+	}
+	if q.Through != "" {
+		say("%s shows pages itself and is handed the password and the code. Allow only if you trust it like a browser.", line(q.Through))
 	}
 	if q.Use == "command" {
 		say("It gets:")

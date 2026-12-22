@@ -84,9 +84,13 @@ func (c *conn) run() {
 	if !ok {
 		return
 	}
-	if c.hello.Role == proto.RoleBrowser {
+	switch c.hello.Role {
+	case proto.RoleBrowser:
 		work.Go(c.ping)
 		c.s.browserCame(c)
+	case proto.RoleSurface: // not among the browsers: it sees no questions, and others not its tabs
+		work.Go(c.ping)
+		c.s.nameToken(c)
 	}
 	for {
 		f, err := c.read(r)
@@ -164,7 +168,7 @@ func (c *conn) handle(f proto.Frame, work *sync.WaitGroup) {
 			cancel()
 		}
 	case proto.SignIn:
-		c.request(work, f.ID, func(ctx context.Context) (any, error) { return s.signIn(ctx, agent, m) })
+		c.request(work, f.ID, func(ctx context.Context) (any, error) { return s.signIn(ctx, c, m) })
 	case proto.SecretsRequest:
 		c.request(work, f.ID, func(ctx context.Context) (any, error) { return s.secrets(ctx, agent, m) })
 	case proto.StatusRequest:
@@ -332,12 +336,26 @@ func (c *conn) ping() {
 	}
 }
 
-func (s *server) browserCame(c *conn) {
+func (s *server) nameToken(c *conn) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for c.token == "" || slices.ContainsFunc(s.browsers, func(o *conn) bool { return o.token == c.token }) {
+	taken := func() bool {
+		for o := range s.open {
+			if o != c && o.token == c.token {
+				return true
+			}
+		}
+		return false
+	}
+	for c.token == "" || taken() {
 		c.token = strings.ToLower(rand.Text()[:4])
 	}
+}
+
+func (s *server) browserCame(c *conn) {
+	s.nameToken(c)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.browsers = append(s.browsers, c)
 	c.send("", s.approvals())
 }
@@ -350,9 +368,4 @@ func (s *server) browserGone(c *conn) {
 		return
 	}
 	s.browsers = slices.Delete(s.browsers, i, i+1)
-	for k := range s.paused {
-		if k.browser == c {
-			delete(s.paused, k)
-		}
-	}
 }

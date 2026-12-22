@@ -126,6 +126,11 @@ func (s *server) serve(rw io.ReadWriteCloser) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		delete(s.open, c)
+		for k := range s.paused {
+			if k.browser == c {
+				delete(s.paused, k)
+			}
+		}
 		if len(s.open) == 0 && !s.closing {
 			s.idle.Reset(idleTime)
 		}

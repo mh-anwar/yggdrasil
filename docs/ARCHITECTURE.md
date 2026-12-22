@@ -76,7 +76,7 @@ Config: `rules.json`, `config.json`. State: `history.jsonl`, `keepassxc.json` (p
 
 `command` must be an absolute path, because a daemon started by a browser has a short `PATH`.
 
-**Who an agent is.** The name after `ygg mcp --agent`, written into the agent's settings by `ygg install`. Without it, `unnamed`; for `ygg run`, `terminal` unless `--agent` is given. Names match `[a-z0-9][a-z0-9._-]{0,63}`. This is a label, not proof: any program of the user can start `ygg mcp --agent claude`. A rule for `claude` therefore reads "whoever says it is claude". The name MCP clients report about themselves is no better and changes, so it is not used.
+**Who an agent is.** The name after `ygg mcp --agent`, written into the agent's settings by `ygg install`. Without it, `unnamed`; for `ygg run`, `terminal` unless `--agent` is given. Names match `[a-z0-9][a-z0-9._-]{0,63}`, also those of surfaces. This is a label, not proof: any program of the user can start `ygg mcp --agent claude`. A rule for `claude` therefore reads "whoever says it is claude". The name MCP clients report about themselves is no better and changes, so it is not used.
 
 ## 2. Wire formats
 
@@ -97,6 +97,7 @@ The first message on a connection is `hello`, within 5 s. `protocol` is an integ
 agent     {"type":"hello","protocol":1,"role":"agent","agent":"claude","version":"0.1.0"}
 user      {"type":"hello","protocol":1,"role":"user","version":"0.1.0"}
 extension {"type":"hello","protocol":1,"role":"browser","browser":"firefox","version":"0.1.0"}
+surface   {"type":"hello","protocol":1,"role":"surface","agent":"claude","browser":"agentsurf","version":"0.1.0"}
 daemon    {"type":"welcome","protocol":1,"version":"0.1.0"}
 daemon    {"type":"welcome","protocol":1,"version":"0.1.0","may_answer":true}
 daemon    {"type":"welcome","protocol":1,"version":"0.1.0","may_answer":false,"reason":"remote_controlled"}
@@ -111,6 +112,9 @@ host      {"type":"error","code":"daemon_unavailable","message":"Yggdrasil could
 | `agent` | `ygg mcp`, `ygg run` | `sign_in`, `secrets`, `cancel` |
 | `user` | other `ygg` commands | `status`, `pair`, `unlock`, `add_code`, `questions`, `answer`, `stop`, `cancel` |
 | `browser` | native host | `tabs`, `form`, `done`, `answer`, `get_rules`, `put_rule`, `delete_rule`, `pong` |
+| `surface` | a program with pages of its own, such as agentsurf | `sign_in`, `cancel`, `tabs`, `form`, `done`, `pong` |
+
+A `surface` browses by itself and does the extension's part for its own pages: it finds its tabs, fills and clears. Its hello names the agent it works for and itself; that name may not contain the name of a real browser. Its `sign_in` looks only at its own tabs, and nobody else's finds them. It gets no `approvals`, and cannot answer questions or read or change rules. Everything it does is shown and recorded with its name: "claude through agentsurf" (section 6).
 
 Every request gets exactly one `result` or `error` with its id. Requests on one connection run in parallel. `cancel` makes the named request end with `cancelled`; closing the connection cancels all its requests. A sign-in that is cancelled is cleared in the page first.
 
@@ -219,6 +223,7 @@ Questions and rules:
 
 ```
 daemon    {"type":"approvals","items":[{"id":"a1","agent":"claude","use":"sign_in","site":"github.com","accounts":[{"id":"keepassxc:5f1c0000000000000000000000000001","account":"mo@example.com","name":"GitHub"}],"expires_at":1767225720000,"always":true}]}
+daemon    {"type":"approvals","items":[{"id":"a5","agent":"claude","use":"sign_in","site":"github.com","accounts":[{"id":"keepassxc:5f1c0000000000000000000000000001","account":"mo@example.com","name":"GitHub"}],"expires_at":1767225720000,"always":true,"through":"agentsurf"}]}
 daemon    {"type":"approvals","items":[{"id":"a2","agent":"codex","use":"command","site":"api.example.com","program":"/usr/bin/curl","accounts":[{"id":"keepassxc:5f1c0000000000000000000000000002","account":"svc","name":"Example API"}],"expires_at":1767225720000,"keys":[{"variable":"API_TOKEN","field":"api-key"},{"variable":"API_USER","field":"username"}],"always":true}]}
 daemon    {"type":"approvals","items":[{"id":"a3","agent":"codex","use":"command","site":"api.example.com","program":"/usr/bin/bash","accounts":[{"id":"keepassxc:5f1c0000000000000000000000000002","account":"svc","name":"Example API"}],"expires_at":1767225720000,"keys":[{"variable":"API_TOKEN","field":"api-key"}],"always":false,"inline":true}]}
 daemon    {"type":"approvals","items":[{"id":"a4","agent":"codex","use":"command","site":"api.example.com","program":"/home/mo/bin/deploy","accounts":[{"id":"keepassxc:5f1c0000000000000000000000000002","account":"svc","name":"Example API"}],"expires_at":1767225720000,"keys":[{"variable":"API_TOKEN","field":"api-key"}],"always":false,"replaceable":true}]}
@@ -230,12 +235,13 @@ daemon    {"type":"error","id":"a1","code":"remote_controlled","message":"This b
 extension {"type":"get_rules","id":"r1"}
 extension {"type":"put_rule","id":"r2","rule":{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}}
 extension {"type":"put_rule","id":"r4","rule":{"agent":"claude","site":"github.com","use":"command","program":"/usr/bin/gh","action":"allow"}}
+extension {"type":"put_rule","id":"r5","rule":{"agent":"claude","through":"agentsurf","site":"github.com","use":"sign_in","action":"allow"}}
 extension {"type":"delete_rule","id":"r3","rule":{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}}
 daemon    {"type":"rules","id":"r1","default":"ask","rules":[{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}]}
 daemon    {"type":"error","id":"r1","code":"rules_invalid","message":"The rules file has a mistake, so everything is refused until the user fixes it."}
 ```
 
-`approvals` is always the complete list and goes to every browser on connecting and on each change. `decision` is `allow_once`, `allow_always`, `refuse` or `never`; the first answer counts, later ones are ignored. `account_id` is required with an allowing answer when several accounts were offered. For a command, `program`, `inline` and `replaceable` are as in the request, and `keys` lists what it gets; all keys from the same site and account are one question. `always` is false when a rule for this agent and host would not lead to `allow`, because an `ask` or `never` rule that covers more wins, the host is a public suffix, or the command is `inline` or `replaceable`: the popup then offers no *Always allow* and says why. If the rule of an *Always allow* or *Never* cannot be saved, the answer still counts this once and the browser gets an `error` with the id of the question. `get_rules`, `put_rule` and `delete_rule` answer with `rules`; `put_rule` replaces the rule with the same agent, site, use and program.
+`approvals` is always the complete list and goes to every browser on connecting and on each change. `decision` is `allow_once`, `allow_always`, `refuse` or `never`; the first answer counts, later ones are ignored. `account_id` is required with an allowing answer when several accounts were offered. For a command, `program`, `inline` and `replaceable` are as in the request, and `keys` lists what it gets; all keys from the same site and account are one question. `through` is there when a surface asks, and names it. `always` is false when a rule for this agent and host would not lead to `allow`, because an `ask` or `never` rule that covers more wins, the host is a public suffix, or the command is `inline` or `replaceable`: the popup then offers no *Always allow* and says why. If the rule of an *Always allow* or *Never* cannot be saved, the answer still counts this once and the browser gets an `error` with the id of the question. `get_rules`, `put_rule` and `delete_rule` answer with `rules`; `put_rule` replaces the rule with the same agent, `through`, site, use and program.
 
 Sequences for the common cases are in `testdata/protocol/conversations/`.
 
@@ -808,13 +814,14 @@ QR reading uses `gozxing`. It read codes of 80 to 900 characters, skewed by 3 %;
 }
 ```
 
-- `agent`: a name or `*`. `site`: a host in lower case (punycode) that covers itself and its subdomains, or `*`. No address or port. A public suffix (`co.uk`, `netlify.app`) only with `never`: anybody can own a host below it, so `allow` or `ask` for it would let strangers in. `use`: `sign_in`, `command`, `code` or `*`. `action`: `allow`, `ask`, `never`. `program`: only with `use: "command"`, the full path of a program in its simplest form.
+- `agent`: a name or `*`. `site`: a host in lower case (punycode) that covers itself and its subdomains, or `*`. No address or port. A public suffix (`co.uk`, `netlify.app`) only with `never`: anybody can own a host below it, so `allow` or `ask` for it would let strangers in. `use`: `sign_in`, `command`, `code` or `*`. `action`: `allow`, `ask`, `never`. `program`: only with `use: "command"`, the full path of a program in its simplest form. `through`: only with `use: "sign_in"` or `"code"`, the name of a surface.
 - **`allow` for commands must name the program.** Without that, a web page could talk an agent into running any program with the key. So `use: "command"` with `allow` and no `program`, and `use: "*"` with `allow`, make the file invalid, with a message that says what to add. `ask` and `never` may leave `program` out and then cover all programs.
 - `use: "code"` may only be `never`. It keeps codes for that site to the user while passwords still work. `Decide` for `code` answers `never` if a `never` rule for `code` or `*` matches, else `allow`: the sign-in itself was already decided.
 - `default` is `ask` or `never`; a missing file means `{"version":1,"default":"ask","rules":[]}`. So nothing is released before the user said so once.
 - **Of all rules that match, the strictest wins: `never`, then `ask`, then `allow`.** Order and detail do not matter. No match: `default`. An `allow` for one agent works beside the default, but not beside an `ask` that also covers it.
 - For commands, a `never` rule that matches any address of the entry also refuses, where the provider tells the addresses (KeePassXC does not). An address of which no host can be read, such as a pattern, counts as matching if the agent has any `never` rule for commands.
 - Unknown fields or values make the file invalid. An invalid file refuses everything (`rules_invalid`); `ygg rules` shows the mistake.
+- **An `allow` reaches through a surface only if it names it.** A surface is handed the password and the code itself, where in a browser our own extension takes them. So what the user allowed an agent in the browser does not count for `claude` through `agentsurf`: the first use of it on a site is a question, which shows both names, and *Always allow* writes a rule with `through`. *Never* does so, too. `ask` and `never` without `through` cover every way, so a `never` for an agent also holds when it comes through a surface.
 - **`inline` never matches an `allow`.** It is true for every shell and interpreter and for programs whose work is to start others or run recipes (`env`, `xargs`, `find`, `make`, `npm`, `jq`, `busybox` and the like; the list is in `internal/program`), whatever their arguments are: also for `python3 script.py`, since the agent picks the file. A script that is itself the program, `./deploy.sh`, is not inline. The name counts, and the name of what a link leads to.
 - The path in a rule is the one found in `PATH`, with links left as they are: `/snap/bin/gh` and all other snaps lead to the same file, and Homebrew's links lead to a new one after each update.
 - **What naming a program does not do.** It is allowed with all arguments and in every folder: `curl` can send its key anywhere, `git` can start a shell, `gh auth token` prints the token (which is then taken out of the output, unless `gh` is made to change it). Anything that can write to the file, or to a folder above it, decides what the rule allows; that includes the agent itself for a program in the user's home folder or under Homebrew. `ygg rules` marks such programs, and the popup does not offer *Always allow* for them; a rule written by hand counts. Checking the file right before starting it would change nothing, because it can be replaced before that. A copy of a shell under another name is not recognised, but it is another path, which no rule allows yet. A `never` or `ask` for one program is easy to get around by a copy; without `program` it is not.
@@ -1099,6 +1106,7 @@ Not tried against the real thing until someone does: `op`, `bw`, macOS, Windows,
 - A command that was given a key: on Linux its environment, with the key, can be read by all programs of the user in `/proc` for as long as it runs.
 - An agent that answers for the user in a way we do not see: a debugger switched on in a running browser, control of the mouse and keyboard, or a shell in which it writes the rules or runs `ygg approve` on a terminal of its own making.
 - The three ways of section 0: an agent allowed to run commands with a key has the key; a tool that plants scripts in the page or records its traffic can get a password.
+- **A surface the user has allowed.** It receives passwords and codes for the sites it says it is showing, and nobody checks that it does: trust it like a browser. Its name and that of its agent are what it says, like all names here, so a rule for `claude` through `agentsurf` reads "whoever says so".
 - The site itself, and scripts it loads: they receive the password as always.
 - What an agent does once signed in. That is the task of later parts of Yggdrasil.
 - **A password and its authenticator code in the same vault are no longer two separate factors.** Codes then still protect against a password that leaked from the site or was guessed or phished, but whoever opens the vault has both. For accounts where that matters, keep the code on the phone, or add a rule `{"agent":"*","site":"...","use":"code","action":"never"}`: the password is filled and the user enters the code. The rule binds our program only; to separate the factors for real, the code must not be in the vault. `ygg add-code` prints this before it stores anything.

@@ -34,7 +34,7 @@ func (s *server) secrets(ctx context.Context, agent string, req proto.SecretsReq
 		return res, proto.NewError(proto.BadRequest)
 	}
 	// Not only what the client says: an old one may know fewer such programs.
-	prog := rules.Program{Path: req.Program, Inline: req.Inline || program.Inline(req.Program),
+	prog := rules.Way{Path: req.Program, Inline: req.Inline || program.Inline(req.Program),
 		Replaceable: req.Replaceable || program.Replaceable(req.Program)}
 	var ws []*wanted
 	for name, ref := range req.Secrets {
@@ -83,7 +83,7 @@ func (s *server) secrets(ctx context.Context, agent string, req proto.SecretsReq
 		}
 		var open []*wanted
 		for _, w := range ws {
-			action := set.DecideCommand(agent, w.page.Host(), prog)
+			action := set.DecideFor(agent, rules.Command, w.page.Host(), prog)
 			if action == rules.Never || w.entry.from != nil && forbidden(set, agent, prog, w.entry) {
 				return res, proto.NewError(proto.DeniedByRule)
 			}
@@ -125,7 +125,7 @@ func wipe(ws []*wanted) {
 }
 
 // choose finds the entry of each key, asking the user about those in open.
-func (s *server) choose(ctx context.Context, set *rules.Set, agent string, prog rules.Program, ws, open []*wanted) error {
+func (s *server) choose(ctx context.Context, set *rules.Set, agent string, prog rules.Way, ws, open []*wanted) error {
 	found := map[string][]entry{}
 	var qs []*question
 	groups := map[string]*question{} // keys of the same site and entries
@@ -185,7 +185,7 @@ func (s *server) choose(ctx context.Context, set *rules.Set, agent string, prog 
 
 // forbidden reports whether a never rule for commands covers any address of
 // the entry. One that cannot be read counts as covered, if there is any.
-func forbidden(set *rules.Set, agent string, prog rules.Program, e entry) bool {
+func forbidden(set *rules.Set, agent string, prog rules.Way, e entry) bool {
 	return slices.ContainsFunc(e.URLs, func(u string) bool {
 		if strings.TrimSpace(u) == "" {
 			return false
@@ -199,7 +199,7 @@ func forbidden(set *rules.Set, agent string, prog rules.Program, e entry) bool {
 }
 
 // recordSecrets writes one line for each entry, with the names it was for.
-func recordSecrets(agent string, prog rules.Program, outcome string, ws []*wanted) error {
+func recordSecrets(agent string, prog rules.Way, outcome string, ws []*wanted) error {
 	var lines []*history.Entry
 	for _, w := range ws {
 		h := history.Entry{Agent: agent, Use: rules.Command, Site: w.page.Host(), Decision: w.decision, Outcome: outcome, Program: prog.Path, Inline: prog.Inline}

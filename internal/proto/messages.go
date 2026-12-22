@@ -3,6 +3,7 @@ package proto
 import (
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/mh-anwar/yggdrasil/internal/vault"
 )
@@ -23,8 +24,8 @@ func ValidAgent(s string) bool { return agentName.MatchString(s) }
 type Hello struct {
 	Protocol int    `json:"protocol"`
 	Role     string `json:"role"`
-	Agent    string `json:"agent,omitempty"`   // role agent only
-	Browser  string `json:"browser,omitempty"` // role browser only
+	Agent    string `json:"agent,omitempty"`   // roles agent and surface
+	Browser  string `json:"browser,omitempty"` // role browser; for a surface its own name
 	Version  string `json:"version"`
 }
 
@@ -41,8 +42,16 @@ func (m Hello) valid() bool {
 		return ValidAgent(m.Agent)
 	case RoleBrowser:
 		return browsers[m.Browser]
+	case RoleSurface:
+		return ValidAgent(m.Agent) && ValidSurface(m.Browser)
 	}
 	return m.Role == RoleUser
+}
+
+// ValidSurface reports whether s can be the name of a program that shows pages
+// itself. It must not look like a browser, where our extension does the work.
+func ValidSurface(s string) bool {
+	return agentName.MatchString(s) && !strings.Contains(s, "firefox") && !strings.Contains(s, "chrom") && !strings.Contains(s, "edge") && !strings.Contains(s, "brave")
 }
 
 type Welcome struct {
@@ -325,7 +334,8 @@ type Approvals struct {
 type Approval struct {
 	ID          string    `json:"id"`
 	Agent       string    `json:"agent"`
-	Use         string    `json:"use"` // sign_in or command
+	Through     string    `json:"through,omitempty"` // the surface it comes through
+	Use         string    `json:"use"`               // sign_in or command
 	Site        string    `json:"site"`
 	Program     string    `json:"program,omitempty"`     // command only
 	Inline      bool      `json:"inline,omitempty"`      // command only
@@ -355,8 +365,11 @@ func (m Answer) valid() bool { return decisions[m.Decision] }
 
 type Rule struct {
 	Agent string `json:"agent"`
-	Site  string `json:"site"`
-	Use   string `json:"use"`
+	// Through is the only surface the rule is for. An allow without it counts
+	// only for real browsers.
+	Through string `json:"through,omitempty"`
+	Site    string `json:"site"`
+	Use     string `json:"use"`
 	// Program is the full path of the only program the rule is for, with use
 	// command. An allow needs it.
 	Program string `json:"program,omitempty"`

@@ -972,6 +972,21 @@ func TestThingsBreak(t *testing.T) {
 		b.send(h.begin(a, b, "1"), done("error", proto.TabNotLoaded))
 		a.failsWith("1", proto.TabNotLoaded)
 	})
+	run("tab is hidden after a step", func(h *harness, a, b *peer) {
+		op := filled(h, a, b)
+		b.send(op, done("error", proto.TabHidden))
+		if e := a.failsWith("1", proto.TabHidden); !e.AfterSubmit {
+			h.Error("not marked")
+		}
+		h.setRules(`{"version":1,"default":"never","rules":[{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}]}`)
+		calls := h.v.called()
+		op = h.begin(a, b, "1") // goes on, without looking for the entry
+		if h.v.called() != calls {
+			h.Error("began anew")
+		}
+		b.send(op, done("signed_in", ""))
+		a.result("1", "signed_in", "")
+	})
 	run("extension names a daemon error", func(h *harness, a, b *peer) {
 		b.send(h.begin(a, b, "1"), done("error", proto.DeniedByRule))
 		a.failsWith("1", proto.Internal)

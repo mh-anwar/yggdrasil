@@ -1,0 +1,14 @@
+{
+  "from": "extension",
+  "message": {
+    "type": "put_rule",
+    "id": "r5",
+    "rule": {
+      "agent": "claude",
+      "through": "agentsurf",
+      "site": "github.com",
+      "use": "sign_in",
+      "action": "allow"
+    }
+  }
+}

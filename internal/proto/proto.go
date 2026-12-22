@@ -34,6 +34,7 @@ const (
 	RoleAgent   = "agent"
 	RoleUser    = "user"
 	RoleBrowser = "browser"
+	RoleSurface = "surface" // a program with pages of its own; it signs in only there
 )
 
 // Message is implemented by the structs of this package, and by *Error.
@@ -186,6 +187,7 @@ var allowed = map[string]map[string]bool{
 	RoleAgent:   set("sign_in", "secrets", "cancel"),
 	RoleUser:    set("status", "pair", "unlock", "add_code", "questions", "answer", "stop", "cancel"),
 	RoleBrowser: set("tabs", "form", "done", "answer", "get_rules", "put_rule", "delete_rule", "pong"),
+	RoleSurface: set("sign_in", "cancel", "tabs", "form", "done", "pong"),
 }
 
 // Allowed reports whether a connection with this role may send this type after

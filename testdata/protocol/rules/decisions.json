@@ -119,6 +119,22 @@
       "program": "/usr/bin/gh",
       "want": "never",
       "why": "a never rule, too"
+    },
+    {
+      "agent": "claude",
+      "through": "agentsurf",
+      "site": "github.com",
+      "use": "sign_in",
+      "want": "ask",
+      "why": "an allow does not reach through a program that shows pages itself, unless it names it"
+    },
+    {
+      "agent": "claude",
+      "through": "agentsurf",
+      "site": "mail.example.com",
+      "use": "code",
+      "want": "never",
+      "why": "a never rule does"
     }
   ]
 }
