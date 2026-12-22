@@ -1,0 +1,31 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "result",
+    "id": "3",
+    "result": {
+      "version": "0.1.0",
+      "pid": 4242,
+      "browsers": [
+        {
+          "browser": "firefox",
+          "version": "0.1.0"
+        }
+      ],
+      "providers": [
+        {
+          "name": "keepassxc",
+          "state": "ready"
+        },
+        {
+          "name": "bitwarden",
+          "state": "locked"
+        }
+      ],
+      "rules": {
+        "ok": true,
+        "count": 3
+      }
+    }
+  }
+}

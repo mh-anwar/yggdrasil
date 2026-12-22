@@ -1,0 +1,18 @@
+[
+  {
+    "id": "opitem0000000000000000001",
+    "title": "GitHub",
+    "category": "LOGIN",
+    "vault": {
+      "id": "opvault000000000000000001",
+      "name": "Agents"
+    },
+    "additional_information": "mo@example.com",
+    "urls": [
+      {
+        "primary": true,
+        "href": "https://github.com/login"
+      }
+    ]
+  }
+]

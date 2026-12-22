@@ -1,0 +1,9 @@
+{
+  "from": "user",
+  "message": {
+    "type": "unlock",
+    "id": "5",
+    "provider": "bitwarden",
+    "secret": "test-master-password"
+  }
+}

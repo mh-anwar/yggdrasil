@@ -1,0 +1,84 @@
+[
+  {
+    "why": "public suffix",
+    "rule": {
+      "agent": "claude",
+      "site": "co.uk",
+      "use": "sign_in",
+      "action": "allow"
+    }
+  },
+  {
+    "why": "private public suffix",
+    "rule": {
+      "agent": "claude",
+      "site": "github.io",
+      "use": "sign_in",
+      "action": "allow"
+    }
+  },
+  {
+    "why": "an address, not a host",
+    "rule": {
+      "agent": "claude",
+      "site": "https://github.com/x",
+      "use": "sign_in",
+      "action": "allow"
+    }
+  },
+  {
+    "why": "unknown action",
+    "rule": {
+      "agent": "claude",
+      "site": "github.com",
+      "use": "sign_in",
+      "action": "yes"
+    }
+  },
+  {
+    "why": "unknown use",
+    "rule": {
+      "agent": "claude",
+      "site": "github.com",
+      "use": "read",
+      "action": "allow"
+    }
+  },
+  {
+    "why": "code rules can only be never",
+    "rule": {
+      "agent": "claude",
+      "site": "github.com",
+      "use": "code",
+      "action": "allow"
+    }
+  },
+  {
+    "why": "upper case",
+    "rule": {
+      "agent": "claude",
+      "site": "GitHub.com",
+      "use": "sign_in",
+      "action": "allow"
+    }
+  },
+  {
+    "why": "empty agent",
+    "rule": {
+      "agent": "",
+      "site": "github.com",
+      "use": "sign_in",
+      "action": "allow"
+    }
+  },
+  {
+    "why": "unknown field",
+    "rule": {
+      "agent": "claude",
+      "site": "github.com",
+      "use": "sign_in",
+      "action": "allow",
+      "note": "x"
+    }
+  }
+]

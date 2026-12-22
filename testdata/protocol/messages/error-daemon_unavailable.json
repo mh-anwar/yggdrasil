@@ -1,0 +1,8 @@
+{
+  "from": "host",
+  "message": {
+    "type": "error",
+    "code": "daemon_unavailable",
+    "message": "Yggdrasil could not start."
+  }
+}

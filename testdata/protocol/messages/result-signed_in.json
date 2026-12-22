@@ -1,0 +1,15 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "result",
+    "id": "1",
+    "result": {
+      "status": "signed_in",
+      "message": "No sign-in form is left, so the site seems to have accepted it. Look at the page to confirm.",
+      "site": "github.com",
+      "account": "mo@example.com",
+      "browser": "firefox",
+      "tab_id": 42
+    }
+  }
+}

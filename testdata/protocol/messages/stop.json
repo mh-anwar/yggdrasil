@@ -1,0 +1,7 @@
+{
+  "from": "user",
+  "message": {
+    "type": "stop",
+    "id": "7"
+  }
+}

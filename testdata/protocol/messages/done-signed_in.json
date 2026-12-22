@@ -1,0 +1,9 @@
+{
+  "from": "extension",
+  "message": {
+    "type": "done",
+    "id": "op1",
+    "outcome": "signed_in",
+    "cleared": true
+  }
+}

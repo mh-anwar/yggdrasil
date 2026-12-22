@@ -1,0 +1,75 @@
+{
+  "rules": "example.json",
+  "cases": [
+    {
+      "agent": "claude",
+      "site": "github.com",
+      "use": "sign_in",
+      "want": "allow",
+      "why": "exact"
+    },
+    {
+      "agent": "claude",
+      "site": "gist.github.com",
+      "use": "sign_in",
+      "want": "allow",
+      "why": "a rule covers subdomains"
+    },
+    {
+      "agent": "claude",
+      "site": "notgithub.com",
+      "use": "sign_in",
+      "want": "ask",
+      "why": "a suffix of the text is not a subdomain"
+    },
+    {
+      "agent": "codex",
+      "site": "github.com",
+      "use": "sign_in",
+      "want": "ask",
+      "why": "default"
+    },
+    {
+      "agent": "claude",
+      "site": "github.com",
+      "use": "command",
+      "want": "ask",
+      "why": "use differs"
+    },
+    {
+      "agent": "claude",
+      "site": "github.com",
+      "use": "code",
+      "want": "allow",
+      "why": "a code follows the sign-in unless a never rule forbids it"
+    },
+    {
+      "agent": "claude",
+      "site": "login.mybank.example",
+      "use": "sign_in",
+      "want": "never",
+      "why": "never for all uses"
+    },
+    {
+      "agent": "claude",
+      "site": "mybank.example",
+      "use": "code",
+      "want": "never",
+      "why": "use * includes code"
+    },
+    {
+      "agent": "claude",
+      "site": "mail.example.com",
+      "use": "code",
+      "want": "never",
+      "why": "codes forbidden"
+    },
+    {
+      "agent": "claude",
+      "site": "mail.example.com",
+      "use": "sign_in",
+      "want": "ask",
+      "why": "a code rule does not touch the sign-in"
+    }
+  ]
+}

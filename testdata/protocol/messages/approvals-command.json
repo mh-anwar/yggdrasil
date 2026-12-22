@@ -1,0 +1,23 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "approvals",
+    "items": [
+      {
+        "id": "a2",
+        "agent": "codex",
+        "use": "command",
+        "site": "api.example.com",
+        "program": "curl",
+        "accounts": [
+          {
+            "id": "keepassxc:5f1c0000000000000000000000000002",
+            "account": "svc",
+            "name": "Example API"
+          }
+        ],
+        "expires_at": 1767225720000
+      }
+    ]
+  }
+}

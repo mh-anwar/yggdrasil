@@ -1,0 +1,8 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "result",
+    "id": "5",
+    "result": {}
+  }
+}

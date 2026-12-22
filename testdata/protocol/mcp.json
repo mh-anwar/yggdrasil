@@ -1,0 +1,391 @@
+[
+  {
+    "name": "initialize (2025-11-25 and earlier)",
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "initialize",
+      "params": {
+        "protocolVersion": "2025-11-25",
+        "capabilities": {},
+        "clientInfo": {
+          "name": "example",
+          "version": "1.0.0"
+        }
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "protocolVersion": "2025-11-25",
+        "capabilities": {
+          "tools": {}
+        },
+        "serverInfo": {
+          "name": "yggdrasil",
+          "version": "0.1.0"
+        },
+        "instructions": "Sign in to websites and use API keys from the user's password manager without seeing them. When a page asks for a password or an authenticator code, call sign_in instead of asking the user. For commands that need a key, call run_with_secrets. Never ask the user to paste a secret into the chat."
+      }
+    }
+  },
+  {
+    "name": "server/discover (2026-07-28)",
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "server/discover",
+      "params": {
+        "_meta": {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientInfo": {
+            "name": "example",
+            "version": "1.0.0"
+          },
+          "io.modelcontextprotocol/clientCapabilities": {}
+        }
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "resultType": "complete",
+        "supportedVersions": [
+          "2026-07-28",
+          "2025-11-25",
+          "2025-06-18"
+        ],
+        "capabilities": {
+          "tools": {}
+        },
+        "_meta": {
+          "io.modelcontextprotocol/serverInfo": {
+            "name": "yggdrasil",
+            "version": "0.1.0"
+          }
+        },
+        "instructions": "Sign in to websites and use API keys from the user's password manager without seeing them. When a page asks for a password or an authenticator code, call sign_in instead of asking the user. For commands that need a key, call run_with_secrets. Never ask the user to paste a secret into the chat.",
+        "ttlMs": 3600000,
+        "cacheScope": "public"
+      }
+    }
+  },
+  {
+    "name": "ping",
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "ping"
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "result": {}
+    }
+  },
+  {
+    "name": "sign_in, legacy",
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "method": "tools/call",
+      "params": {
+        "name": "sign_in",
+        "arguments": {
+          "url": "https://github.com/login",
+          "tab_id": 42
+        }
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"status\":\"signed_in\",\"message\":\"No sign-in form is left, so the site seems to have accepted it. Look at the page to confirm.\",\"site\":\"github.com\",\"account\":\"mo@example.com\",\"browser\":\"firefox\",\"tab_id\":42}"
+          }
+        ],
+        "structuredContent": {
+          "status": "signed_in",
+          "message": "No sign-in form is left, so the site seems to have accepted it. Look at the page to confirm.",
+          "site": "github.com",
+          "account": "mo@example.com",
+          "browser": "firefox",
+          "tab_id": 42
+        },
+        "isError": false
+      }
+    }
+  },
+  {
+    "name": "sign_in, 2026-07-28",
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "method": "tools/call",
+      "params": {
+        "name": "sign_in",
+        "arguments": {
+          "url": "https://github.com/login"
+        },
+        "_meta": {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientInfo": {
+            "name": "example",
+            "version": "1.0.0"
+          },
+          "io.modelcontextprotocol/clientCapabilities": {}
+        }
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "result": {
+        "resultType": "complete",
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"status\":\"needs_user\",\"reason\":\"text_message\",\"message\":\"The site sent a code by text message or phone call. The tab is waiting. Ask the user to finish this step there, then call sign_in again.\",\"site\":\"github.com\",\"account\":\"mo@example.com\",\"browser\":\"firefox\",\"tab_id\":42}"
+          }
+        ],
+        "structuredContent": {
+          "status": "needs_user",
+          "reason": "text_message",
+          "message": "The site sent a code by text message or phone call. The tab is waiting. Ask the user to finish this step there, then call sign_in again.",
+          "site": "github.com",
+          "account": "mo@example.com",
+          "browser": "firefox",
+          "tab_id": 42
+        },
+        "isError": false
+      }
+    }
+  },
+  {
+    "name": "sign_in, error",
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 4,
+      "method": "tools/call",
+      "params": {
+        "name": "sign_in",
+        "arguments": {
+          "url": "https://github.com/login"
+        }
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 4,
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"status\":\"error\",\"code\":\"ambiguous_tab\",\"message\":\"Several tabs show that address. Call again with one of these tab ids.\",\"tabs\":[{\"tab_id\":42,\"browser\":\"firefox\"},{\"tab_id\":57,\"browser\":\"chrome\"}]}"
+          }
+        ],
+        "structuredContent": {
+          "status": "error",
+          "code": "ambiguous_tab",
+          "message": "Several tabs show that address. Call again with one of these tab ids.",
+          "tabs": [
+            {
+              "tab_id": 42,
+              "browser": "firefox"
+            },
+            {
+              "tab_id": 57,
+              "browser": "chrome"
+            }
+          ]
+        },
+        "isError": true
+      }
+    }
+  },
+  {
+    "name": "run_with_secrets",
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 5,
+      "method": "tools/call",
+      "params": {
+        "name": "run_with_secrets",
+        "arguments": {
+          "argv": [
+            "sh",
+            "-c",
+            "echo \"token: $GH_TOKEN\""
+          ],
+          "secrets": {
+            "GH_TOKEN": {
+              "url": "github.com",
+              "field": "api-key"
+            }
+          }
+        }
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 5,
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"status\":\"exited\",\"exit_code\":0,\"stdout\":\"token: [redacted by yggdrasil]\\n\",\"stderr\":\"\",\"truncated\":false}"
+          }
+        ],
+        "structuredContent": {
+          "status": "exited",
+          "exit_code": 0,
+          "stdout": "token: [redacted by yggdrasil]\n",
+          "stderr": "",
+          "truncated": false
+        },
+        "isError": false
+      }
+    }
+  },
+  {
+    "name": "run_with_secrets, timed out",
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 6,
+      "method": "tools/call",
+      "params": {
+        "name": "run_with_secrets",
+        "arguments": {
+          "argv": [
+            "sleep",
+            "99"
+          ],
+          "secrets": {
+            "K": {
+              "url": "github.com"
+            }
+          },
+          "timeout_seconds": 1
+        }
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 6,
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"status\":\"timed_out\",\"stdout\":\"\",\"stderr\":\"\",\"truncated\":false}"
+          }
+        ],
+        "structuredContent": {
+          "status": "timed_out",
+          "stdout": "",
+          "stderr": "",
+          "truncated": false
+        },
+        "isError": true
+      }
+    }
+  },
+  {
+    "name": "unknown tool",
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 7,
+      "method": "tools/call",
+      "params": {
+        "name": "nope",
+        "arguments": {}
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 7,
+      "error": {
+        "code": -32602,
+        "message": "Unknown tool: nope"
+      }
+    }
+  },
+  {
+    "name": "unknown method",
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 8,
+      "method": "resources/list"
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 8,
+      "error": {
+        "code": -32601,
+        "message": "Method not found: resources/list"
+      }
+    }
+  },
+  {
+    "name": "unsupported version",
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 9,
+      "method": "tools/list",
+      "params": {
+        "_meta": {
+          "io.modelcontextprotocol/protocolVersion": "1900-01-01",
+          "io.modelcontextprotocol/clientInfo": {
+            "name": "example",
+            "version": "1.0.0"
+          },
+          "io.modelcontextprotocol/clientCapabilities": {}
+        }
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 9,
+      "error": {
+        "code": -32022,
+        "message": "Unsupported protocol version",
+        "data": {
+          "supported": [
+            "2026-07-28",
+            "2025-11-25",
+            "2025-06-18"
+          ],
+          "requested": "1900-01-01"
+        }
+      }
+    }
+  },
+  {
+    "name": "not JSON",
+    "request": "{nope",
+    "response": {
+      "jsonrpc": "2.0",
+      "id": null,
+      "error": {
+        "code": -32700,
+        "message": "Parse error"
+      }
+    }
+  },
+  {
+    "name": "cancelled, no reply",
+    "request": {
+      "jsonrpc": "2.0",
+      "method": "notifications/cancelled",
+      "params": {
+        "requestId": 3,
+        "reason": "user"
+      }
+    },
+    "response": null
+  }
+]

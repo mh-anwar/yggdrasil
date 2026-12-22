@@ -1,0 +1,49 @@
+[
+  {
+    "from": "daemon",
+    "message": {
+      "type": "start",
+      "id": "op1",
+      "tab_id": 42,
+      "origin": "https://github.com"
+    }
+  },
+  {
+    "from": "extension",
+    "message": {
+      "type": "form",
+      "id": "op1",
+      "step": 1,
+      "origin": "https://github.com",
+      "action_origin": "https://github.com",
+      "needs": [
+        "username",
+        "password"
+      ],
+      "rejected": false
+    }
+  },
+  {
+    "from": "daemon",
+    "message": {
+      "type": "fill",
+      "id": "op1",
+      "step": 1,
+      "origin": "https://github.com",
+      "values": {
+        "username": "mo@example.com",
+        "password": "test-Passw0rd \"é\""
+      }
+    }
+  },
+  {
+    "from": "extension",
+    "message": {
+      "type": "done",
+      "id": "op1",
+      "outcome": "needs_user",
+      "reason": "text_message",
+      "cleared": true
+    }
+  }
+]

@@ -1,0 +1,8 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "error",
+    "code": "version_mismatch",
+    "message": "Program and extension speak different versions. The user has to update Yggdrasil."
+  }
+}

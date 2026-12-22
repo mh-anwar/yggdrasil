@@ -1,0 +1,8 @@
+{
+  "from": "user",
+  "message": {
+    "type": "pair",
+    "id": "4",
+    "provider": "keepassxc"
+  }
+}

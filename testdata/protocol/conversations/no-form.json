@@ -1,0 +1,21 @@
+[
+  {
+    "from": "daemon",
+    "message": {
+      "type": "start",
+      "id": "op1",
+      "tab_id": 42,
+      "origin": "https://github.com"
+    }
+  },
+  {
+    "from": "extension",
+    "message": {
+      "type": "done",
+      "id": "op1",
+      "outcome": "error",
+      "reason": "no_form",
+      "cleared": true
+    }
+  }
+]

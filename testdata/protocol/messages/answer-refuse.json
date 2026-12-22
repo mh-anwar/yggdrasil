@@ -1,0 +1,8 @@
+{
+  "from": "extension",
+  "message": {
+    "type": "answer",
+    "id": "a1",
+    "decision": "refuse"
+  }
+}

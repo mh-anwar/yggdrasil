@@ -1,0 +1,9 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "error",
+    "id": "1",
+    "code": "denied_by_rule",
+    "message": "The user's rules do not allow this. Do not try again."
+  }
+}

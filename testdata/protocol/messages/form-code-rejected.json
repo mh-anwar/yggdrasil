@@ -1,0 +1,14 @@
+{
+  "from": "extension",
+  "message": {
+    "type": "form",
+    "id": "op1",
+    "step": 3,
+    "origin": "https://github.com",
+    "action_origin": "https://github.com",
+    "needs": [
+      "code"
+    ],
+    "rejected": true
+  }
+}

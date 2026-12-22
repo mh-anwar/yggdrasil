@@ -1,0 +1,6 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "ping"
+  }
+}

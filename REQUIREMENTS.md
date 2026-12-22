@@ -16,6 +16,7 @@ Yggdrasil lets AI agents sign in to websites and use API keys from the user's ow
 10. **No data collection at all.** No telemetry, analytics, crash reports, update pings, remote config, remote fonts or accounts. The program opens no internet connection of its own and no listening network port. The extension makes no network request. A test enforces this, not a promise. Extension manifests declare that no data is collected.
 11. **Never take the user's focus.** No window, tab switch or dialog, except an `ask` the user configured.
 12. **Few dependencies,** each one justified and pinned.
+13. **Authenticator codes are first class.** Codes set up in the password manager are filled as part of the sign-in, on the same page or a later step, in one field or split boxes, and never sent when about to expire. The agent never gets the code or its seed. A user whose codes live in a phone app needs a simple way to move a site's code into their password manager. Codes sent by text or email, push approvals and hardware keys end in `needs_user`, clearly named, without losing the half-finished sign-in.
 
 ## Known facts
 

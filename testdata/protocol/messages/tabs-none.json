@@ -1,0 +1,9 @@
+{
+  "from": "extension",
+  "message": {
+    "type": "tabs",
+    "id": "f1",
+    "match": "none",
+    "tabs": []
+  }
+}

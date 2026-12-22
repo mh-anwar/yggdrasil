@@ -1,0 +1,16 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "rules",
+    "id": "r1",
+    "default": "ask",
+    "rules": [
+      {
+        "agent": "claude",
+        "site": "github.com",
+        "use": "sign_in",
+        "action": "allow"
+      }
+    ]
+  }
+}

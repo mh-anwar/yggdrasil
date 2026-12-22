@@ -1,0 +1,10 @@
+{
+  "from": "agent",
+  "message": {
+    "type": "sign_in",
+    "id": "1",
+    "url": "https://github.com/login",
+    "tab_id": 42,
+    "account": "mo@example.com"
+  }
+}

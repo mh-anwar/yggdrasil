@@ -1,0 +1,16 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "result",
+    "id": "1",
+    "result": {
+      "status": "needs_code",
+      "reason": "forbidden_by_rule",
+      "message": "The user's rules keep authenticator codes for this site to the user. The tab is waiting. Ask the user to finish this step there, then call sign_in again.",
+      "site": "github.com",
+      "account": "mo@example.com",
+      "browser": "firefox",
+      "tab_id": 42
+    }
+  }
+}

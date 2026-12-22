@@ -1,0 +1,21 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "error",
+    "id": "1",
+    "code": "ambiguous_account",
+    "message": "Several accounts fit. Call again with one of these account names.",
+    "accounts": [
+      {
+        "account": "mo@example.com",
+        "name": "GitHub",
+        "vault": "keepassxc"
+      },
+      {
+        "account": "work@example.com",
+        "name": "GitHub work",
+        "vault": "keepassxc"
+      }
+    ]
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "id": "opitem0000000000000000001",
+  "title": "GitHub",
+  "category": "LOGIN",
+  "vault": {
+    "id": "opvault000000000000000001",
+    "name": "Agents"
+  },
+  "urls": [
+    {
+      "primary": true,
+      "href": "https://github.com/login"
+    }
+  ],
+  "fields": [
+    {
+      "id": "username",
+      "type": "STRING",
+      "purpose": "USERNAME",
+      "label": "username",
+      "value": "mo@example.com"
+    },
+    {
+      "id": "password",
+      "type": "CONCEALED",
+      "purpose": "PASSWORD",
+      "label": "password",
+      "value": "test-op-password"
+    },
+    {
+      "id": "f1",
+      "type": "CONCEALED",
+      "label": "api-key",
+      "value": "test-op-api-key"
+    }
+  ]
+}

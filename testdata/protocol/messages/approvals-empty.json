@@ -1,0 +1,7 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "approvals",
+    "items": []
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "from": "extension",
+  "message": {
+    "type": "hello",
+    "protocol": 1,
+    "role": "browser",
+    "browser": "firefox",
+    "version": "0.1.0"
+  }
+}

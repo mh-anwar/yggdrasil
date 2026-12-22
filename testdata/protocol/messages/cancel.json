@@ -1,0 +1,7 @@
+{
+  "from": "agent",
+  "message": {
+    "type": "cancel",
+    "id": "1"
+  }
+}

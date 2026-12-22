@@ -1,0 +1,10 @@
+{
+  "from": "user",
+  "message": {
+    "type": "add_code",
+    "id": "6",
+    "url": "https://github.com",
+    "account": "mo@example.com",
+    "otpauth": "otpauth://totp/GitHub:mo?secret=JBSWY3DPEHPK3PXP&issuer=GitHub"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "error",
+    "id": "1",
+    "code": "ambiguous_tab",
+    "message": "Several tabs show that address. Call again with one of these tab ids.",
+    "tabs": [
+      {
+        "tab_id": 42,
+        "browser": "firefox"
+      },
+      {
+        "tab_id": 57,
+        "browser": "chrome"
+      }
+    ]
+  }
+}

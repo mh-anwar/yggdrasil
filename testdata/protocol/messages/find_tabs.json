@@ -1,0 +1,9 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "find_tabs",
+    "id": "f1",
+    "url": "https://github.com/login",
+    "tab_id": 42
+  }
+}

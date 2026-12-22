@@ -1,0 +1,7 @@
+{
+  "from": "user",
+  "message": {
+    "type": "status",
+    "id": "3"
+  }
+}

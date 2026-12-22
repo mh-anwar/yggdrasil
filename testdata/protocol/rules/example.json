@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "default": "ask",
+  "rules": [
+    {
+      "agent": "claude",
+      "site": "github.com",
+      "use": "sign_in",
+      "action": "allow"
+    },
+    {
+      "agent": "*",
+      "site": "github.com",
+      "use": "command",
+      "action": "ask"
+    },
+    {
+      "agent": "*",
+      "site": "mybank.example",
+      "use": "*",
+      "action": "never"
+    },
+    {
+      "agent": "*",
+      "site": "mail.example.com",
+      "use": "code",
+      "action": "never"
+    }
+  ]
+}

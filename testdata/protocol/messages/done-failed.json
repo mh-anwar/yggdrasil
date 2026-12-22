@@ -1,0 +1,10 @@
+{
+  "from": "extension",
+  "message": {
+    "type": "done",
+    "id": "op1",
+    "outcome": "failed",
+    "reason": "unclear",
+    "cleared": true
+  }
+}

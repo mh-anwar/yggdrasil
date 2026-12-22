@@ -1,0 +1,13 @@
+{
+  "from": "extension",
+  "message": {
+    "type": "delete_rule",
+    "id": "r3",
+    "rule": {
+      "agent": "claude",
+      "site": "github.com",
+      "use": "sign_in",
+      "action": "allow"
+    }
+  }
+}

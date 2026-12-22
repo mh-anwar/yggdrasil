@@ -1,0 +1,97 @@
+{
+  "about": "entry url against page origin: 3 same host, 2 page is a subdomain of the entry, 1 same registrable domain, 0 no match. Only the best non-zero group is offered.",
+  "cases": [
+    {
+      "entry": "https://example.com",
+      "page": "https://example.com",
+      "want": 3
+    },
+    {
+      "entry": "http://example.com",
+      "page": "https://example.com",
+      "want": 3
+    },
+    {
+      "entry": "example.com",
+      "page": "https://example.com",
+      "want": 3
+    },
+    {
+      "entry": "https://example.com",
+      "page": "https://login.example.com",
+      "want": 2
+    },
+    {
+      "entry": "https://www.example.com",
+      "page": "https://login.example.com",
+      "want": 1
+    },
+    {
+      "entry": "https://www.example.com/a?b",
+      "page": "https://example.com",
+      "want": 1
+    },
+    {
+      "entry": "https://example.com",
+      "page": "https://example.com.evil.test",
+      "want": 0
+    },
+    {
+      "entry": "https://example.com",
+      "page": "https://notexample.com",
+      "want": 0
+    },
+    {
+      "entry": "https://a.github.io",
+      "page": "https://b.github.io",
+      "want": 0
+    },
+    {
+      "entry": "https://a.co.uk",
+      "page": "https://b.co.uk",
+      "want": 0
+    },
+    {
+      "entry": "https://example.com:8443",
+      "page": "https://example.com",
+      "want": 0
+    },
+    {
+      "entry": "https://example.com:8443",
+      "page": "https://example.com:8443",
+      "want": 3
+    },
+    {
+      "entry": "http://localhost:3000",
+      "page": "http://localhost:3000",
+      "want": 3
+    },
+    {
+      "entry": "http://localhost:3000",
+      "page": "http://localhost:4000",
+      "want": 0
+    },
+    {
+      "entry": "https://bücher.example",
+      "page": "https://xn--bcher-kva.example",
+      "want": 3
+    },
+    {
+      "entry": "",
+      "page": "https://example.com",
+      "want": 0
+    }
+  ],
+  "refused_pages": [
+    "http://example.com",
+    "file:///etc/passwd",
+    "about:blank",
+    "http://localhost.evil.test",
+    "ftp://example.com"
+  ],
+  "accepted_http_pages": [
+    "http://localhost:3000",
+    "http://127.0.0.1:8080",
+    "http://[::1]:8080"
+  ]
+}

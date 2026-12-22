@@ -1,0 +1,7 @@
+{
+  "from": "extension",
+  "message": {
+    "type": "get_rules",
+    "id": "r1"
+  }
+}

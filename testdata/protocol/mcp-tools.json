@@ -1,0 +1,181 @@
+[
+  {
+    "name": "sign_in",
+    "title": "Sign in",
+    "description": "Sign in on a browser tab with the user's own password manager. It fills and submits the form, including authenticator codes and later steps, and returns when the values are gone from the page. You never get the password or the code, and never need to ask for them. If it returns needs_code or needs_user, tell the user what to do in that tab, then call it again. Do not change or read the page while it runs.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "url"
+      ],
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "The address the tab shows. Only used to find the tab: the browser decides which site it really is."
+        },
+        "tab_id": {
+          "type": "integer",
+          "description": "The browser's own tab id, if your browser tool gives one. Needed only when several tabs show the same address."
+        },
+        "account": {
+          "type": "string",
+          "description": "Only when told that several accounts fit."
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "status",
+        "message"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "signed_in",
+            "needs_code",
+            "needs_user",
+            "failed",
+            "error"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "site": {
+          "type": "string"
+        },
+        "account": {
+          "type": "string"
+        },
+        "browser": {
+          "type": "string"
+        },
+        "tab_id": {
+          "type": "integer"
+        },
+        "tabs": {
+          "type": "array"
+        },
+        "accounts": {
+          "type": "array"
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "run_with_secrets",
+    "title": "Run a command with API keys",
+    "description": "Run a command with API keys from the user's password manager in its environment. You get the output with the values removed. No shell is involved: to expand a variable run [\"sh\",\"-c\",\"curl -H \\\"Authorization: Bearer $TOKEN\\\" https://...\"]. Never print the values or write them to files.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "argv",
+        "secrets"
+      ],
+      "properties": {
+        "argv": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "secrets": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 16,
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "url"
+            ],
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "Site the key belongs to, e.g. github.com"
+              },
+              "account": {
+                "type": "string"
+              },
+              "field": {
+                "type": "string",
+                "description": "password (default), username, or the name of a custom field"
+              }
+            }
+          }
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "stdin": {
+          "type": "string"
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1800,
+          "default": 120
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "exited",
+            "timed_out",
+            "error"
+          ]
+        },
+        "exit_code": {
+          "type": "integer"
+        },
+        "stdout": {
+          "type": "string"
+        },
+        "stderr": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "accounts": {
+          "type": "array"
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  }
+]

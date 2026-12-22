@@ -1,0 +1,16 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "result",
+    "id": "1",
+    "result": {
+      "status": "failed",
+      "reason": "rejected",
+      "message": "The site did not accept the sign-in. Do not retry: repeated failures can lock the account. Tell the user.",
+      "site": "github.com",
+      "account": "mo@example.com",
+      "browser": "firefox",
+      "tab_id": 42
+    }
+  }
+}

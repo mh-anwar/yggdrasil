@@ -1,0 +1,16 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "result",
+    "id": "1",
+    "result": {
+      "status": "needs_user",
+      "reason": "text_message",
+      "message": "The site sent a code by text message or phone call. The tab is waiting. Ask the user to finish this step there, then call sign_in again.",
+      "site": "github.com",
+      "account": "mo@example.com",
+      "browser": "firefox",
+      "tab_id": 42
+    }
+  }
+}

@@ -1,0 +1,27 @@
+[
+  {
+    "object": "item",
+    "id": "11111111-2222-4333-8444-555555555555",
+    "type": 1,
+    "name": "GitHub",
+    "notes": null,
+    "fields": [
+      {
+        "name": "api-key",
+        "value": "test-bw-api-key",
+        "type": 1
+      }
+    ],
+    "login": {
+      "uris": [
+        {
+          "match": null,
+          "uri": "https://github.com"
+        }
+      ],
+      "username": "mo@example.com",
+      "password": "test-bw-password",
+      "totp": "otpauth://totp/GitHub:mo?secret=JBSWY3DPEHPK3PXP"
+    }
+  }
+]

@@ -1,0 +1,11 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "error",
+    "id": "6",
+    "code": "manual_step",
+    "message": "This password manager cannot take the code from another program. Follow the steps shown.",
+    "vault": "keepassxc",
+    "name": "GitHub"
+  }
+}

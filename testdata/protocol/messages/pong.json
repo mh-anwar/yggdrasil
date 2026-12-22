@@ -1,0 +1,6 @@
+{
+  "from": "extension",
+  "message": {
+    "type": "pong"
+  }
+}

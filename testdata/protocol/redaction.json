@@ -1,0 +1,15 @@
+{
+  "mark": "[redacted by yggdrasil]",
+  "secret": "c0rrect \"horse\" <b&t>/é+await 9",
+  "must_be_removed": [
+    "raw",
+    "encodeURIComponent",
+    "form encoding with +",
+    "JSON string",
+    "JSON string inside a JSON string",
+    "HTML text and attribute",
+    "hex lower and upper",
+    "base64 and base64url at offsets 0, 1 and 2"
+  ],
+  "chunking": "every case also with the output cut at every byte position"
+}

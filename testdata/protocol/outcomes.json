@@ -1,0 +1,81 @@
+[
+  {
+    "status": "signed_in",
+    "message": "No sign-in form is left, so the site seems to have accepted it. Look at the page to confirm."
+  },
+  {
+    "status": "needs_code",
+    "reason": "none_in_vault",
+    "message": "The page asks for an authenticator code and the entry has none. The tab is waiting. Ask the user to finish this step there, then call sign_in again."
+  },
+  {
+    "status": "needs_code",
+    "reason": "forbidden_by_rule",
+    "message": "The user's rules keep authenticator codes for this site to the user. The tab is waiting. Ask the user to finish this step there, then call sign_in again."
+  },
+  {
+    "status": "needs_user",
+    "reason": "text_message",
+    "message": "The site sent a code by text message or phone call. The tab is waiting. Ask the user to finish this step there, then call sign_in again."
+  },
+  {
+    "status": "needs_user",
+    "reason": "email_code",
+    "message": "The site sent a code or link by email. The tab is waiting. Ask the user to finish this step there, then call sign_in again."
+  },
+  {
+    "status": "needs_user",
+    "reason": "push",
+    "message": "The site waits for an approval on another device. The tab is waiting. Ask the user to finish this step there, then call sign_in again."
+  },
+  {
+    "status": "needs_user",
+    "reason": "hardware_key",
+    "message": "The site wants a security key or passkey. The tab is waiting. Ask the user to finish this step there, then call sign_in again."
+  },
+  {
+    "status": "needs_user",
+    "reason": "captcha",
+    "message": "The site shows a captcha. The tab is waiting. Ask the user to finish this step there, then call sign_in again."
+  },
+  {
+    "status": "needs_user",
+    "reason": "other_site",
+    "message": "The sign-in continues on another site, where nothing was filled. The tab is waiting. Ask the user to finish this step there, then call sign_in again."
+  },
+  {
+    "status": "needs_user",
+    "reason": "unknown",
+    "message": "The site wants something that could not be filled in. The tab is waiting. Ask the user to finish this step there, then call sign_in again."
+  },
+  {
+    "status": "failed",
+    "reason": "rejected",
+    "message": "The site did not accept the sign-in. Do not retry: repeated failures can lock the account. Tell the user."
+  },
+  {
+    "status": "failed",
+    "reason": "code_rejected",
+    "message": "The site refused two authenticator codes in a row. The clock of this computer or the stored code may be wrong. Tell the user."
+  },
+  {
+    "status": "failed",
+    "reason": "unclear",
+    "message": "The form was submitted but the page did not say what happened. Look at the page."
+  },
+  {
+    "status": "failed",
+    "reason": "page_closed",
+    "message": "The page was closed or replaced during the sign-in."
+  },
+  {
+    "status": "failed",
+    "reason": "browser_gone",
+    "message": "The browser or its extension stopped during the sign-in."
+  },
+  {
+    "status": "failed",
+    "reason": "timeout",
+    "message": "The sign-in took too long and was stopped."
+  }
+]

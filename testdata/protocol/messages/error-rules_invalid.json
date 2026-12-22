@@ -1,0 +1,9 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "error",
+    "id": "r1",
+    "code": "rules_invalid",
+    "message": "The rules file has a mistake, so everything is refused until the user fixes it."
+  }
+}

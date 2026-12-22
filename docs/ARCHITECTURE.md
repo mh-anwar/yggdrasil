@@ -1,0 +1,1024 @@
+# Architecture
+
+How the parts of Yggdrasil fit together, written so that three people can build it in parallel. [REQUIREMENTS.md](../REQUIREMENTS.md) says what it must do; "R4" below means requirement 4. The files in [testdata/protocol/](../testdata/protocol) are part of this contract. If a file there and this text disagree, the file wins.
+
+Marks used here: **[tried]** was observed on 2026-12-21 with Firefox 162.0.1 and the Playwright Chromium 160 on Linux, headless, in throwaway profiles. **[source]** was read in the other project's source. **[untried]** follows documentation only.
+
+## 0. Limits to know first
+
+- **R1 holds for an agent that uses its tools normally, not for one that attacks.** Three ways remain. (a) A command that receives a key can print it scrambled or send it away, so `allow` for commands means trusting that agent with the key. (b) A tool that runs scripts in the same page can plant a listener before the sign-in and read what is typed. (c) A tool that records network traffic can show the request that carried the password, even after it is gone from the page. Section 3.8 says what is done about each.
+- **R5: rules bind honest agents.** Any program running as the user can name itself anything, edit the rules file, or ask the password manager directly.
+- **R11 depends on one KeePassXC setting.** KeePassXC shows its own dialog for an entry it has not released before, unless "Never ask before accessing credentials" is on (Settings > Browser Integration > Advanced). We cannot see or suppress that dialog. `ygg install` and `ygg pair` tell the user; our own rules take over its job.
+- **R8 and R13 are partly manual.** Only Bitwarden can take a code from us; with KeePassXC and 1Password the user enters it in their app (section 5). Bitwarden gives out codes only on a paid plan.
+- **R8: 1Password works only through a service account**, which cannot open the Personal, Private, Employee or default Shared vault. The user has to keep the agents' logins in another vault.
+
+## 1. Processes and trust
+
+```
+agent ──stdio──> ygg mcp ──┐                       ┌── KeePassXC (its socket)
+user's shell ──> ygg ... ──┼── socket ── ygg daemon ┼── op  (child process)
+browser ──stdio─> ygg host ┘                       └── bw  (child process)
+   └── extension: background.js ── page.js (in the sign-in page only)
+```
+
+One static binary, `ygg`. The role comes from the arguments, tested in this order:
+
+| Arguments | Role |
+|---|---|
+| first starts with `chrome-extension://` | native host (Chromium; Windows adds `--parent-window=...`) |
+| exactly two, first ends in `yggdrasil_host.json`, second is a Firefox id from `extension-ids.json` | native host (Firefox) |
+| `daemon` | daemon |
+| `mcp [--agent NAME]` | MCP server on stdio |
+| anything else | command line, section 11.4 |
+
+The browsers pass these arguments themselves ([Chrome](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging), [Firefox](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_messaging)) **[tried]**; a host manifest cannot add arguments.
+
+**Daemon.** One per user. It holds the rules, the providers, running sign-ins and open questions. Whoever needs it first starts it: connect; if that fails, start `ygg daemon` detached and retry for 5 s. There is no login item or service. It takes an exclusive lock on `daemon.lock` first; the loser of a race exits and its starter connects to the winner. A stale socket file is removed only while holding that lock.
+
+- Detached means: `setsid` on Linux and macOS. On Windows `CREATE_BREAKAWAY_FROM_JOB | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`, because the browser [kills the job of its native host](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_messaging#closing_the_native_app); if breaking away is refused, retry without that flag. Standard streams go to the null device. The working directory is the state folder.
+- It ends 5 minutes after its last connection closes, but not while it holds a Bitwarden session key or a 1Password token, since ending would lock those again.
+- Each open browser profile has its own host process and connection, so several browsers are several `browser` connections. A host ends when its browser does; the daemon does not.
+- `ygg stop` ends it. A connected extension reconnects within a minute and starts it again.
+- It never writes a log. Errors have codes. A panic in one request is recovered as `internal`.
+
+**Socket.** No TCP, ever.
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| Address | `$XDG_RUNTIME_DIR/yggdrasil/ygg.sock`, or `<state>/run/ygg.sock` if unset | `<state>/run/ygg.sock` | `\\.\pipe\yggdrasil-<user SID>` |
+| Access | folder 0700, socket 0600 | same | access list with the current user's SID only (`D:P(A;;GA;;;<SID>)`), remote clients rejected, first instance only |
+| Server checks client | `SO_PEERCRED` uid = own uid | `LOCAL_PEERCRED` uid = own uid | by the access list |
+| Client checks server | same uid check; folder owned by us, not a link, mode 0700 | same | owner of the pipe object = own SID |
+
+Windows needs its own access list because the [default one lets everyone read](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights). The peer check keeps other users out. It does not tell the user's own programs apart, and we do not pretend it does: comparing program paths would stop nobody.
+
+**Files.**
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| config | `$XDG_CONFIG_HOME/yggdrasil` or `~/.config/yggdrasil` | `~/Library/Application Support/Yggdrasil` | `%LOCALAPPDATA%\Yggdrasil` |
+| state | `$XDG_STATE_HOME/yggdrasil` or `~/.local/state/yggdrasil` | same folder | same folder |
+
+Config: `rules.json`, `config.json`. State: `history.jsonl`, `keepassxc.json` (pairing), `install.json`, `daemon.lock`. Folders 0700, files 0600, written to a temporary file and renamed. If `YGG_HOME` is set, config, state and socket all live in it (on Windows the pipe name gets a hash of it); tests use this.
+
+`config.json`, optional; without it, KeePassXC is the only provider:
+
+```json
+{"version":1,"providers":[
+ {"name":"keepassxc"},
+ {"name":"1password","command":"/usr/bin/op","vaults":["Agents"]},
+ {"name":"bitwarden","command":"/usr/local/bin/bw"}]}
+```
+
+`command` must be an absolute path, because a daemon started by a browser has a short `PATH`.
+
+**Who an agent is.** The name after `ygg mcp --agent`, written into the agent's settings by `ygg install`. Without it, `unnamed`; for `ygg run`, `terminal` unless `--agent` is given. Names match `[a-z0-9][a-z0-9._-]{0,63}`. This is a label, not proof: any program of the user can start `ygg mcp --agent claude`. A rule for `claude` therefore reads "whoever says it is claude". The name MCP clients report about themselves is no better and changes, so it is not used.
+
+## 2. Wire formats
+
+### 2.1 Framing and connection
+
+Three links, one message format:
+
+- **Client to daemon** and **native host to daemon**: one JSON object per line, UTF-8, `\n` at the end, on the socket.
+- **Extension to native host**: the browser's framing, a 32-bit length in native byte order, then JSON.
+
+The native host is a pipe between the two framings. It understands no message; it only rewrites a frame as one compact line and back. So "daemon to native host" and "native host to extension" are the same messages. The one message it creates is `daemon_unavailable`, after which it exits.
+
+Limits are in `limits.json`. A message is at most 1 MiB, because [browsers accept no more from a host](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging). Over the limit or not JSON: the socket side answers `bad_request` without an id and closes. Unknown fields are ignored. An unknown `type` gets `bad_request` from the daemon and is ignored by the extension. An `id` is chosen by the sender of the request, unique on its connection, at most 64 characters.
+
+The first message on a connection is `hello`, within 5 s. `protocol` is an integer, now 1, raised only for a change an old peer would misread. The daemon answers `welcome` or `version_mismatch` and closes. Program and extension are updated separately, so the daemon accepts every protocol number it still knows. `browser` is `firefox`, `chrome`, `edge`, `brave` or `chromium`; `ygg` shows it, nothing depends on it.
+
+```
+agent     {"type":"hello","protocol":1,"role":"agent","agent":"claude","version":"0.1.0"}
+user      {"type":"hello","protocol":1,"role":"user","version":"0.1.0"}
+extension {"type":"hello","protocol":1,"role":"browser","browser":"firefox","version":"0.1.0"}
+daemon    {"type":"welcome","protocol":1,"version":"0.1.0"}
+daemon    {"type":"error","code":"version_mismatch","message":"Program and extension speak different versions. The user has to update Yggdrasil."}
+host      {"type":"error","code":"daemon_unavailable","message":"Yggdrasil could not start."}
+```
+
+`role` decides which messages are accepted; others get `not_allowed`. This prevents mistakes, not attacks. In particular the `agent` role has no message that reads or writes rules, history, pairing or entries.
+
+| Role | Used by | May send |
+|---|---|---|
+| `agent` | `ygg mcp`, `ygg run` | `sign_in`, `secrets`, `cancel` |
+| `user` | other `ygg` commands | `status`, `pair`, `unlock`, `add_code`, `stop`, `cancel` |
+| `browser` | native host | `tabs`, `form`, `done`, `answer`, `get_rules`, `put_rule`, `delete_rule`, `pong` |
+
+Every request gets exactly one `result` or `error` with its id. Requests on one connection run in parallel. `cancel` makes the named request end with `cancelled`; closing the connection cancels all its requests. A sign-in that is cancelled is cleared in the page first.
+
+### 2.2 Client and daemon
+
+```
+agent     {"type":"sign_in","id":"1","url":"https://github.com/login","tab_id":42,"account":"mo@example.com"}
+agent     {"type":"sign_in","id":"1","url":"https://github.com/login"}
+daemon    {"type":"result","id":"1","result":{"status":"signed_in","message":"No sign-in form is left, so the site seems to have accepted it. Look at the page to confirm.","site":"github.com","account":"mo@example.com","browser":"firefox","tab_id":42}}
+daemon    {"type":"result","id":"1","result":{"status":"needs_code","reason":"none_in_vault","message":"The page asks for an authenticator code and the entry has none. The tab is waiting. Ask the user to finish this step there, then call sign_in again.","site":"github.com","account":"mo@example.com","browser":"firefox","tab_id":42}}
+daemon    {"type":"result","id":"1","result":{"status":"needs_code","reason":"forbidden_by_rule","message":"The user's rules keep authenticator codes for this site to the user. The tab is waiting. Ask the user to finish this step there, then call sign_in again.","site":"github.com","account":"mo@example.com","browser":"firefox","tab_id":42}}
+daemon    {"type":"result","id":"1","result":{"status":"needs_user","reason":"text_message","message":"The site sent a code by text message or phone call. The tab is waiting. Ask the user to finish this step there, then call sign_in again.","site":"github.com","account":"mo@example.com","browser":"firefox","tab_id":42}}
+daemon    {"type":"result","id":"1","result":{"status":"failed","reason":"rejected","message":"The site did not accept the sign-in. Do not retry: repeated failures can lock the account. Tell the user.","site":"github.com","account":"mo@example.com","browser":"firefox","tab_id":42}}
+daemon    {"type":"error","id":"1","code":"ambiguous_tab","message":"Several tabs show that address. Call again with one of these tab ids.","tabs":[{"tab_id":42,"browser":"firefox"},{"tab_id":57,"browser":"chrome"}]}
+daemon    {"type":"error","id":"1","code":"ambiguous_account","message":"Several accounts fit. Call again with one of these account names.","accounts":[{"account":"mo@example.com","name":"GitHub","vault":"keepassxc"},{"account":"work@example.com","name":"GitHub work","vault":"keepassxc"}]}
+daemon    {"type":"error","id":"1","code":"denied_by_rule","message":"The user's rules do not allow this. Do not try again."}
+agent     {"type":"cancel","id":"1"}
+```
+
+A `result` means the form was reached and the outcome is known. An `error` means nothing was submitted by this call. `account` in a request matches an entry's user name or title without regard to case, or its id exactly.
+
+| `status` | `reason` | `message` |
+|---|---|---|
+| `signed_in` |  | No sign-in form is left, so the site seems to have accepted it. Look at the page to confirm. |
+| `needs_code` | `none_in_vault` | The page asks for an authenticator code and the entry has none. The tab is waiting. Ask the user to finish this step there, then call sign_in again. |
+| `needs_code` | `forbidden_by_rule` | The user's rules keep authenticator codes for this site to the user. The tab is waiting. Ask the user to finish this step there, then call sign_in again. |
+| `needs_user` | `text_message` | The site sent a code by text message or phone call. The tab is waiting. Ask the user to finish this step there, then call sign_in again. |
+| `needs_user` | `email_code` | The site sent a code or link by email. The tab is waiting. Ask the user to finish this step there, then call sign_in again. |
+| `needs_user` | `push` | The site waits for an approval on another device. The tab is waiting. Ask the user to finish this step there, then call sign_in again. |
+| `needs_user` | `hardware_key` | The site wants a security key or passkey. The tab is waiting. Ask the user to finish this step there, then call sign_in again. |
+| `needs_user` | `captcha` | The site shows a captcha. The tab is waiting. Ask the user to finish this step there, then call sign_in again. |
+| `needs_user` | `other_site` | The sign-in continues on another site, where nothing was filled. The tab is waiting. Ask the user to finish this step there, then call sign_in again. |
+| `needs_user` | `unknown` | The site wants something that could not be filled in. The tab is waiting. Ask the user to finish this step there, then call sign_in again. |
+| `failed` | `rejected` | The site did not accept the sign-in. Do not retry: repeated failures can lock the account. Tell the user. |
+| `failed` | `code_rejected` | The site refused two authenticator codes in a row. The clock of this computer or the stored code may be wrong. Tell the user. |
+| `failed` | `unclear` | The form was submitted but the page did not say what happened. Look at the page. |
+| `failed` | `page_closed` | The page was closed or replaced during the sign-in. |
+| `failed` | `browser_gone` | The browser or its extension stopped during the sign-in. |
+| `failed` | `timeout` | The sign-in took too long and was stopped. |
+
+Secrets for a command. The keys of one command stand or fall together: each key that needs asking is its own question, all shown at once, and any refusal refuses the command and withdraws the rest. `url` may omit `https://`. `field` is `password` (default), `username` or a custom field. `code` is refused with `no_field`: codes are for sign-ins only.
+
+```
+agent     {"type":"secrets","id":"2","program":"gh","secrets":{"GH_TOKEN":{"url":"https://github.com","account":"mo@example.com","field":"api-key"}}}
+daemon    {"type":"result","id":"2","result":{"values":{"GH_TOKEN":"test-value-0123456789"}}}
+```
+
+This is the only reply that carries a secret. It goes to the `ygg` process that runs the command, not to the agent. Why the daemon does not run the command itself: a background process that runs any command on request would let an agent out of its sandbox, and would have to imitate the caller's folder, environment and signals. The price is that a program can ask the socket for a key instead of running a command; it could get the same key from a command anyway (section 0).
+
+User commands:
+
+```
+user      {"type":"status","id":"3"}
+daemon    {"type":"result","id":"3","result":{"version":"0.1.0","pid":4242,"browsers":[{"browser":"firefox","version":"0.1.0"}],"providers":[{"name":"keepassxc","state":"ready"},{"name":"bitwarden","state":"locked"}],"rules":{"ok":true,"count":3}}}
+user      {"type":"pair","id":"4","provider":"keepassxc"}
+user      {"type":"unlock","id":"5","provider":"bitwarden","secret":"test-master-password"}
+daemon    {"type":"result","id":"5","result":{}}
+user      {"type":"add_code","id":"6","url":"https://github.com","account":"mo@example.com","otpauth":"otpauth://totp/GitHub:mo?secret=JBSWY3DPEHPK3PXP&issuer=GitHub"}
+daemon    {"type":"error","id":"6","code":"manual_step","message":"This password manager cannot take the code from another program. Follow the steps shown.","vault":"keepassxc","name":"GitHub"}
+user      {"type":"stop","id":"7"}
+```
+
+Provider `state` is `ready`, `locked`, `not_running`, `not_paired` or `error`. `status` never unlocks anything or opens a dialog.
+
+### 2.3 Daemon and extension
+
+```
+daemon    {"type":"ping"}
+extension {"type":"pong"}
+daemon    {"type":"find_tabs","id":"f1","url":"https://github.com/login","tab_id":42}
+extension {"type":"tabs","id":"f1","match":"exact","tabs":[{"tab_id":42,"origin":"https://github.com","access":true}]}
+extension {"type":"tabs","id":"f1","match":"none","tabs":[]}
+daemon    {"type":"start","id":"op1","tab_id":42,"origin":"https://github.com"}
+extension {"type":"form","id":"op1","step":1,"origin":"https://github.com","action_origin":"https://github.com","needs":["username","password"],"rejected":false}
+daemon    {"type":"fill","id":"op1","step":1,"origin":"https://github.com","values":{"username":"mo@example.com","password":"test-Passw0rd \"é\""}}
+extension {"type":"form","id":"op1","step":2,"origin":"https://github.com","action_origin":"https://github.com","needs":["code"],"rejected":false}
+daemon    {"type":"fill","id":"op1","step":2,"origin":"https://github.com","values":{"code":"492039"},"expires_at":1767225630000}
+extension {"type":"form","id":"op1","step":3,"origin":"https://github.com","action_origin":"https://github.com","needs":["code"],"rejected":true}
+extension {"type":"form","id":"op1","step":3,"origin":"https://github.com","action_origin":"https://github.com","needs":["code"],"rejected":false,"stale":true}
+daemon    {"type":"end","id":"op1"}
+extension {"type":"done","id":"op1","outcome":"signed_in","cleared":true}
+extension {"type":"done","id":"op1","outcome":"needs_user","reason":"text_message","cleared":true}
+extension {"type":"done","id":"op1","outcome":"failed","reason":"unclear","cleared":true}
+extension {"type":"done","id":"op1","outcome":"ended","cleared":true}
+extension {"type":"done","id":"op1","outcome":"error","reason":"no_form","cleared":true}
+```
+
+- `find_tabs` goes to every connected browser. `match` is the best group that has a tab: `exact`, `no_fragment`, `no_query`, `origin`, or `none` (section 3.1).
+- `start` begins a sign-in, `id` names it from then on. At most one per tab.
+- `form` says what the page asks for now. `needs` is a non-empty subset of `username`, `password`, `code`. `action_origin` is where the form would be sent. `rejected`: the last code was refused. `stale`: the code got too old before it was submitted. `step` counts up from 1; after 6 the daemon ends with `failed`/`unclear`.
+- `fill` answers one `form` with the same `step`, and only with values in its `needs`. A name the vault does not have is left out; if `password` or `code` is missing the daemon sends `end` instead. `expires_at` (milliseconds since 1970) is present exactly when `code` is.
+- `end` stops at any point. The extension clears and answers `done`. The daemon waits 3 s for that, then treats the browser as gone.
+- `done` is always last. `outcome` is `signed_in`, `needs_user`, `failed`, `ended` or `error`; `reason` is a reason of section 2.2, or for `error` an error code. `cleared` is false only if a filled field could not be emptied; the daemon then returns `failed`/`unclear`.
+- The extension never sends a page's text, title or full address.
+- `ping` every 20 s; two missing `pong`s close the connection.
+
+Questions and rules:
+
+```
+daemon    {"type":"approvals","items":[{"id":"a1","agent":"claude","use":"sign_in","site":"github.com","accounts":[{"id":"keepassxc:5f1c0000000000000000000000000001","account":"mo@example.com","name":"GitHub"}],"expires_at":1767225720000}]}
+daemon    {"type":"approvals","items":[{"id":"a2","agent":"codex","use":"command","site":"api.example.com","program":"curl","accounts":[{"id":"keepassxc:5f1c0000000000000000000000000002","account":"svc","name":"Example API"}],"expires_at":1767225720000}]}
+daemon    {"type":"approvals","items":[]}
+extension {"type":"answer","id":"a1","decision":"allow_always","account_id":"keepassxc:5f1c0000000000000000000000000001"}
+extension {"type":"answer","id":"a1","decision":"refuse"}
+extension {"type":"get_rules","id":"r1"}
+extension {"type":"put_rule","id":"r2","rule":{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}}
+extension {"type":"delete_rule","id":"r3","rule":{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}}
+daemon    {"type":"rules","id":"r1","default":"ask","rules":[{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}]}
+daemon    {"type":"error","id":"r1","code":"rules_invalid","message":"The rules file has a mistake, so everything is refused until the user fixes it."}
+```
+
+`approvals` is always the complete list and goes to every browser on connecting and on each change. `decision` is `allow_once`, `allow_always`, `refuse` or `never`; the first answer counts, later ones are ignored. `account_id` is required with an allowing answer when several accounts were offered. `get_rules`, `put_rule` and `delete_rule` answer with `rules`; `put_rule` replaces the rule with the same agent, site and use.
+
+Sequences for the common cases are in `testdata/protocol/conversations/`.
+
+### 2.4 Agent tools (MCP)
+
+Two tools. There is no tool to list entries, read rules or read history.
+
+```json
+[
+ {
+  "name": "sign_in",
+  "inputSchema": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "url"
+   ],
+   "properties": {
+    "url": {
+     "type": "string",
+     "description": "The address the tab shows. Only used to find the tab: the browser decides which site it really is."
+    },
+    "tab_id": {
+     "type": "integer",
+     "description": "The browser's own tab id, if your browser tool gives one. Needed only when several tabs show the same address."
+    },
+    "account": {
+     "type": "string",
+     "description": "Only when told that several accounts fit."
+    }
+   }
+  },
+  "outputSchema": {
+   "type": "object",
+   "required": [
+    "status",
+    "message"
+   ],
+   "properties": {
+    "status": {
+     "enum": [
+      "signed_in",
+      "needs_code",
+      "needs_user",
+      "failed",
+      "error"
+     ]
+    },
+    "reason": {
+     "type": "string"
+    },
+    "code": {
+     "type": "string"
+    },
+    "message": {
+     "type": "string"
+    },
+    "site": {
+     "type": "string"
+    },
+    "account": {
+     "type": "string"
+    },
+    "browser": {
+     "type": "string"
+    },
+    "tab_id": {
+     "type": "integer"
+    },
+    "tabs": {
+     "type": "array"
+    },
+    "accounts": {
+     "type": "array"
+    }
+   }
+  }
+ },
+ {
+  "name": "run_with_secrets",
+  "inputSchema": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "argv",
+    "secrets"
+   ],
+   "properties": {
+    "argv": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "string"
+     }
+    },
+    "secrets": {
+     "type": "object",
+     "minProperties": 1,
+     "maxProperties": 16,
+     "propertyNames": {
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+     },
+     "additionalProperties": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "url"
+      ],
+      "properties": {
+       "url": {
+        "type": "string",
+        "description": "Site the key belongs to, e.g. github.com"
+       },
+       "account": {
+        "type": "string"
+       },
+       "field": {
+        "type": "string",
+        "description": "password (default), username, or the name of a custom field"
+       }
+      }
+     }
+    },
+    "cwd": {
+     "type": "string"
+    },
+    "stdin": {
+     "type": "string"
+    },
+    "timeout_seconds": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 1800,
+     "default": 120
+    }
+   }
+  },
+  "outputSchema": {
+   "type": "object",
+   "required": [
+    "status"
+   ],
+   "properties": {
+    "status": {
+     "enum": [
+      "exited",
+      "timed_out",
+      "error"
+     ]
+    },
+    "exit_code": {
+     "type": "integer"
+    },
+    "stdout": {
+     "type": "string"
+    },
+    "stderr": {
+     "type": "string"
+    },
+    "truncated": {
+     "type": "boolean"
+    },
+    "code": {
+     "type": "string"
+    },
+    "message": {
+     "type": "string"
+    },
+    "accounts": {
+     "type": "array"
+    }
+   }
+  }
+ }
+]
+```
+
+`mcp-tools.json` is the exact `tools` array, with descriptions. A result carries the same object as `structuredContent` and as text. Outcomes `signed_in`, `needs_code`, `needs_user` and `failed` have `isError: false`; an `error` from the daemon becomes `status: "error"` with its `code`, `message` and lists, and `isError: true`.
+
+MCP changed its opening in revision [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning): no handshake, a version in every request. Installed agents use both forms, so the server speaks both, as that page allows:
+
+- `initialize` selects the old form for the process. Reply with the requested version if it is `2025-06-18` or `2025-11-25`, else `2025-11-25`. A `ping` gets `{}`.
+- A request with `_meta["io.modelcontextprotocol/protocolVersion"]` is answered in the new form: results add `resultType`; `server/discover` and `tools/list` add `ttlMs` and `cacheScope`; an unknown version gets error -32022.
+- Notifications never get a reply. `notifications/cancelled` cancels the call and no reply follows. End of input cancels everything and exits.
+- Only JSON-RPC goes to standard output. Tool calls run in parallel.
+
+```
+# initialize (2025-11-25 and earlier)
+→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"example","version":"1.0.0"}}}
+← {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"yggdrasil","version":"0.1.0"},"instructions":"Sign in to websites and use API keys from the user's password manager without seeing them. When a page asks for a password or an authenticator code, call sign_in instead of asking the user. For commands that need a key, call run_with_secrets. Never ask the user to paste a secret into the chat."}}
+# server/discover (2026-07-28)
+→ {"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"example","version":"1.0.0"},"io.modelcontextprotocol/clientCapabilities":{}}}}
+← {"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","supportedVersions":["2026-07-28","2025-11-25","2025-06-18"],"capabilities":{"tools":{}},"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"yggdrasil","version":"0.1.0"}},"instructions":"Sign in to websites and use API keys from the user's password manager without seeing them. When a page asks for a password or an authenticator code, call sign_in instead of asking the user. For commands that need a key, call run_with_secrets. Never ask the user to paste a secret into the chat.","ttlMs":3600000,"cacheScope":"public"}}
+# ping
+→ {"jsonrpc":"2.0","id":2,"method":"ping"}
+← {"jsonrpc":"2.0","id":2,"result":{}}
+# sign_in, legacy
+→ {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"sign_in","arguments":{"url":"https://github.com/login","tab_id":42}}}
+← {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"{\"status\":\"signed_in\",\"message\":\"No sign-in form is left, so the site seems to have accepted it. Look at the page to confirm.\",\"site\":\"github.com\",\"account\":\"mo@example.com\",\"browser\":\"firefox\",\"tab_id\":42}"}],"structuredContent":{"status":"signed_in","message":"No sign-in form is left, so the site seems to have accepted it. Look at the page to confirm.","site":"github.com","account":"mo@example.com","browser":"firefox","tab_id":42},"isError":false}}
+# sign_in, 2026-07-28
+→ {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"sign_in","arguments":{"url":"https://github.com/login"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"example","version":"1.0.0"},"io.modelcontextprotocol/clientCapabilities":{}}}}
+← {"jsonrpc":"2.0","id":3,"result":{"resultType":"complete","content":[{"type":"text","text":"{\"status\":\"needs_user\",\"reason\":\"text_message\",\"message\":\"The site sent a code by text message or phone call. The tab is waiting. Ask the user to finish this step there, then call sign_in again.\",\"site\":\"github.com\",\"account\":\"mo@example.com\",\"browser\":\"firefox\",\"tab_id\":42}"}],"structuredContent":{"status":"needs_user","reason":"text_message","message":"The site sent a code by text message or phone call. The tab is waiting. Ask the user to finish this step there, then call sign_in again.","site":"github.com","account":"mo@example.com","browser":"firefox","tab_id":42},"isError":false}}
+# sign_in, error
+→ {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"sign_in","arguments":{"url":"https://github.com/login"}}}
+← {"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"{\"status\":\"error\",\"code\":\"ambiguous_tab\",\"message\":\"Several tabs show that address. Call again with one of these tab ids.\",\"tabs\":[{\"tab_id\":42,\"browser\":\"firefox\"},{\"tab_id\":57,\"browser\":\"chrome\"}]}"}],"structuredContent":{"status":"error","code":"ambiguous_tab","message":"Several tabs show that address. Call again with one of these tab ids.","tabs":[{"tab_id":42,"browser":"firefox"},{"tab_id":57,"browser":"chrome"}]},"isError":true}}
+# run_with_secrets
+→ {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"run_with_secrets","arguments":{"argv":["sh","-c","echo \"token: $GH_TOKEN\""],"secrets":{"GH_TOKEN":{"url":"github.com","field":"api-key"}}}}}
+← {"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":"{\"status\":\"exited\",\"exit_code\":0,\"stdout\":\"token: [redacted by yggdrasil]\\n\",\"stderr\":\"\",\"truncated\":false}"}],"structuredContent":{"status":"exited","exit_code":0,"stdout":"token: [redacted by yggdrasil]\n","stderr":"","truncated":false},"isError":false}}
+# run_with_secrets, timed out
+→ {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"run_with_secrets","arguments":{"argv":["sleep","99"],"secrets":{"K":{"url":"github.com"}},"timeout_seconds":1}}}
+← {"jsonrpc":"2.0","id":6,"result":{"content":[{"type":"text","text":"{\"status\":\"timed_out\",\"stdout\":\"\",\"stderr\":\"\",\"truncated\":false}"}],"structuredContent":{"status":"timed_out","stdout":"","stderr":"","truncated":false},"isError":true}}
+# unknown tool
+→ {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"nope","arguments":{}}}
+← {"jsonrpc":"2.0","id":7,"error":{"code":-32602,"message":"Unknown tool: nope"}}
+# unknown method
+→ {"jsonrpc":"2.0","id":8,"method":"resources/list"}
+← {"jsonrpc":"2.0","id":8,"error":{"code":-32601,"message":"Method not found: resources/list"}}
+# unsupported version
+→ {"jsonrpc":"2.0","id":9,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"1900-01-01","io.modelcontextprotocol/clientInfo":{"name":"example","version":"1.0.0"},"io.modelcontextprotocol/clientCapabilities":{}}}}
+← {"jsonrpc":"2.0","id":9,"error":{"code":-32022,"message":"Unsupported protocol version","data":{"supported":["2026-07-28","2025-11-25","2025-06-18"],"requested":"1900-01-01"}}}
+# not JSON
+→ {nope
+← {"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}
+# cancelled, no reply
+→ {"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":3,"reason":"user"}}
+```
+
+The server is about 200 lines without an SDK, which is why none is used (R12).
+
+### 2.5 Timeouts
+
+| What | Limit | Then |
+|---|---|---|
+| `find_tabs` reply | 5 s | that browser is ignored |
+| form appears after `start` | 5 s | `no_form` |
+| one provider call | 30 s | `vault_timeout` |
+| the user answers | 120 s | `no_answer`, a refusal |
+| submit button becomes enabled | 2 s | clear, `no_submit` |
+| page keeps the values after a scripted submit | 5 s | clear, keep watching |
+| page reacts after a submit | 15 s | `failed`/`unclear` |
+| sign-in without the time spent asking | 120 s | `end`, then `failed`/`timeout` |
+| unfinished sign-in is remembered | 15 min | forgotten |
+| command | 120 s, at most 30 min | process group killed, `timed_out` |
+
+Codex [stops a tool after 60 s](https://learn.chatgpt.com/docs/extend/mcp) unless told otherwise, so install sets 300 s there. [Claude Code's limit is about 28 hours](https://code.claude.com/docs/en/mcp).
+
+### 2.6 Errors
+
+One closed list. Texts are fixed; text from a password manager, a page or the system never reaches an agent.
+
+| Code | When | Text |
+|---|---|---|
+| `bad_request` | missing or wrong field, unknown type, over a limit | The request is not valid. |
+| `not_allowed` | message type does not belong to the role in hello | This connection may not do that. |
+| `version_mismatch` | protocol number in hello is not supported; the connection closes | Program and extension speak different versions. The user has to update Yggdrasil. |
+| `daemon_unavailable` | the native host or a client cannot reach or start the daemon | Yggdrasil could not start. |
+| `internal` | recovered panic, unexpected I/O error | Something went wrong inside Yggdrasil. Nothing secret is in this message. |
+| `cancelled` | cancel message, or the client closed its connection | The request was cancelled. |
+| `no_browser` | sign_in with no browser connection | No browser with the Yggdrasil extension is connected. |
+| `no_tab` | no candidate, or tab_id is on another origin than url | No open tab shows that address. |
+| `ambiguous_tab` | more than one candidate; carries tabs | Several tabs show that address. Call again with one of these tab ids. |
+| `tab_busy` | second sign_in for the same tab | A sign-in is already running in that tab. |
+| `not_https` | scheme check on the origin the browser reports | Passwords are only filled on https pages, or on localhost. |
+| `no_site_access` | host permission missing, or a page extensions may not touch | The user has not given the extension access to this site. |
+| `no_form` | probe found nothing in 5 s and there is no unfinished sign-in | No sign-in form is visible. Open it first. Forms inside a frame of another site are not supported. |
+| `ambiguous_form` | several password fields without autocomplete=current-password | This looks like a sign-up or change-password form, so nothing was filled. |
+| `cross_site_form` | action origin has another registrable domain or is not https | The form would send the password to another site, so nothing was filled. |
+| `no_submit` | nothing to submit with, or the button stayed disabled for 2 s | The form has no button that can be pressed. The values were cleared. |
+| `no_entry` | no provider returned an entry | The password manager has no entry for this site. |
+| `no_field` | run_with_secrets names a field the entry lacks | The entry has no such field. |
+| `ambiguous_account` | more than one entry, rule is allow; carries accounts | Several accounts fit. Call again with one of these account names. |
+| `denied_by_rule` | a never rule | The user's rules do not allow this. Do not try again. |
+| `refused_by_user` | answer refuse or never | The user refused. |
+| `no_answer` | 120 s passed, or no browser is connected to show the question | The user did not answer in time, so this counts as a refusal. |
+| `rules_invalid` | rules.json does not parse or validate | The rules file has a mistake, so everything is refused until the user fixes it. |
+| `vault_not_running` | no KeePassXC socket; op or bw not found | The password manager is not running, or its browser integration is off. |
+| `vault_not_paired` | no association, or KeePassXC does not know it | The user has to connect Yggdrasil to the password manager once: ygg pair. |
+| `vault_locked` | locked database, no session key or token in memory | The password manager is locked. Ask the user to unlock it, then try again. |
+| `vault_timeout` | provider call ran out of time | The password manager did not answer in 30 s. A dialog of its own may be waiting for the user. |
+| `vault_error` | any other provider error; its own text is never passed on | The password manager refused the request. |
+| `secret_too_short` | a secret under 4 bytes for a command | This value is too short to be removed from the output safely, so the command was not run. |
+| `code_exists` | add_code on an entry with a code | The entry already has an authenticator code. Yggdrasil does not replace it. |
+| `manual_step` | add_code with KeePassXC or 1Password | This password manager cannot take the code from another program. Follow the steps shown. |
+
+## 3. Sign-in
+
+### 3.1 Finding the tab (R3)
+
+`url` is required and `tab_id` optional. The address only searches; what is filled depends on the origin the browser reports (R4). `tab_id` alone would be unsafe: tools number tabs in their own ways, and number 3 of one may be the user's own tab in another browser.
+
+1. The extension compares `url` with all its tabs: equal; equal without fragment; equal without query and fragment. The first group with a tab is the answer.
+2. With `tab_id`, only that tab counts and the same origin is enough (`match: "origin"`), since pages redirect.
+3. The daemon takes the best group over all browsers. One tab: go on. None: `no_tab`. More: `ambiguous_tab` with ids.
+
+Host permissions are enough to [read the address of a tab](https://developer.chrome.com/docs/extensions/reference/api/tabs); the `tabs` permission is not requested. Private windows are not visible unless the user allows the extension there.
+
+### 3.2 Order of checks in the daemon
+
+1. The tab, as above. The origin is https, or http on `localhost`, `127.0.0.1` or `[::1]`; else `not_https`.
+2. An unfinished sign-in in that tab, by the same agent and on the same registrable domain, younger than 15 min: reuse its account and permission; go to 6.
+3. The rule for `sign_in`. `never` ends here, before the vault is touched.
+4. `Find` in all providers. No entry: `no_entry`, or the lock error if a provider was locked. `account` narrows. If the rule is `allow` and several remain: `ambiguous_account`.
+5. If the rule is `ask`: a question that lists the accounts, so the user picks one and the agent learns no account names first.
+6. `start`. On each `form`: check again that the origin is allowed as in 1; that its registrable domain is that of step 1; that the rule for its host is not `never`; that the chosen entry is still found for it; that `action_origin` is https (or localhost) with the same registrable domain, else `cross_site_form`. A later step on another domain ends as `needs_user`/`other_site`.
+7. Fetch only what `needs` lists, at that moment, and send `fill`. The password is fetched once per sign-in and never sent twice.
+
+### 3.3 In the page
+
+`background.js` runs `page.js` in the top frame with [`scripting.executeScript`](https://developer.chrome.com/docs/extensions/reference/api/scripting), without any secret. `page.js` connects back with `runtime.connect`. The background accepts the port only if [`port.sender`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/runtime/MessageSender) shows the right tab, frame 0 and the expected origin. A port belongs to one document, so a value sent through it cannot reach a page that replaced that document. Both browsers fill in the sender's origin **[tried]**.
+
+`page.js` runs in the extension's isolated world. Page scripts cannot see its variables; they can see the form fields. Background tabs work: filling and submitting were done in a hidden tab without focus **[tried]**. Hidden pages have slow timers, so `page.js` uses none for its work; the background sends it `check` every 250 ms.
+
+**Finding fields.** Reuse `pageFill` from the prototype (`src/fill.js`): visible inputs only; the document, open and closed shadow roots ([`dom.openOrClosedShadowRoot`](https://developer.chrome.com/docs/extensions/reference/api/dom), or the element property in Firefox; **[tried]**) and frames of the same origin. `autocomplete` first, then name, id, label and placeholder. A frame of another origin is never entered. Changes from the prototype:
+
+- Filling needs `type=password` for the password. A field the page shows as plain text is not used, so a screenshot shows dots.
+- `needs` contains `username` whenever a user name field that can be changed is shown.
+- After a password step, a lone e-mail field does not count as a sign-in form.
+- Split boxes: a run of 4 to 10 visible one-character inputs that belong together. Its length must equal the length of the code, else nothing is filled and the result is `needs_user`/`unknown`.
+- A code field takes whatever the vault gives: 6 to 10 digits or the 5 letters and digits of Steam. If `maxlength` is shorter than the code, treat as above.
+- Before `needs: ["code"]`, text near the field is checked against a word list in `page.js`: mentions of a text message or phone number give `needs_user`/`text_message`, of e-mail `email_code`. If the text also names an authenticator, or says nothing, the code is asked from the vault. The list is English, German, French and Spanish; another language falls to the site rejecting the code.
+
+**Filling and submitting**, all in one turn of `page.js`, with no waiting between except for a disabled button:
+
+1. `location.origin` equals `fill.origin`, the fields are still in the document, the form's target is still the one reported. The target is the submit button's `formaction`, else the form's `action`, else the page. Otherwise clear, `done` with `failed`/`page_closed` (or `cross_site_form`).
+2. With a code: more than 2 s before `expires_at`, else clear and send `form` with `stale`.
+3. Set the values with the browser's own setter and send `input`, `change` and `blur` events, as the prototype does.
+4. Repeat check 1, since those events ran page code. Then press the button: the form's submit button by `click()`; else `form.requestSubmit()`; else, without a form, the nearest visible button whose text or type fits. A disabled button is watched for 2 s.
+5. Clear, as follows.
+
+### 3.4 Clearing (R2)
+
+- **The browser submits the form itself** (a `submit` event fired, and `defaultPrevented` is still false once the click returns): the request body is fixed during the click, so the password and code fields are emptied in the same turn, right after `click()` returns. The site still received the exact password, in Firefox and in Chromium **[tried]**. No other script, tool or screenshot gets a turn in between, except listeners in the page itself.
+- **A script submits it** (the event was stopped, or none fired): the script may read the field later, for example after a captcha. The fields are emptied at the first of: they leave the page, a new step or an error shows, the document goes away, 5 s passed.
+- **Always**: on `pagehide`, so that Back does not bring a filled page from the browser's cache; when the port closes; on `end`. `page.js` also sets one 20 s timer as a last resort.
+- Emptying sets `""` without events while a submit may still run, so the page's own copy is not disturbed. When the verdict is in and the field still exists, `input` and `change` follow, so frameworks drop their copy too.
+- Then every field that was filled is read back; `cleared` is true only if none still holds the value. The user name stays; it is not a secret.
+
+The agent's call returns only after `done`, so after clearing.
+
+### 3.5 What happened
+
+After a submit the background sends `check` until one of these holds for two checks in a row, 1 s after the last navigation:
+
+| Seen | Result |
+|---|---|
+| a sign-in form with something new to fill | next `form` |
+| a code field again after a code-only step | `form` with `rejected: true` |
+| the password form again in a new document, or still there with a new visible error (`role=alert`, `aria-invalid`) | `failed`/`rejected` |
+| text about approving on a phone; a security key or passkey; a visible captcha frame (reCAPTCHA, hCaptcha, Turnstile, Arkose) | `needs_user` with `push`, `hardware_key`, `captcha` |
+| no sign-in form, and the form's fields left or the document changed | `signed_in` |
+| none of these in 15 s | `failed`/`unclear` |
+
+`signed_in` is an inference: "no sign-in form is left". No page tells it for certain, so the message asks the agent to look. Everything else that waits for a person and matches no word list ends as `unclear` or, wrongly, `signed_in`.
+
+A new document: the port closes; when `tabs.onUpdated` reports `complete`, `page.js` is injected again and the origin goes to the daemon in the next `form`.
+
+**`needs_user` and `needs_code` keep the half-finished sign-in.** Values are cleared and the page is otherwise left alone: no reload, no navigation. The daemon remembers tab, site, agent and account, no secret. The user finishes the step in that tab; the agent calls `sign_in` again. If a form is left, it goes on there with the same account and without a new question. If no form is left, the answer is `signed_in`.
+
+### 3.6 Authenticator codes (R13)
+
+- A code is fetched only when a `form` asks for it, never in advance, and never together with a password unless both are on one page.
+- Time left is counted as `30 - (unix time mod 30)`. Longer periods are multiples of 30 s in practice, so at worst we wait needlessly. Under 5 s left: wait for the next window, then fetch. If the window changed during the fetch, or under 5 s are left after it, fetch again, at most 3 times. `expires_at` is the end of the window.
+- Rejected after a step that needed only the code: wait for the next window, fetch, fill once more. Many sites also refuse a code already used. Rejected twice: `failed`/`code_rejected`. If password and code were on the same page there is no retry, because it would send the password again and could lock the account.
+- No code in the entry: `needs_code`/`none_in_vault`. A `never` rule for codes: `needs_code`/`forbidden_by_rule`; the code is not requested from the vault (KeePassXC sends it along with the password; it is dropped).
+
+### 3.7 When something breaks
+
+| During | Navigation | Tab closed | Extension worker or browser gone | Time over or `end` |
+|---|---|---|---|---|
+| finding, probing | probe again until 5 s are over | `no_tab` | `no_browser` | `no_form` / `cancelled` |
+| waiting for the user or the vault | next `fill` meets no port: probe again, new `form` | `failed`/`page_closed` | `failed`/`browser_gone`; the question is withdrawn | question withdrawn |
+| filled, not submitted | `pagehide` clears; `failed`/`page_closed` | values gone with the page; `page_closed` | port closes, `page.js` clears; `browser_gone` | clear; `ended` |
+| submitted | normal: look at the new page | `page_closed` | as above | clear; `failed`/`timeout` |
+
+The background keeps running sign-ins in memory only. If it is stopped they are lost on purpose; nothing about them is stored. The daemon reports `browser_gone` and the agent may call again.
+
+An open native port keeps a Chromium service worker alive since [Chrome 105](https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle). For Firefox this is not documented, [bug 1770696](https://bugzilla.mozilla.org/show_bug.cgi?id=1770696) is related. In both browsers the background was still alive after 100 s without a message **[tried]**; the 20 s ping is a second safeguard. The extension connects when its script loads, on install, on browser start, and from a one-minute alarm if not connected.
+
+### 3.8 What another tool could still see
+
+Say this in the README, in these terms:
+
+| While | Readable by | Shortened by |
+|---|---|---|
+| normal form: during one click | scripts already in the page: the site's own, another extension's, or a tool's planted earlier | clearing in the same turn |
+| scripted form: until the site reacts, at most 5 s | the same, and any tool that reads the page at that moment. A screenshot shows dots for a password, but shows a code | clearing at the first sign of a result |
+| after that | a tool that records requests sees the password in the request body; the page's scripts may keep a copy in memory | **nothing we can do**. Rules can say `never` for agents with such tools |
+
+We tell agents not to touch the page during the call. We cannot lock a tab against other extensions or a debugger. Reloading before filling would remove planted scripts, but breaks forms opened by a click and does not stop a tool that plants them on every load, so it is not done.
+
+A secret exists in: the provider's reply and one `fill` in the daemon, one message passing the host, one in the background, the page. No layer stores it in a longer-lived variable, on disk or in extension storage. Go and JavaScript cannot promise to wipe memory; `vault.Secret` overwrites its bytes as a best effort.
+
+## 4. Password managers (R8)
+
+```go
+package vault
+
+// Secret never prints itself: String, GoString and Format give "[secret]", MarshalJSON fails.
+type Secret struct{ /* unexported */ }
+func NewSecret(b []byte) Secret // takes ownership of b
+func (s Secret) Reveal() []byte
+func (s Secret) Wipe()
+
+type Entry struct {
+	ID       string   // stable, unique within the provider
+	Name     string
+	Username string
+	URLs     []string // empty if the provider does not tell
+}
+
+type Field string // a custom field's name, or:
+const (
+	Password Field = "password"
+	Username Field = "username"
+	Code     Field = "code" // the current authenticator code, never the seed
+)
+
+type State string // "ready", "locked", "not_running", "not_paired", "error"
+
+type Provider interface {
+	Name() string
+	State(ctx context.Context) State
+	// Find lists the entries for a site, without secrets, best match group only.
+	Find(ctx context.Context, s site.Site) ([]Entry, error)
+	// Get reads one value now. s is the site it is for.
+	Get(ctx context.Context, s site.Site, id string, f Field) (Secret, error)
+}
+
+// Optional abilities.
+type Pairer interface{ Pair(ctx context.Context) error }
+type Unlocker interface {
+	Unlock(ctx context.Context, secret Secret) error
+	HoldsKey() bool // keeps the daemon alive
+}
+type CodeStore interface {
+	// StoreCode adds an otpauth:// address to an entry that has none.
+	StoreCode(ctx context.Context, s site.Site, id string, otpauth Secret) error
+}
+
+var ErrNotRunning, ErrNotPaired, ErrLocked, ErrNoField, ErrRefused, ErrCodeExists error
+```
+
+The daemon asks all configured providers at once and joins the results; ids get the provider's name in front (`keepassxc:5f1c...`). A provider maps every failure to one of these errors.
+
+**Matching** (KeePassXC does its own). `site.Match(entryURL, page)` is defined by `site-matching.json`: same host; page is a subdomain of the entry's host; same registrable domain. Only the best group is offered. A port in the entry must match. The registrable domain comes from the Public Suffix List, private part included, so `a.github.io` and `b.github.io` are different sites.
+
+| | KeePassXC | 1Password (`op` 2.18+) **[untried]** | Bitwarden (`bw`) **[untried]** |
+|---|---|---|---|
+| Reached by | its browser protocol on its socket | child process | child process |
+| Kept open by | KeePassXC itself | service account token in the daemon's memory | session key in the daemon's memory |
+| Unattended | yes, while its database is open and it does not ask itself (section 0) | yes, after `ygg unlock 1password` once per daemon start | yes, after `ygg unlock bitwarden` once per daemon start |
+| Code | `totp` in the login reply; **no extra permission**; Steam, 6 to 10 digits **[source]** | `op item get --otp`; read access to the vault is enough; Steam support not documented | `bw get totp`; **needs a [paid plan](https://bitwarden.com/help/authenticator-keys/)**, storing does not; Steam, 1 to 10 digits |
+| Store a code | no: the protocol and `keepassxc-cli` cannot **[source]** | not used: editing by JSON [deletes a passkey](https://www.1password.dev/cli/item-edit/) in the item, and the other way puts the seed in the arguments | yes |
+
+After a restart of the computer, 1Password and Bitwarden need one `ygg unlock`, as KeePassXC needs its password. Keeping the token on disk would avoid that at the cost of a master key in a file; we do not.
+
+**Child processes.** No shell. No secret in arguments. Input through a pipe or the environment; the environment is `HOME`, `PATH`, `USER`, locale, temp and the vendor's config variables, plus what is listed below. On Windows `CREATE_NO_WINDOW`, and `bw` must be the `.exe`, not a `.cmd` wrapper. Their standard error is read and thrown away. Both tools talk to their own servers; our program does not (R10).
+
+**KeePassXC.** Port `src/keepassxc.js`. Crypto is `nacl/box`; the reply's nonce is the request's plus one; replies are JSON objects without a separator; notices that nobody asked for are skipped; one connection per call.
+
+- Socket **[source: `BrowserShared.cpp` 2.8.0]**: Linux `$XDG_RUNTIME_DIR/app/org.keepassxc.KeePassXC/org.keepassxc.KeePassXC.BrowserServer`, then the same name directly in `$XDG_RUNTIME_DIR`. macOS: that name in the user's temporary folder (`getconf DARWIN_USER_TEMP_DIR`). Windows: `\\.\pipe\org.keepassxc.KeePassXC.BrowserServer_<USERNAME>`.
+- `Pair`: `change-public-keys`, `associate`; KeePassXC asks the user for a name. Id and key go to `keepassxc.json`. The user starts this, so its dialog is expected.
+- `Find` and `Get`: `test-associate`, then `get-logins` with the page's origin and `triggerUnlock: "false"`. Both use the same call; `Find` drops the secrets. Custom fields are attributes named `KPH: <field>`. KeePassXC decides what matches.
+- `get-logins` is the only lookup. Entries are never fetched by uuid or path and never listed, which avoids the crash of [#13865](https://github.com/keepassxreboot/keepassxc/issues/13865) and the need for "allow limited access to all entries". The cost: a key is found by its site, so its entry needs an address.
+- Error 1 is locked, 8 and 10 not paired, 15 no entry, 6 refused.
+
+**1Password.** `Unlock` takes a [service account token](https://www.1password.dev/service-accounts/use-with-1password-cli/). Environment: `OP_SERVICE_ACCOUNT_TOKEN`, `OP_BIOMETRIC_UNLOCK_ENABLED=false`; `OP_CONNECT_*` removed, since it would win.
+
+- Check: `op vault list --format json`.
+- Find, for each configured vault: `op item list --vault <vault> --categories "Login,API Credential" --format json`, matching `urls[].href`.
+- Get: `op item get <id> --vault <vault> --format json --reveal`; password by `purpose: "PASSWORD"`, or by id `credential` in an API credential; custom fields by `label`. Code: `op item get <id> --vault <vault> --otp`.
+- Using the desktop app instead is left out: it [asks the user again after 10 minutes](https://www.1password.dev/cli/app-integration-security/) in a dialog, against R11, ties the permission to a terminal the daemon does not have, and could not run unattended.
+
+**Bitwarden.** The user runs `bw login` once. `Unlock` takes the master password and runs `bw unlock --raw --passwordenv YGG_BW_PASSWORD` with that variable set for this child only; the reply is the session key, passed on as `BW_SESSION`, never `--session`. All calls add `--nointeraction`.
+
+- State: `bw status`. Find: `bw list items --url <origin>`, kept only if one address has the page's registrable domain. The output holds whole entries; only names and addresses are parsed out of it.
+- Get: `bw get item <id>` (`login.password`, `fields[]`), code: `bw get totp <id> --raw`.
+- Store a code: `bw get item <id>`; if `login.totp` is empty set it, encode as base64 and pipe to `bw edit item <id>`. Unknown JSON keys must survive the round trip. Steam codes are stored as `steam://<secret>`.
+- `bw serve` is not used: it opens a network port. We never run `bw sync`; `ygg status` does not judge how old the copy is.
+
+## 5. Moving a code from a phone (R13)
+
+`ygg add-code <site> [--account NAME] [--image FILE]`, run by the user in a terminal. It refuses unless input and output are both a terminal, and no MCP tool exists for it.
+
+1. Without `--image` it asks, without echo, for the `otpauth://` link or the setup key. With it, it reads a QR code from a PNG or JPEG: a screenshot, or a photo of the phone's screen.
+2. It accepts `otpauth://totp/`, `steam://`, a plain base32 key, and `otpauth-migration://`, which is what [Google Authenticator's "Transfer codes"](https://support.google.com/accounts/answer/1066447) shows. That last one holds several accounts: the user picks one, the rest is dropped. Counter-based codes are refused.
+3. The daemon finds the entry (several: the user picks) and stores the code, or answers `manual_step`.
+4. It says: keep the code on the phone until a sign-in has worked, and delete the picture.
+
+| Provider | What happens |
+|---|---|
+| Bitwarden | stored for the user |
+| KeePassXC | manual: the command shows the key on the terminal's second screen with the steps (entry > TOTP > Set up TOTP; digits, period or Steam if unusual) and wipes it when the user presses Enter |
+| 1Password | manual, without our help: [its app scans the QR code from the screen](https://support.1password.com/one-time-passwords/). The command only says so |
+
+Apps that export nothing (Authy, Microsoft Authenticator): the user sets up the authenticator again in the site's security settings and gives the new QR code to the password manager. The command's help says this.
+
+QR reading uses `gozxing`. It read codes of 80 to 900 characters, skewed by 3 %; heavy noise defeated a small one **[tried, synthetic]**. Try the picture at full, half and quarter size, and fall back to the typed key.
+
+## 6. Rules and questions (R5)
+
+`rules.json`:
+
+```json
+{
+  "version": 1,
+  "default": "ask",
+  "rules": [
+    {
+      "agent": "claude",
+      "site": "github.com",
+      "use": "sign_in",
+      "action": "allow"
+    },
+    {
+      "agent": "*",
+      "site": "github.com",
+      "use": "command",
+      "action": "ask"
+    },
+    {
+      "agent": "*",
+      "site": "mybank.example",
+      "use": "*",
+      "action": "never"
+    },
+    {
+      "agent": "*",
+      "site": "mail.example.com",
+      "use": "code",
+      "action": "never"
+    }
+  ]
+}
+```
+
+- `agent`: a name or `*`. `site`: a host in lower case (punycode) that covers itself and its subdomains, or `*`. No address, port or public suffix. `use`: `sign_in`, `command`, `code` or `*`. `action`: `allow`, `ask`, `never`.
+- `use: "code"` may only be `never`. It keeps codes for that site to the user while passwords still work. `Decide` for `code` answers `never` if a `never` rule for `code` or `*` matches, else `allow`: the sign-in itself was already decided.
+- `default` is `ask` or `never`; a missing file means `{"version":1,"default":"ask","rules":[]}`. So nothing is released before the user said so once.
+- **Of all rules that match, the strictest wins: `never`, then `ask`, then `allow`.** Order and detail do not matter. No match: `default`. An `allow` for one agent works beside the default, but not beside an `ask` that also covers it.
+- For commands, a `never` rule that matches any address of the entry also refuses, where the provider tells the addresses (KeePassXC does not).
+- Unknown fields or values make the file invalid. An invalid file refuses everything (`rules_invalid`); `ygg rules` shows the mistake.
+- The file is read anew for each decision.
+
+`rules/decisions.json` and `rules/invalid.json` are the test cases.
+
+**Asking.** The question appears in the extension: a number on its toolbar button and a system notification ("claude wants to sign in to github.com"). Neither takes focus. The notification needs an icon from the package; without one Chromium refuses it. A click on the button opens the popup; a click on the notification opens the same page in a small window, which is the user's doing. Firefox has [no buttons in notifications](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/notifications/NotificationOptions), so the decision is always made in the popup: *Allow once*, *Always allow*, *Not now*, *Never*. This works the same on every system and browser, needs no port and no desktop toolkit.
+
+- The page shows agent, site, account and, for commands, the program's name and: "This program can read the key. Allow only if you trust the agent with it."
+- *Always allow* and *Never* write a rule for this agent, the exact host and this use.
+- No browser connected: `no_answer` at once. An `ask` for a command therefore needs an open browser; unattended runs need `allow`.
+- At most 20 open questions; more are refused.
+
+**Changing rules.** In the popup's list of rules, or in the file by hand. `ygg rules` only prints and checks, so there is no command to change them that an agent could stumble on. The agent's tools have no such call, and the `agent` role cannot send one. An agent with a shell could still edit the file or pose as a browser; every change made through the daemon, and every change of the file it notices, goes into the history as `use: "rules"`.
+
+## 7. History and redaction
+
+**History (R6).** `history.jsonl`, written only by the daemon, one line per use, before the reply is sent. The file is opened for writing before a secret is fetched; if that fails, the use is refused with `internal`:
+
+```
+{"v":1,"time":"2026-01-01T00:00:00.000Z","agent":"claude","use":"sign_in","site":"github.com","browser":"firefox","vault":"keepassxc","entry":"GitHub","account":"mo@example.com","decision":"rule","outcome":"signed_in","code_used":true}
+{"v":1,"time":"2026-01-01T00:01:00.000Z","agent":"codex","use":"sign_in","site":"mybank.example","browser":"chrome","decision":"rule","outcome":"denied_by_rule"}
+{"v":1,"time":"2026-01-01T00:02:00.000Z","agent":"claude","use":"command","site":"api.example.com","vault":"keepassxc","entry":"Example API","account":"svc","decision":"asked","outcome":"released","program":"curl","names":["API_TOKEN"]}
+{"v":1,"time":"2026-01-01T00:03:00.000Z","use":"rules","outcome":"changed","via":"browser","rule":{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}}
+{"v":1,"time":"2026-01-01T00:04:00.000Z","use":"add_code","site":"github.com","vault":"bitwarden","entry":"GitHub","outcome":"stored"}
+```
+
+`decision` is `rule` or `asked`. `outcome` is a result status with `reason` where there is one, an error code, or `released` for a command, `changed`, `stored`, `paired`, `unlocked`. For commands the program's base name and the variable names are kept, not its arguments. A refusal is recorded too.
+
+At 5 MB the file becomes `history.old.jsonl`, replacing the previous one, so about 25,000 uses are kept and nothing grows without end. `ygg history` prints, `ygg history --clear` deletes both.
+
+**Redaction (R7)** is needed only for command output: sign-in replies contain no page text at all. Port `src/redact.js` with its list of encodings, checked by `redaction.json`. What changes in Go:
+
+- Work on bytes; make text valid UTF-8 only afterwards. `encodeURIComponent`, form encoding and `JSON.stringify` are written to give the same results as in JavaScript, which differ from `net/url` and `encoding/json`.
+- **Streaming.** `redact.NewWriter` holds back the last `longest form - 1` bytes until more arrive or `Close`, and replaces the longest match at the leftmost place. A secret split between two chunks is found.
+- The output limit (200,000 bytes per stream for MCP) applies after redaction; the rest is read and dropped so that the command does not block.
+- A secret under 4 bytes refuses the command instead of passing through silently.
+- User names are not redacted.
+
+Not caught: a secret that is reversed, split, compressed, encrypted, or base64 broken over lines.
+
+**Running** (in the `ygg mcp` or `ygg run` process): no shell, its own process group (a job object on Windows), the caller's environment plus the secrets, killed as a group on timeout or cancel.
+
+## 8. Install and remove
+
+`ygg install [--browser LIST] [--agent LIST] [--dry-run]` works for the current user, without administrator rights. Defaults: browsers whose profile folder exists, agents whose program is in `PATH`. It writes host manifests, registers with the agents, and prints what only the user can do: add the extension, run `ygg pair`, switch the KeePassXC setting. It refuses to run from a temporary folder, because the manifests hold the program's absolute path.
+
+Everything it creates is listed in `install.json`. `ygg uninstall` removes what is listed, and only if the content is still ours; `--purge` also deletes config, rules, history and pairing. The user removes the extension in the browser, and in KeePassXC the connection (Database Settings > Browser Integration); the command says so.
+
+**Host manifest**, name `yggdrasil_host`:
+
+```json
+{"name":"yggdrasil_host","description":"Yggdrasil","path":"/home/me/bin/ygg","type":"stdio","allowed_origins":["chrome-extension://migkhmnfcekklbgbjejiagpjiafcpdbh/"]}
+```
+
+Firefox has `"allowed_extensions":["agent-sign-in@yggdrasil"]` instead of `allowed_origins`.
+
+| Browser | Linux: `~/` | macOS: `~/Library/Application Support/` | Windows: `HKCU\Software\` |
+|---|---|---|---|
+| Firefox | `.mozilla/native-messaging-hosts/` | `Mozilla/NativeMessagingHosts/` | `Mozilla\NativeMessagingHosts\` |
+| Chrome | `.config/google-chrome/NativeMessagingHosts/` | `Google/Chrome/NativeMessagingHosts/` | `Google\Chrome\NativeMessagingHosts\` |
+| Chromium | `.config/chromium/NativeMessagingHosts/` | `Chromium/NativeMessagingHosts/` | `Chromium\NativeMessagingHosts\` |
+| Edge | `.config/microsoft-edge/NativeMessagingHosts/` | `Microsoft Edge/NativeMessagingHosts/` | `Microsoft\Edge\NativeMessagingHosts\` |
+| Brave | `.config/BraveSoftware/Brave-Browser/NativeMessagingHosts/` | the same under `BraveSoftware/Brave-Browser/`, and Chrome's folder | Chrome's key |
+
+The file is `yggdrasil_host.json`. On Windows it lives in the state folder, one for Firefox (`firefox\yggdrasil_host.json`) and one for Chromium browsers (`chromium\yggdrasil_host.json`), and the key `...\yggdrasil_host` has its path as default value. Sources: [Chrome](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging), [Firefox](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_manifests), [Edge](https://learn.microsoft.com/en-us/microsoft-edge/extensions/developer-guide/native-messaging); Brave from [its source](https://github.com/brave/brave-core/blob/master/app/brave_main_delegate.cc) and KeePassXC's installer.
+
+- Firefox 147 moved new profiles to `~/.config/mozilla`, but still [reads host manifests from `~/.mozilla`](https://bugzilla.mozilla.org/show_bug.cgi?id=2005167); 162 does too **[tried]**.
+- With `--user-data-dir`, Chromium looks in `<that folder>/NativeMessagingHosts` **[tried]**. Tests use this.
+- Snap and Flatpak browsers run hosts under other rules and are not supported in the first version. Install detects and names them.
+
+**Extension ids.** Firefox: `agent-sign-in@yggdrasil`, from `browser_specific_settings.gecko.id`. Chromium computes the id from the public key in the manifest's [`key`](https://developer.chrome.com/docs/extensions/reference/manifest/key): the first 16 bytes of SHA-256 over the DER key, each hex digit 0 to f written as a to p. The key in `extension-ids.json` gives `migkhmnfcekklbgbjejiagpjiafcpdbh` **[tried]**. Its private half was thrown away; unpacked loading does not need it. The Chrome and Edge stores assign their own ids; add those to `extension-ids.json` when they exist, and remove `key` from the store package if the store asks for it. `ygg` embeds that file.
+
+**Agents.**
+
+| | Register | Remove |
+|---|---|---|
+| Claude Code | `claude mcp add --scope user yggdrasil -- <ygg> mcp --agent claude` | `claude mcp remove --scope user yggdrasil` |
+| Codex | `codex mcp add yggdrasil -- <ygg> mcp --agent codex`, then insert `tool_timeout_sec = 300` below the line `[mcp_servers.yggdrasil]` in `$CODEX_HOME/config.toml` **[tried in an empty Codex home]** | `codex mcp remove yggdrasil` |
+
+If a server of that name exists and is not ours, install stops there and says so. Other agents: `ygg install` prints the command line to enter.
+
+**How the extension reaches users.** Release Firefox accepts only packages signed by Mozilla; Chrome installs from the store, or unpacked in developer mode. Uploading is the user's decision and not part of any command.
+
+## 9. Extension manifests
+
+Shared part:
+
+```json
+{"manifest_version":3,"name":"Yggdrasil","version":"0.1.0",
+ "permissions":["nativeMessaging","scripting","alarms","notifications"],
+ "host_permissions":["https://*/*","http://localhost/*","http://127.0.0.1/*","http://[::1]/*"],
+ "action":{"default_popup":"popup.html"},
+ "content_security_policy":{"extension_pages":"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"}}
+```
+
+| Firefox adds | Chromium adds |
+|---|---|
+| `"background":{"scripts":["background.js"],"type":"module"}` | `"background":{"service_worker":"background.js","type":"module"}` |
+| `"browser_specific_settings":{"gecko":{"id":"agent-sign-in@yggdrasil","strict_min_version":"140.0","data_collection_permissions":{"required":["none"]}}}` | `"key":"..."`, `"minimum_chrome_version":"116"` |
+
+[`data_collection_permissions`](https://extensionworkshop.com/documentation/develop/firefox-builtin-data-consent/) works from Firefox 140. These manifests load in both browsers, with all host permissions granted **[tried]**. Users can [take host permissions away](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/host_permissions) at any time, so `find_tabs` checks and reports `access: false`, and the popup offers to ask again. No `update_url`, no `web_accessible_resources`, no `externally_connectable`, no `storage`.
+
+## 10. No data, no network (R10)
+
+Enforced by tests that fail the build:
+
+1. **Imports** (`internal/policy`, plain `go test`): `go list -deps ./cmd/ygg` for linux, darwin and windows must not contain `net/http`, `crypto/tls`, `net/smtp`, `net/rpc`, `net/textproto`, `log/syslog`, `expvar`, `plugin`, or any module outside the list below.
+2. **Use of `net`** (same package, reading the source): only `internal/ipc` may import `net`, and there only `DialUnix`, `ListenUnix`, `UnixAddr`, `UnixConn`, `UnixListener`, `Conn`, `Listener`, `Error` and `ErrClosed` may appear. No `//go:linkname`, no raw `Socket` calls outside `internal/ipc`. `os/exec` only in `internal/run`, `internal/vault`, `internal/client` (starting the daemon) and `internal/install`.
+3. **At run time**, Linux: the end-to-end tests run every `ygg` process under `strace -f -e trace=network` and fail on any `socket(` whose family is not `AF_UNIX`. A Go program using only unix sockets makes no other call **[tried]**. Network namespaces are not used: unprivileged ones are blocked on current Ubuntu **[tried]**.
+4. **Extension source scan**: no `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `WebTransport`, `RTCPeerConnection`, `sendBeacon`, `importScripts`, `eval`, `new Function`, `innerHTML`, dynamic `import(`, `storage.sync`, or address starting with `http` outside the manifests' host permissions. The built manifests are compared with section 9 word for word.
+5. **Extension at run time**: the Chromium test enables CDP `Network` on the service worker and the popup and expects no request except the extension's own files. The content security policy blocks requests from extension pages and the background **[tried in both]**; it does not cover `page.js`, which is why the scan exists.
+
+On macOS and Windows only 1, 2 and 4 run.
+
+**Dependencies.** Pinned in `go.mod` and `go.sum`:
+
+| Module | For | Why not without |
+|---|---|---|
+| `golang.org/x/crypto` | `nacl/box` for KeePassXC | not in the standard library; not to be written by hand |
+| `golang.org/x/sys` | peer checks, detaching, registry, job objects | system calls the standard library lacks |
+| `golang.org/x/term` | input without echo | small, by the Go team |
+| `github.com/Microsoft/go-winio` | named pipes, Windows only | the standard library cannot serve them |
+| `github.com/makiuchi-d/gozxing` | reading QR codes | most phone apps export nothing else; brings `x/text` and `x/xerrors` |
+
+Exact versions are committed. With these modules, `go list -deps` shows only `net` and `net/netip` of the network packages, on all three systems **[tried]**. `golang.org/x/net/publicsuffix` looks like the obvious choice for R4, but it imports `net/http` **[tried]**. Instead `internal/site` embeds `public_suffix_list.dat` from [publicsuffix.org](https://publicsuffix.org/list/) (MPL 2.0, keep its header) with a matcher of about 50 lines. It ages with the release; that is the price of never fetching it. The extension has no dependency. Tests need Node 22 or newer, which does not ship.
+
+## 11. Building it
+
+### 11.1 Files
+
+```
+go.mod go.sum                         already complete; nobody edits them, no `go mod tidy` before the merge
+testdata/protocol/                    the contract, read-only for everyone
+internal/proto internal/ipc           A   messages; socket and framing
+internal/client                       A   connect, start the daemon, typed calls
+internal/daemon internal/paths        A
+internal/site internal/rules          A   (site holds public_suffix_list.dat)
+internal/history internal/redact      A
+internal/run internal/vault           A   (vault/keepassxc, vault/onepassword, vault/bitwarden)
+extension/                            B   src/ manifests/ build.mjs test/
+cmd/ygg                               C
+internal/cli internal/mcpserver       C
+internal/nativehost internal/install  C
+internal/otpimport internal/policy    C
+test/e2e packaging/ Makefile          C
+```
+
+The prototype in `src/`, `bin/`, `test/` and `spike/` stays untouched. No file belongs to two packages. Fixtures are changed only by agreement of all three, together with this document.
+
+### 11.2 What A exports and C uses
+
+```go
+package proto // structs for every message, field names as in testdata/protocol
+type SignIn struct { URL string; TabID *int; Account string }
+type SignInResult struct { Status, Reason, Message, Site, Account, Browser string; TabID int }
+type SecretRef struct { URL, Account, Field string }
+type SecretsRequest struct { Program string; Secrets map[string]SecretRef }
+type AddCode struct { URL, Account string; OTPAuth vault.Secret }
+type Status struct { Version string; PID int; Browsers []Browser; Providers []ProviderState; Rules RulesState }
+type Error struct { Code, Message, Vault, Name string; Tabs []Tab; Accounts []Account } // implements error
+const Protocol = 1; const MaxMessage = 1 << 20
+
+package client
+type Options struct { Role, Agent, Version string }
+func Dial(ctx context.Context, o Options) (*Client, error) // starts the daemon if needed, sends hello
+func (c *Client) SignIn(ctx context.Context, r proto.SignIn) (proto.SignInResult, error)
+func (c *Client) Secrets(ctx context.Context, r proto.SecretsRequest) (map[string]vault.Secret, error)
+func (c *Client) Status(ctx context.Context) (proto.Status, error)
+func (c *Client) Pair(ctx context.Context, provider string) error
+func (c *Client) Unlock(ctx context.Context, provider string, secret vault.Secret) error
+func (c *Client) AddCode(ctx context.Context, r proto.AddCode) error
+func (c *Client) Stop(ctx context.Context) error
+func (c *Client) Close() error
+// DialRaw is for the native host: connected, daemon started, no hello sent.
+func DialRaw(ctx context.Context) (io.ReadWriteCloser, error)
+
+package daemon
+func Run(ctx context.Context, version string) error
+
+package run
+type Spec struct { Argv []string; Dir string; Stdin io.Reader; Secrets map[string]vault.Secret; Timeout time.Duration }
+type Result struct { ExitCode int; TimedOut bool }
+func Run(ctx context.Context, s Spec, stdout, stderr io.Writer) (Result, error) // output already redacted
+
+package redact
+func NewWriter(dst io.Writer, secrets ...vault.Secret) io.WriteCloser
+
+package rules
+func Load(path string) (*Set, error) // validates; the error names the line or rule
+func (s *Set) Decide(agent, use, host string) Action
+func (s *Set) JSON() []byte
+
+package history
+func Read(yield func(line []byte) bool) error // oldest first
+func Clear() error
+
+package paths
+func Config() string; func State() string; func Rules() string
+```
+
+Every method returns `*proto.Error` for an `error` message. Cancelling `ctx` sends `cancel`. `proto` structs carry JSON tags with the names in the fixtures; `vault.Secret` fields are written by hand-coded marshalling inside `proto`, the only place that may reveal one to JSON.
+
+### 11.3 Order
+
+1. **A0**, first and alone: `proto`, and all signatures above with bodies that return an `internal` error, compiling on all three systems. C starts from this commit. B needs nothing and starts at once.
+2. A, B and C work in parallel. C tests against a fake daemon that replays `conversations/` and `messages/`; B against a fake native host; A against fake browsers and fake `op` and `bw`.
+3. A and C together: `ygg status`, `ygg run` with KeePassXC.
+4. B joins: `sign_in` in Chromium, then Firefox.
+5. Install, packages, policy tests, README.
+
+### 11.4 Work packages
+
+**A, Go core.** Acceptance: `go vet ./... && go test -race ./...` on Linux, and `CGO_ENABLED=0 go vet ./...` with `GOOS=darwin` and `GOOS=windows`.
+
+- Every file in `messages/` decodes strictly, encodes to equal JSON and is accepted or refused according to its role.
+- Every file in `conversations/` runs against the daemon with a fake vault and a fake clock. Section 3.2 is covered check by check, and 3.6 with a code fetched 4 s before the window ends.
+- All cases of `rules/`, `site-matching.json`, `redaction.json`. The history matches `history.jsonl` in form.
+- The KeePassXC client passes against a fake server that speaks the real encryption, including a notice in between, a reply in pieces, a locked database and a wrong nonce.
+- `op` and `bw`: fakes check the arguments, the environment and that no argument holds a secret, and answer with `vault/`. The test names contain `NotTriedForReal`.
+- Two daemons started at once: one survives. A socket of another user is refused (tested with a stubbed peer check). `never` never reaches the vault.
+- No secret in any reply but `result-secrets`, in no file and no error text: a test searches everything written, in all forms of `redact`.
+
+**B, extension.** Acceptance: `node extension/build.mjs && node --test extension/test/`, no packages to install. The build writes `extension/dist/firefox/` and `extension/dist/chromium/`.
+
+- Pure parts (address groups, word lists, field choice) as unit tests.
+- In the Playwright Chromium (`--headless=new --load-extension`) and in Firefox (temporary add-on through Marionette, as `spike/hold/test.py` does), with a fake native host that plays the daemon's side of `conversations/`: normal form; scripted form; user name, password and code on three pages; code on the same page; six and eight boxes; Steam code; stale code; code rejected once; text message, e-mail, push and security key; wrong password; captcha; sign-up form; frame of another site; form sent to another site; target changed by a script between fill and submit; closed shadow root; disabled button.
+- After each: the server received the exact values, fields read empty, Back shows no value.
+- Tab closed, navigation, `end`, host killed, at each state of 3.7: `done` or a cleared page. Tabs are never activated and windows never opened (listen to `tabs.onActivated`, `windows.onFocusChanged`).
+- The popup shows a question and rules and sends every kind of `answer`.
+- The scan of section 10.4.
+
+**C, edges.** Acceptance: `make check` (vet, unit, policy, both extension builds, all Go targets) and `make e2e` on Linux with Xvfb.
+
+- `mcp.json` line by line against `ygg mcp` with a fake daemon; two calls in parallel; cancel; end of input.
+- Native host: 1 MiB both ways, larger refused, both argument forms, exit when either side closes.
+- Install into a throwaway home for every browser and system (paths and registry behind an interface, so Linux tests all three); uninstall leaves the folder tree as it was; a second install changes nothing; a foreign file is kept. `claude` and `codex` are fakes that record their arguments, plus the real `codex` with its own `CODEX_HOME`.
+- `add-code`: every accepted form, a migration QR code with several accounts, refusal without a terminal.
+- `packaging/`: `ygg` for linux, darwin and windows on amd64 and arm64, the two extension packages, `SHA256SUMS`. Two builds give the same bytes (`-trimpath`, fixed times). No signing, no upload.
+
+End to end, off-screen, own HOME, `XDG_RUNTIME_DIR`, D-Bus and Xvfb, processes stopped by saved PID, all under `nice -n 19`; reuse `test/e2e.js` for KeePassXC and its pairing dialog: real `ygg`, real KeePassXC with a made-up database, both browsers at once. Sign in with a code in each; a tab open in both browsers is `ambiguous_tab`; a question answered in the popup; `never`; a locked database; a command whose output repeats the key; focus and typing in another window undisturbed (the prototype's test). Then search every reply, file and strace record for the secrets, and check section 10.3.
+
+Command line: `ygg install | uninstall [--purge] | status | pair | unlock <provider> | add-code <site> | run [--agent N] NAME=<site>[#field] ... -- command | rules | history [--clear] | stop | version`. `ygg run` streams output and returns the command's exit code; 125 if it was refused.
+
+Not tried against the real thing until someone does: `op`, `bw`, macOS, Windows, Edge, Brave, branded Chrome. The README lists them so.
+
+## 12. Threat model
+
+**Defended**
+
+- An agent, its history and its logs do not receive a password, key, code or seed in the normal course, nor through errors, page reads after the call, or command output in the usual encodings.
+- A look-alike site, a wrong address given by the agent, another site's frame or a form that sends elsewhere gets nothing.
+- An agent acting on instructions in a web page can use only what the rules allow, and every use is recorded.
+- Other users of the computer cannot connect. Nothing listens on the network.
+- A sign-in cut short at any point leaves no password in the page.
+
+**Not defended**
+
+- A program running as the user that means harm. It can read the pairing file, use the socket, name itself `claude`, change the rules, read our memory, or ask KeePassXC itself.
+- The three ways of section 0: an agent allowed to run commands with a key has the key; a tool that plants scripts in the page or records its traffic can get a password.
+- The site itself, and scripts it loads: they receive the password as always.
+- What an agent does once signed in. That is the task of later parts of Yggdrasil.
+- **A password and its authenticator code in the same vault are no longer two separate factors.** Codes then still protect against a password that leaked from the site or was guessed or phished, but whoever opens the vault has both. For accounts where that matters, keep the code on the phone, or add a rule `{"agent":"*","site":"...","use":"code","action":"never"}`: the password is filled and the user enters the code. The rule binds our program only; to separate the factors for real, the code must not be in the vault. `ygg add-code` prints this before it stores anything.
+- Screenshots of a code field in the moment before it is cleared; a code is worthless after about 30 s and usually after one use.
+- An outdated Public Suffix List in an old release.

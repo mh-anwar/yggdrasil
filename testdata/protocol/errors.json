@@ -1,0 +1,126 @@
+{
+  "bad_request": {
+    "message": "The request is not valid.",
+    "when": "missing or wrong field, unknown type, over a limit"
+  },
+  "not_allowed": {
+    "message": "This connection may not do that.",
+    "when": "message type does not belong to the role in hello"
+  },
+  "version_mismatch": {
+    "message": "Program and extension speak different versions. The user has to update Yggdrasil.",
+    "when": "protocol number in hello is not supported; the connection closes"
+  },
+  "daemon_unavailable": {
+    "message": "Yggdrasil could not start.",
+    "when": "the native host or a client cannot reach or start the daemon"
+  },
+  "internal": {
+    "message": "Something went wrong inside Yggdrasil. Nothing secret is in this message.",
+    "when": "recovered panic, unexpected I/O error"
+  },
+  "cancelled": {
+    "message": "The request was cancelled.",
+    "when": "cancel message, or the client closed its connection"
+  },
+  "no_browser": {
+    "message": "No browser with the Yggdrasil extension is connected.",
+    "when": "sign_in with no browser connection"
+  },
+  "no_tab": {
+    "message": "No open tab shows that address.",
+    "when": "no candidate, or tab_id is on another origin than url"
+  },
+  "ambiguous_tab": {
+    "message": "Several tabs show that address. Call again with one of these tab ids.",
+    "when": "more than one candidate; carries tabs"
+  },
+  "tab_busy": {
+    "message": "A sign-in is already running in that tab.",
+    "when": "second sign_in for the same tab"
+  },
+  "not_https": {
+    "message": "Passwords are only filled on https pages, or on localhost.",
+    "when": "scheme check on the origin the browser reports"
+  },
+  "no_site_access": {
+    "message": "The user has not given the extension access to this site.",
+    "when": "host permission missing, or a page extensions may not touch"
+  },
+  "no_form": {
+    "message": "No sign-in form is visible. Open it first. Forms inside a frame of another site are not supported.",
+    "when": "probe found nothing in 5 s and there is no unfinished sign-in"
+  },
+  "ambiguous_form": {
+    "message": "This looks like a sign-up or change-password form, so nothing was filled.",
+    "when": "several password fields without autocomplete=current-password"
+  },
+  "cross_site_form": {
+    "message": "The form would send the password to another site, so nothing was filled.",
+    "when": "action origin has another registrable domain or is not https"
+  },
+  "no_submit": {
+    "message": "The form has no button that can be pressed. The values were cleared.",
+    "when": "nothing to submit with, or the button stayed disabled for 2 s"
+  },
+  "no_entry": {
+    "message": "The password manager has no entry for this site.",
+    "when": "no provider returned an entry"
+  },
+  "no_field": {
+    "message": "The entry has no such field.",
+    "when": "run_with_secrets names a field the entry lacks"
+  },
+  "ambiguous_account": {
+    "message": "Several accounts fit. Call again with one of these account names.",
+    "when": "more than one entry, rule is allow; carries accounts"
+  },
+  "denied_by_rule": {
+    "message": "The user's rules do not allow this. Do not try again.",
+    "when": "a never rule"
+  },
+  "refused_by_user": {
+    "message": "The user refused.",
+    "when": "answer refuse or never"
+  },
+  "no_answer": {
+    "message": "The user did not answer in time, so this counts as a refusal.",
+    "when": "120 s passed, or no browser is connected to show the question"
+  },
+  "rules_invalid": {
+    "message": "The rules file has a mistake, so everything is refused until the user fixes it.",
+    "when": "rules.json does not parse or validate"
+  },
+  "vault_not_running": {
+    "message": "The password manager is not running, or its browser integration is off.",
+    "when": "no KeePassXC socket; op or bw not found"
+  },
+  "vault_not_paired": {
+    "message": "The user has to connect Yggdrasil to the password manager once: ygg pair.",
+    "when": "no association, or KeePassXC does not know it"
+  },
+  "vault_locked": {
+    "message": "The password manager is locked. Ask the user to unlock it, then try again.",
+    "when": "locked database, no session key or token in memory"
+  },
+  "vault_timeout": {
+    "message": "The password manager did not answer in 30 s. A dialog of its own may be waiting for the user.",
+    "when": "provider call ran out of time"
+  },
+  "vault_error": {
+    "message": "The password manager refused the request.",
+    "when": "any other provider error; its own text is never passed on"
+  },
+  "secret_too_short": {
+    "message": "This value is too short to be removed from the output safely, so the command was not run.",
+    "when": "a secret under 4 bytes for a command"
+  },
+  "code_exists": {
+    "message": "The entry already has an authenticator code. Yggdrasil does not replace it.",
+    "when": "add_code on an entry with a code"
+  },
+  "manual_step": {
+    "message": "This password manager cannot take the code from another program. Follow the steps shown.",
+    "when": "add_code with KeePassXC or 1Password"
+  }
+}

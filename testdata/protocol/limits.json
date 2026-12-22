@@ -1,0 +1,33 @@
+{
+  "message_bytes": 1048576,
+  "id_chars": 64,
+  "url_chars": 8192,
+  "account_chars": 256,
+  "agent_chars": 64,
+  "secrets_per_command": 16,
+  "secret_bytes_max": 65536,
+  "secret_bytes_min_for_command": 4,
+  "steps": 6,
+  "approvals_pending": 20,
+  "output_bytes_per_stream": 200000,
+  "ms": {
+    "hello": 5000,
+    "find_tabs": 5000,
+    "probe": 5000,
+    "page_check": 250,
+    "button_enabled": 2000,
+    "js_submit_hold": 5000,
+    "after_submit": 15000,
+    "end": 3000,
+    "vault_call": 30000,
+    "ask": 120000,
+    "sign_in_without_ask": 120000,
+    "resume": 900000,
+    "ping": 20000,
+    "daemon_idle": 300000,
+    "command_default": 120000,
+    "command_max": 1800000,
+    "code_min_left": 5000,
+    "code_send_margin": 2000
+  }
+}

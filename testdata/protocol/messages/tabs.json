@@ -1,0 +1,15 @@
+{
+  "from": "extension",
+  "message": {
+    "type": "tabs",
+    "id": "f1",
+    "match": "exact",
+    "tabs": [
+      {
+        "tab_id": 42,
+        "origin": "https://github.com",
+        "access": true
+      }
+    ]
+  }
+}
