@@ -95,7 +95,7 @@ func (s *Server) runWithSecrets(ctx context.Context, args json.RawMessage) (any,
 		return fail(err)
 	}
 	defer d.Close()
-	secrets, err := d.Secrets(ctx, proto.SecretsRequest{Program: path, Inline: program.Inline(path), Secrets: q.Secrets})
+	secrets, err := d.Secrets(ctx, proto.SecretsRequest{Program: path, Inline: program.Inline(path), Replaceable: program.Replaceable(path), Secrets: q.Secrets})
 	if err != nil {
 		return fail(err)
 	}

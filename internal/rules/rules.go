@@ -14,6 +14,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/mh-anwar/yggdrasil/internal/program"
 	"github.com/mh-anwar/yggdrasil/internal/proto"
 	"github.com/mh-anwar/yggdrasil/internal/site"
 )
@@ -151,7 +152,7 @@ func Check(r proto.Rule) error {
 		if r.Use != Command {
 			return errors.New(`"program" can only be there when "use" is "command"`)
 		}
-		if !filepath.IsAbs(r.Program) || filepath.Clean(r.Program) != r.Program || utf8.RuneCountInString(r.Program) > proto.MaxProgram {
+		if !filepath.IsAbs(r.Program) || filepath.Clean(r.Program) != r.Program || utf8.RuneCountInString(r.Program) > proto.MaxProgram || !program.Readable(r.Program) {
 			return errors.New(`"program" must be the full path of a program, such as "/usr/bin/gh"`)
 		}
 	}
@@ -183,6 +184,9 @@ type Program struct {
 	// Inline means that it only runs what it is given. Such a one is never
 	// allowed by a rule.
 	Inline bool
+	// Replaceable means that programs of the user can put something else in
+	// its place. The user is not offered to allow it for good.
+	Replaceable bool
 }
 
 // Decide answers for use sign_in or code, and for a command whose program is
@@ -249,8 +253,11 @@ func (s *Set) HasNever(agent string, p Program) bool {
 }
 
 // CanAllow reports whether a rule for exactly this agent, use and host would
-// lead to allow. It does not if a wider rule is stricter.
+// lead to allow and mean what it says. A wider rule can be stricter.
 func (s *Set) CanAllow(agent, use, host string, p Program) bool {
+	if p.Replaceable {
+		return false
+	}
 	n, err := s.With(proto.Rule{Agent: agent, Site: host, Use: use, Program: p.Path, Action: string(Allow)})
 	return err == nil && n.decide(agent, use, host, p) == Allow
 }

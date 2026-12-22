@@ -67,6 +67,7 @@ func init() { // not a literal, since help refers back to the list
 		{"unlock", "<1password|bitwarden>", "unlock 1Password or Bitwarden until the computer restarts", unlockHelp, unlockCmd},
 		{"add-code", "<site> [--account NAME] [--image FILE]", "move an authenticator code from your phone", addCodeHelp, addCodeCmd},
 		{"run", "[--agent NAME] NAME=<site>[#field] ... -- command", "run a command with API keys", runHelp, runCmd},
+		{"approve", "", "answer the questions of agents here instead of in the browser", approveHelp, approveCmd},
 		{"rules", "", "show what agents may do, and check the rules file", rulesHelp, rulesCmd},
 		{"history", "[--clear]", "show what agents did", historyHelp, historyCmd},
 		{"stop", "", "stop the background process", stopHelp, stopCmd},

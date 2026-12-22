@@ -161,7 +161,6 @@ esac
 
   // --- the package as it ships: the popup's page in an ordinary tab, where a browser tool could click, can do nothing
   rig.i3('workspace 2');
-  const xdo = (...a) => rig.sh('xdotool', ...a), focus = name => xdo('windowfocus', '--sync', xdo('search', '--onlyvisible', '--class', name).split('\n')[0]);
   for (const b of [firefox, chromium]) {
     const page = await b.popup();
     const text = await until('the refusal', () => page.js(`document.getElementById('trouble').textContent`));
@@ -170,41 +169,54 @@ esac
     await page.close();
   }
 
-  // --- a question is answered: in Firefox in the window behind the notification, in Chromium in the popup of the toolbar button
-  await firefox.clickNotification('any');
-  const tab = await until('the window of the notification', async () => (await firefox.help('tabs', 'query', {})).find(t => t.url.endsWith('/popup.html?window')));
-  const noticed = await firefox.attach(tab), first = 'article:first-of-type';
-  await until('the question', () => noticed.js(`!!document.querySelector('${first} h2')?.textContent.includes('codex wants to sign in to localhost')`));
-  await sleep(600);
-  await noticed.click(`${first} [data-decision="allow_once"]`);
+  // --- a tool with a debugger speaks on our connection as the extension itself: it hears of the questions, and may do nothing about them
+  const rulesBefore = String(read(config));
+  const forged = JSON.parse((await chromium.cdp('Runtime.evaluate', { awaitPromise: true, expression: `new Promise(ok => {
+    const heard = [], port = chrome.runtime.connectNative('yggdrasil_host');
+    port.onMessage.addListener(m => { heard.push(m); if (m.type === 'approvals') for (const q of m.items) port.postMessage({ type: 'answer', id: q.id, decision: 'allow_once', account_id: q.accounts[0].id }); });
+    port.postMessage({ type: 'hello', protocol: 1, role: 'browser', browser: 'chromium', version: '0.1.0' });
+    port.postMessage({ type: 'put_rule', id: 'r1', rule: { agent: 'codex', site: 'localhost', use: 'sign_in', action: 'allow' } });
+    setTimeout(() => { port.disconnect(); ok(JSON.stringify(heard)); }, 2000);
+  })` }, chromium.workerSession)).result.value);
+  check('through a debugger the extension can neither answer nor make a rule', forged.some(m => m.type === 'welcome' && m.may_answer === false && m.reason === 'remote_controlled') && forged.find(m => m.type === 'approvals')?.items.length === 2
+    && forged.filter(m => m.type === 'error' && m.code === 'remote_controlled').length === 3 && firefox.posts(asked).length === 0 && String(read(config)) === rulesBefore, forged);
+
+  // --- so the user answers in a terminal
+  const terminal = rig.terminal(['approve']);
+  await terminal.sees('codex wants to sign in to localhost');
+  await terminal.sees('(1-4)');
+  terminal.types('1\n');
+  await terminal.sees('It runs code given on the spot, so it cannot be allowed for good.');
+  await terminal.sees('(1-3)');
+  check('a shell is asked about in spite of the rule, and cannot be allowed for good', /Program: \S+\/sh/.test(terminal.text) && !/Always allow for/.test(terminal.text), terminal.text);
+  terminal.types('2\n');
   r = await question;
   used.push(firefox.posts(asked).at(-1)?.params.code);
-  check('allowed once behind the notification: signed in', r.status === 'signed_in' && firefox.posts(asked).length === 2, r);
-
-  const toolbar = async () => { focus('[Cc]hromium'); await sleep(500); return chromium.toolbarPopup(); };
-  const spotPopup = await toolbar();
-  await until('the question about the shell', () => spotPopup.js(`!!document.querySelector('article')?.textContent.includes('/sh')`));
-  check('a shell is asked about in spite of the rule, and cannot be allowed for good', await spotPopup.js(`!document.querySelector('button[data-decision="allow_always"]')`));
-  await sleep(600);
-  await spotPopup.click('button[data-decision="refuse"]');
+  check('allowed once in a terminal: signed in', r.status === 'signed_in' && firefox.posts(asked).length === 2, r);
   r = await spot;
-  check('and gets nothing when refused', r.code === 'refused_by_user', r);
-  await spotPopup.close();
-  await until('the window of the notification to close', async () => !(await firefox.help('tabs', 'query', {})).some(t => t.url.includes('/popup.html')));
-  await firefox.detach();
+  check('and the shell gets nothing when refused', r.code === 'refused_by_user', r);
+  check('ygg approve ends when nothing is left', await terminal.ended === 0, terminal.text);
+
+  // --- and in the popup of a browser that nobody controls, with the mouse and the keyboard
+  rig.i3('workspace 6');
+  const free = await rig.freeChromium();
+  await until('the free browser', async () => /chromium connected, extension \d[.\d]*$/m.test((await rig.run(['status'])).out), 40000);
+  const states = (await rig.run(['status'])).out;
+  check('status tells which browsers cannot answer', states.split('cannot answer questions').length === 3, states);
   const againUrl = `${chromium.http}/${chromium.mount(PAGES)}/login`;
   await chromium.open(againUrl);
   const second = codex.signIn({ url: againUrl });
   await sleep(1500);
-  const popup2 = await toolbar();
-  await until('the second question', () => popup2.js(`!!document.querySelector('article h2')`));
-  await sleep(600);
-  await popup2.click('button[data-decision="never"]');
+  await free.openPopup();
+  await sleep(1500);
+  if (process.env.YGG_SHOT) rig.shot(process.env.YGG_SHOT);
+  rig.sh('xdotool', 'key', 'Tab', 'Tab', 'Tab', 'Return'); // from "Allow once" to "Never"
   r = await second;
-  check('once was once, and "Never" refuses', r.code === 'refused_by_user', r);
-  await popup2.close();
+  check('once was once, and "Never" in the real popup refuses', r.code === 'refused_by_user', r);
   r = await codex.signIn({ url: againUrl });
   check('and is remembered', r.code === 'denied_by_rule', r);
+  await free.quit();
+  rig.i3('workspace 2');
 
   // --- a locked database
   rig.lockKeepassxc(); await sleep(1000);
@@ -244,7 +256,7 @@ esac
   check('uninstall removes the manifests and keeps rules and history', r.code === 0 && !left.length && fs.existsSync(config) && fs.existsSync(`${rig.T}/state/yggdrasil/history.jsonl`), [r, left]);
 }
 
-try { await main(); } catch (e) { failed++; console.error('ERROR', e); if (process.env.YGG_SHOT) try { execFileSync('import', ['-window', 'root', process.env.YGG_SHOT], { env: rig.env }); } catch { /* no picture */ } }
+try { await main(); } catch (e) { failed++; console.error('ERROR', e); if (process.env.YGG_SHOT) try { rig.shot(process.env.YGG_SHOT); } catch { /* no picture */ } }
 await rig.stop();
 console.log(failed ? `${failed} FAILED` : 'all passed');
 process.exit(failed ? 1 : 0);

@@ -31,7 +31,8 @@ type answer struct {
 func newQuestion(set *rules.Set, agent, use, host string, prog rules.Program, entries []entry) *question {
 	q := &question{
 		Approval: proto.Approval{
-			Agent: agent, Use: use, Site: host, Program: prog.Path, Inline: prog.Inline, Always: set.CanAllow(agent, use, host, prog),
+			Agent: agent, Use: use, Site: host, Program: prog.Path, Inline: prog.Inline, Replaceable: prog.Replaceable,
+			Always: set.CanAllow(agent, use, host, prog),
 		},
 		entries: entries, answered: make(chan answer, 1),
 	}
@@ -130,7 +131,7 @@ func (s *server) show(qs []*question) error {
 			mine++
 		}
 	}
-	if len(s.browsers) == 0 || mine > maxOfOne || len(s.questions)+len(qs) > maxQuestions {
+	if mine > maxOfOne || len(s.questions)+len(qs) > maxQuestions {
 		return proto.NewError(proto.NoAnswer)
 	}
 	before := s.questions
@@ -157,15 +158,32 @@ func (s *server) withdraw(qs []*question) {
 	}
 }
 
+// answer passes an answer on. A user at a terminal hears whether it counted; a
+// browser sees it in the next list. If the rule of the answer cannot be saved,
+// it counts this once and both hear of it.
+func (c *conn) answer(id string, m proto.Answer) {
+	counted, err := c.s.answer(id, m)
+	switch {
+	case c.hello.Role == proto.RoleBrowser && err != nil:
+		c.send(id, asError(err))
+	case c.hello.Role == proto.RoleBrowser:
+	case !counted:
+		c.send(id, proto.NewError(proto.QuestionClosed))
+	case err != nil:
+		c.sendResult(id, proto.AnswerResult{RuleError: asError(err).Code})
+	default:
+		c.sendResult(id, nil)
+	}
+}
+
 // answer takes the first usable answer. One that names no account although
-// several were offered, or another one, does not count. If its rule cannot be
-// saved, the answer counts this once and the browser c hears of it.
-func (s *server) answer(c *conn, id string, m proto.Answer) {
+// several were offered, or another one, does not count.
+func (s *server) answer(id string, m proto.Answer) (counted bool, ruleErr error) {
 	s.mu.Lock()
 	i := slices.IndexFunc(s.questions, func(q *question) bool { return q.ID == id })
 	if i < 0 {
 		s.mu.Unlock()
-		return
+		return false, nil
 	}
 	q := s.questions[i]
 	a := answer{err: proto.NewError(proto.RefusedByUser)}
@@ -183,7 +201,7 @@ func (s *server) answer(c *conn, id string, m proto.Answer) {
 		}
 		if j < 0 {
 			s.mu.Unlock()
-			return
+			return false, nil
 		}
 		a = answer{entry: q.entries[j]}
 	}
@@ -193,11 +211,10 @@ func (s *server) answer(c *conn, id string, m proto.Answer) {
 
 	if action != "" {
 		// Before the answer is passed on, so that it holds for what comes next.
-		if err := s.putAnswer(q.Always, q.rule(action)); err != nil {
-			c.send(q.ID, asError(err))
-		}
+		ruleErr = s.putAnswer(q.Always, q.rule(action))
 	}
 	q.answered <- a
+	return true, ruleErr
 }
 
 // Rules. The file is read anew for each decision.

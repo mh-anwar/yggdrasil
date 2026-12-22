@@ -37,7 +37,7 @@ func TestDecisions(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range f.Cases {
-		if got := s.decide(c.Agent, c.Use, c.Site, Program{c.Program, c.Inline}); string(got) != c.Want {
+		if got := s.decide(c.Agent, c.Use, c.Site, Program{Path: c.Program, Inline: c.Inline}); string(got) != c.Want {
 			t.Errorf("%s: got %s, want %s", c.Why, got, c.Want)
 		}
 	}

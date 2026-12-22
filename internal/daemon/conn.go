@@ -25,6 +25,8 @@ type conn struct {
 	out   *outbox
 	hello proto.Hello
 	token string // browsers: the first part of a choice
+	// refusal is why this browser may not answer, or empty.
+	refusal string
 
 	ctx    context.Context // ends when the peer is gone
 	cancel context.CancelFunc
@@ -129,7 +131,13 @@ func (c *conn) greet(r *bufio.Reader) bool {
 		return false
 	}
 	c.hello = h
-	c.send("", proto.Welcome{Protocol: proto.Protocol, Version: c.s.version})
+	w := proto.Welcome{Protocol: proto.Protocol, Version: c.s.version}
+	if h.Role == proto.RoleBrowser {
+		c.refusal = c.s.refusal(c.rw)
+		may := c.refusal == ""
+		w.MayAnswer, w.Reason = &may, c.refusal
+	}
+	c.send("", w)
 	return true
 }
 
@@ -137,6 +145,13 @@ func (c *conn) handle(f proto.Frame, work *sync.WaitGroup) {
 	if !proto.Allowed(c.hello.Role, f.Type) {
 		c.send(f.ID, proto.NewError(proto.NotAllowed))
 		return
+	}
+	switch f.Type {
+	case "answer", "put_rule", "delete_rule":
+		if c.refusal != "" {
+			c.send(f.ID, proto.NewError(c.refusal))
+			return
+		}
 	}
 	s := c.s
 	agent := c.hello.Agent
@@ -161,8 +176,7 @@ func (c *conn) handle(f proto.Frame, work *sync.WaitGroup) {
 	case proto.AddCode:
 		c.request(work, f.ID, func(ctx context.Context) (any, error) { return nil, s.addCode(ctx, m) })
 	case proto.Stop:
-		r, _ := proto.NewResult(nil)
-		c.send(f.ID, r)
+		c.sendResult(f.ID, nil)
 		s.quit()
 
 	case proto.Tabs, proto.Form, proto.Done:
@@ -170,7 +184,12 @@ func (c *conn) handle(f proto.Frame, work *sync.WaitGroup) {
 	case proto.Pong:
 		c.missed.Store(0)
 	case proto.Answer:
-		s.answer(c, f.ID, m)
+		c.answer(f.ID, m)
+	case proto.Questions:
+		s.mu.Lock()
+		a := s.approvals()
+		s.mu.Unlock()
+		c.sendResult(f.ID, a)
 	case proto.GetRules:
 		c.sendRules(f.ID, nil)
 	case proto.PutRule:
@@ -178,6 +197,16 @@ func (c *conn) handle(f proto.Frame, work *sync.WaitGroup) {
 	case proto.DeleteRule:
 		c.sendRules(f.ID, s.deleteRule(m.Rule))
 	}
+}
+
+func (c *conn) sendResult(id string, v any) {
+	r, err := proto.NewResult(v)
+	if err != nil {
+		c.send(id, proto.NewError(proto.Internal))
+		return
+	}
+	c.send(id, r)
+	clear(r.Body) // it may have held a secret
 }
 
 // request runs f and sends its result, or its error, exactly once.
@@ -210,18 +239,12 @@ func (c *conn) request(work *sync.WaitGroup, id string, f func(context.Context) 
 			c.send(id, asError(err))
 			return
 		}
-		r, err := proto.NewResult(v)
+		c.sendResult(id, v)
 		if released, ok := v.(proto.SecretsResult); ok {
 			for _, secret := range released.Values {
 				secret.Wipe()
 			}
 		}
-		if err != nil {
-			c.send(id, proto.NewError(proto.Internal))
-			return
-		}
-		c.send(id, r)
-		clear(r.Body)
 	}
 	if closing {
 		reply(nil, proto.NewError(proto.Cancelled))
@@ -331,11 +354,5 @@ func (s *server) browserGone(c *conn) {
 		if k.browser == c {
 			delete(s.paused, k)
 		}
-	}
-	if len(s.browsers) == 0 {
-		for _, q := range s.questions {
-			q.answered <- answer{err: proto.NewError(proto.NoAnswer)}
-		}
-		s.questions = nil
 	}
 }

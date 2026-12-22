@@ -16,10 +16,12 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/mh-anwar/yggdrasil/internal/paths"
 	"github.com/mh-anwar/yggdrasil/internal/proto"
 	"github.com/mh-anwar/yggdrasil/internal/vault"
 )
@@ -602,3 +604,179 @@ func TestHardened(t *testing.T) {
 		}
 	}
 }
+
+// Questions at a terminal: the words of the popup, and the four answers.
+func TestApprove(t *testing.T) {
+	home(t)
+	if o := do(t, "1\n", "approve"); o.code != 1 || !strings.Contains(o.errOut, "terminal") {
+		t.Errorf("without a terminal: %+v", o)
+	}
+	accounts := []proto.Account{{ID: "keepassxc:1", Account: "mo", Name: "One"}, {ID: "keepassxc:2", Account: "", Name: "T\x1b[2Jwo"}}
+	open := []proto.Approval{
+		{ID: "a1", Agent: "claude", Use: "sign_in", Site: "github.com", Accounts: accounts, Always: true},
+		{ID: "a2", Agent: "codex", Use: "command", Site: "x.example", Program: "/usr/bin/gh", Accounts: accounts[:1], Always: true,
+			Keys: []proto.Key{{Variable: "TOKEN", Field: "api-key"}, {Variable: "PW", Field: "password"}}},
+		{ID: "a3", Agent: "codex", Use: "command", Site: "x.example", Program: "/usr/bin/sh", Inline: true, Accounts: accounts[:1], Keys: []proto.Key{{Variable: "U", Field: "username"}}},
+		{ID: "a4", Agent: "codex", Use: "command", Site: "x.example", Program: "/home/mo/x", Replaceable: true, Accounts: accounts[:1]},
+		{ID: "a5", Agent: "codex", Use: "sign_in", Site: "netlify.app", Accounts: accounts[:1]},
+	}
+	var mu sync.Mutex
+	d := startDaemon(t, func(h proto.Hello, f proto.Frame) proto.Message {
+		mu.Lock()
+		defer mu.Unlock()
+		switch f.Message.(type) {
+		case proto.Questions:
+			return result(proto.Approvals{Items: open})
+		case proto.Answer:
+			q := open[0]
+			open = open[1:]
+			switch q.ID {
+			case "a4":
+				return proto.NewError(proto.QuestionClosed)
+			case "a5":
+				return result(proto.AnswerResult{RuleError: proto.Internal})
+			}
+			return result(nil)
+		}
+		return nil
+	})
+	p := atTerminal(t, ygg, "approve")
+	p.waitFor("claude wants to sign in to github.com")
+	p.waitFor("2  Always allow\r\n")
+	p.waitFor("4  Never")
+	p.waitFor("(1-4)")
+	p.types("9\n")
+	p.waitFor("one of the numbers")
+	p.types("2\n")
+	p.waitFor("Which account?")
+	p.waitFor("1  mo (One)")
+	p.types("2\n3\n") // the 3 is too early to be an answer to the next question
+	for _, s := range []string{
+		"codex wants to use a key for x.example", "Account: mo (One)", "- the field api-key as TOKEN", "- the login password as PW", "Program: /usr/bin/gh",
+		"The agent chose this command. A web page it read may have put it up to that.", "This program can read the key. Allow only if you trust the agent with it.",
+		"2  Always allow for /usr/bin/gh", "4  Never",
+	} {
+		p.waitFor(s)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if strings.Contains(p.screen(), "/usr/bin/sh") {
+		t.Fatal("an answer typed ahead counted")
+	}
+	p.types("1\n")
+	p.waitFor("It runs code given on the spot, so it cannot be allowed for good.")
+	p.waitFor("- the user name as U")
+	p.waitFor("3  Never")
+	time.Sleep(100 * time.Millisecond)
+	p.types("2\n")
+	p.waitFor("Other programs of yours can replace this one")
+	time.Sleep(100 * time.Millisecond)
+	p.types("1\n")
+	p.waitFor("not open any more")
+	p.waitFor("shared by many owners")
+	time.Sleep(100 * time.Millisecond)
+	p.types("3\n")
+	p.waitFor("counts this once, but it could not be saved")
+	if p.end() != 0 || strings.Contains(p.screen(), "\x1b[2J") || strings.Contains(p.screen(), "Nothing is waiting") {
+		t.Error(p.screen())
+	}
+	var got []string
+	for _, f := range d.requests() {
+		if a, ok := f.Message.(proto.Answer); ok {
+			got = append(got, f.ID+" "+a.Decision+" "+a.AccountID)
+		}
+	}
+	if s := strings.Join(got, ", "); s != "a1 allow_always keepassxc:2, a2 allow_once keepassxc:1, a3 refuse , a4 allow_once keepassxc:1, a5 never " {
+		t.Error(s)
+	}
+	p = atTerminal(t, ygg, "approve")
+	p.waitFor("Nothing is waiting for you.")
+	p.end()
+	for _, h := range d.helloed() {
+		if h.Role != proto.RoleUser {
+			t.Error(h)
+		}
+	}
+}
+
+// The real daemon and a real host under processes that have the names and
+// arguments of browsers.
+func TestWhichBrowserMayAnswer(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("copies bash")
+	}
+	dir := home(t)
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip(err)
+	}
+	code, _ := os.ReadFile(bash)
+	for _, n := range []string{"chrome", "firefox", "somethingelse"} {
+		os.WriteFile(filepath.Join(dir, n), code, 0o700)
+	}
+	host := `"$YGG" chrome-extension://x/`
+	defer do(t, "", "stop")
+	for _, c := range []struct {
+		name, argv string
+		env        string
+		want       string
+	}{
+		{"ordinary", "chrome", "", `"may_answer":true`},
+		{"DevTools", "chrome --remote-debugging-port=0", "", `"reason":"remote_controlled"`},
+		{"pipe", "chrome --remote-debugging-pipe", "", `"reason":"remote_controlled"`},
+		{"ordinary Firefox", "firefox https://x.test/--marionette", "", `"may_answer":true`},
+		{"Marionette", "firefox -marionette", "", `"reason":"remote_controlled"`},
+		{"environment", "firefox", "MOZ_HEADLESS=1", `"reason":"remote_controlled"`},
+		{"no browser", "somethingelse", "", `"reason":"remote_controlled"`},
+	} {
+		words := strings.Fields(c.argv)
+		// "; true" keeps bash there as the parent.
+		cmd := exec.Command(filepath.Join(dir, words[0]), append([]string{"-c", host + "; true", "x"}, words[1:]...)...)
+		cmd.Env = append(os.Environ(), "YGG="+ygg)
+		if c.env != "" {
+			cmd.Env = append(cmd.Env, c.env)
+		}
+		in, _ := cmd.StdinPipe()
+		out, _ := cmd.StdoutPipe()
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		say := func(s string) { in.Write(append(binary.NativeEndian.AppendUint32(nil, uint32(len(s))), s...)) }
+		hear := func() string {
+			var n [4]byte
+			io.ReadFull(out, n[:])
+			b := make([]byte, binary.NativeEndian.Uint32(n[:]))
+			io.ReadFull(out, b)
+			return string(b)
+		}
+		say(`{"type":"hello","protocol":1,"role":"browser","browser":"chrome","version":"0.1.0"}`)
+		welcome := hear()
+		if !strings.Contains(welcome, c.want) {
+			t.Errorf("%s: %s", c.name, welcome)
+		}
+		hear() // approvals
+		say(`{"type":"put_rule","id":"r1","rule":{"agent":"claude","site":"x.example","use":"sign_in","action":"allow"}}`)
+		if got := hear(); strings.Contains(got, `"rules":[{`) != strings.Contains(c.want, "true") {
+			t.Errorf("%s: %s", c.name, got)
+		}
+		say(`{"type":"delete_rule","id":"r2","rule":{"agent":"claude","site":"x.example","use":"sign_in","action":"allow"}}`)
+		hear()
+		in.Close()
+		cmd.Wait()
+	}
+
+	os.MkdirAll(paths.Config(), 0o700)
+	os.WriteFile(filepath.Join(paths.Config(), "config.json"), []byte(`{"version":1,"answers":"terminal"}`), 0o600)
+	do(t, "", "stop")
+	cmd := exec.Command(filepath.Join(dir, "firefox"), "-c", host+"; true")
+	cmd.Env = append(os.Environ(), "YGG="+ygg)
+	hello := `{"type":"hello","protocol":1,"role":"browser","browser":"firefox","version":"0.1.0"}`
+	cmd.Stdin = io.MultiReader(strings.NewReader(string(binary.NativeEndian.AppendUint32(nil, uint32(len(hello))))+hello), slowEnd{})
+	if out, _ := cmd.Output(); !strings.Contains(string(out), `"reason":"terminal_only"`) {
+		t.Errorf("%q", out)
+	}
+}
+
+// slowEnd is an input that ends after a while.
+type slowEnd struct{}
+
+func (slowEnd) Read([]byte) (int, error) { time.Sleep(3 * time.Second); return 0, io.EOF }

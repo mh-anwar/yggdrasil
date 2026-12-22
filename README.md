@@ -44,7 +44,11 @@ KeePassXC asks for a name for the connection; any name will do.
 3. Tell the agent: *Sign in on the GitHub tab.*
 4. A number appears on the Yggdrasil button in the browser. Click it. You see which agent wants to sign in where, and with which account. Choose **Allow once**, **Always allow**, **Not now** or **Never**.
 
-You have two minutes to answer. No answer counts as no.
+You have two minutes to answer. No answer counts as no. You can also answer in a terminal:
+
+    ygg approve
+
+**Some browsers cannot answer.** Many browser tools for agents start a browser that they control completely. They could click *Allow* for you, so Yggdrasil takes no answers and no changes of rules from such a browser; signing in works there as usual. Answer in your own browser or with `ygg approve`. `ygg status` shows which browsers cannot answer.
 
 If the site wants something only you can do, such as a code from a text message, an approval on your phone, a security key or a captcha, the agent says so and the tab waits. Do that step in the tab, then tell the agent to go on.
 
@@ -57,6 +61,7 @@ If the site wants something only you can do, such as a code from a text message,
 - If several rules fit, the strictest wins: never, then ask, then allow.
 - What no rule covers, you are asked about.
 - An agent that works while you are away needs an **allow** rule, since nobody is there to answer.
+- If you want to answer only in a terminal, put `"answers": "terminal"` into [`config.json`](#1password-and-bitwarden), for example `{"version": 1, "answers": "terminal"}`, and run `ygg stop`. Then no browser can answer or change rules; you take a rule back by editing the file.
 
 `ygg rules` prints the rules and checks them for mistakes. It cannot change them, so an agent cannot use it for that. The rules are in a file whose place `ygg rules` shows, and you can also edit that.
 
@@ -96,7 +101,7 @@ Before you choose *Always allow* for a program:
 
 - It may then be used with any arguments. `curl` can send the key to any address, so think twice about it.
 - Some programs can show their own key, such as `gh auth token`. In its usual forms it is still taken out of the output.
-- Whoever can replace the file decides what you have allowed. For programs in your own folders, and those from Homebrew, that is every program of yours, and also an agent that may write files. `ygg rules` marks these with (!).
+- Whoever can replace the file decides what you have allowed. For programs in your own folders, and those from Homebrew, that is every program of yours, and also an agent that may write files. So you are not offered *Always allow* for these. You can still write such a rule into the file yourself; `ygg rules` marks it with (!).
 
 In the rules file such a rule looks like this. A rule for commands that allows without naming a program is a mistake, and then everything is refused until you add it:
 
@@ -155,6 +160,7 @@ You do not have to take our word for it:
 
 - Any program that runs as you can call itself "claude", change the rules file, or ask your password manager itself. The name of an agent is a label, not a proof.
 - It can also pretend to be your browser. Then `ygg` hands it the password and the current code of any site where a rule says **allow**. That is as easy as asking your password manager, which also answers it.
+- **An agent might answer its own question.** One whose tool started the browser cannot: see [above](#first-sign-in). But Yggdrasil does not notice when remote debugging is switched on in a browser that is already running, or when a tool moves your mouse and types for you. And an agent that may run any command can write the rules file or run `ygg approve` itself. Give an agent that much only if you trust it that much.
 - A command that is given a key has that key. On Linux, other programs of yours can read it from the command while it runs.
 - On Linux other programs cannot look into the memory of `ygg` itself. That closes the easiest way only; the ones above remain. On Windows not even that is so.
 - The site gets your password, as always, and so do the scripts the site itself loads.

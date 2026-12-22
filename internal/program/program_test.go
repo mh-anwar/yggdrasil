@@ -99,3 +99,19 @@ func TestReplaceable(t *testing.T) {
 		t.Error("our own link to one")
 	}
 }
+
+func TestReadable(t *testing.T) {
+	for path, want := range map[string]bool{
+		"/usr/bin/gh": true, "/home/mo/My Tools/über-gh 2": true, "/opt/工具": true,
+		"/a/b  c": false, "/a/\tb": false, "/a/b\nc": false, "/a/\u202egh": false, "/a/\u2066x": false, "/a/g\u200bh": false,
+		"/a/g\u00a0h": false, "/a/\u3164": false, "/a/\u2800": false, "/a/\x1b[2J": false, "/a/\xff": false, "/a/\ufeffx": false,
+	} {
+		if Readable(path) != want {
+			t.Errorf("%q", path)
+		}
+	}
+	bad := file(t, t.TempDir()+"/g\u202eh", 0o755)
+	if got, err := Resolve(bad, ""); err != ErrUnusable {
+		t.Errorf("%q %v", got, err)
+	}
+}

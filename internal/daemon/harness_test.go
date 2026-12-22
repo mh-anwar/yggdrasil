@@ -145,11 +145,12 @@ func newVault() *fakeVault {
 
 type harness struct {
 	*testing.T
-	s     *server
-	v     *fakeVault
-	home  string
-	quit  atomic.Bool
-	peers []*peer
+	s       *server
+	v       *fakeVault
+	home    string
+	quit    atomic.Bool
+	refusal string // of browsers that connect from now on
+	peers   []*peer
 }
 
 const allowAll = `{"version":1,"default":"ask","rules":[{"agent":"*","site":"*","use":"sign_in","action":"allow"},{"agent":"*","site":"*","use":"command","program":"/usr/bin/gh","action":"allow"}]}`
@@ -166,7 +167,8 @@ func bubble(t *testing.T, f func(h *harness), providers ...vault.Provider) {
 		if providers == nil {
 			providers = []vault.Provider{h.v}
 		}
-		h.s = newServer("0.1.0", providers, func() { h.quit.Store(true) })
+		h.s = newServer("0.1.0", providers, false, func() { h.quit.Store(true) })
+		h.s.refusal = func(io.ReadWriteCloser) string { return h.refusal }
 		defer func() {
 			h.s.shutdown()
 			for _, p := range h.peers {

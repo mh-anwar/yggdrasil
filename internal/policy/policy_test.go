@@ -123,7 +123,7 @@ var importers = map[string][]string{
 	"os/exec":                       {"internal/run", "internal/program", "internal/vault/child", "internal/client", "internal/install"},
 	module + "internal/run":         {"internal/cli", "internal/mcpserver"},
 	module + "internal/vault/child": {"internal/vault"},
-	"unsafe":                        {},
+	"unsafe":                        {"internal/remote"}, // and there only in read_windows.go
 }
 
 // All that may be used of the packages with which one could open a socket or
@@ -137,13 +137,17 @@ var allowedNames = map[string][]string{
 	"golang.org/x/sys/unix": strings.Fields(`Flock LOCK_EX LOCK_NB EWOULDBLOCK
 		GetsockoptUcred GetsockoptXucred SOL_SOCKET SO_PEERCRED SOL_LOCAL LOCAL_PEERCRED
 		Getpgrp IoctlGetInt IoctlSetPointerInt TIOCGPGRP TIOCSPGRP Kill SIGCHLD SIGCONT SIGKILL SIGTSTP SIGTTOU
-		Waitid Siginfo P_PID WNOHANG WSTOPPED SysctlKinfoProc
+		Waitid Siginfo P_PID WNOHANG WSTOPPED SysctlKinfoProc SysctlRaw GetsockoptInt LOCAL_PEERPID
+		IoctlSetInt TCFLSH TCIFLUSH TIOCFLUSH
 		Prctl PR_SET_DUMPABLE PtraceDenyAttach Getrlimit Setrlimit Rlimit RLIMIT_CORE`),
 	"golang.org/x/sys/windows": strings.Fields(`Handle CloseHandle SID GetCurrentProcessToken GetSecurityInfo SE_KERNEL_OBJECT OWNER_SECURITY_INFORMATION
 		LockFileEx LOCKFILE_EXCLUSIVE_LOCK LOCKFILE_FAIL_IMMEDIATELY Overlapped ERROR_IO_PENDING ERROR_LOCK_VIOLATION
 		CREATE_BREAKAWAY_FROM_JOB CREATE_NEW_PROCESS_GROUP CREATE_NO_WINDOW DETACHED_PROCESS
 		OpenProcess PROCESS_SET_QUOTA PROCESS_TERMINATE CreateJobObject AssignProcessToJobObject TerminateJobObject
-		GetConsoleMode SetConsoleMode ENABLE_PROCESSED_OUTPUT ENABLE_VIRTUAL_TERMINAL_PROCESSING`),
+		PROCESS_QUERY_LIMITED_INFORMATION NtQueryInformationProcess ProcessCommandLineInformation NTUnicodeString DecomposeCommandLine
+		CreateToolhelp32Snapshot TH32CS_SNAPPROCESS ProcessEntry32 Process32First Process32Next UTF16ToString GetNamedPipeClientProcessId
+		FlushConsoleInputBuffer GetConsoleMode SetConsoleMode ENABLE_PROCESSED_OUTPUT ENABLE_VIRTUAL_TERMINAL_PROCESSING`),
+	"unsafe":                        strings.Fields(`Pointer Sizeof`),
 	"github.com/Microsoft/go-winio": strings.Fields(`DialPipeContext ListenPipe PipeConfig`),
 }
 
@@ -246,6 +250,9 @@ func scanFile(rel string, src []byte) ([]string, error) {
 		}
 		if dirs, limited := importers[path]; limited && !within(dirs) {
 			report(i, "only %s may import %s", strings.Join(dirs, ", "), path)
+		}
+		if path == "unsafe" && rel != "internal/remote/read_windows.go" {
+			report(i, "imports unsafe")
 		}
 		name := path[strings.LastIndex(path, "/")+1:]
 		if i.Name != nil {
@@ -414,6 +421,8 @@ func TestSourceFindsMistakes(t *testing.T) {
 		{"internal/cli/setup.go", `var _, _ = s.Command(ctx, nil, "curl")`},
 		{"internal/install/agents.go", `var _, _ = command(ctx, nil, "curl")`},
 		{"internal/cli/x.go", `import "unsafe"; var _ unsafe.Pointer`},
+		{"internal/remote/x.go", `import "unsafe"; var _ unsafe.Pointer`},
+		{"internal/remote/read_windows.go", `import "unsafe"; var _ = unsafe.String`},
 	} {
 		bad, err := scanFile(c.file, []byte("package x\n"+c.src))
 		if err != nil {

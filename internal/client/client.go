@@ -188,6 +188,14 @@ func (c *Client) send(id string, m proto.Message) error {
 
 // call sends a request and decodes the result into v, unless v is nil.
 func (c *Client) call(ctx context.Context, m proto.Message, v any) error {
+	c.mu.Lock()
+	c.seq++
+	id := strconv.Itoa(c.seq)
+	c.mu.Unlock()
+	return c.callAs(ctx, id, m, v)
+}
+
+func (c *Client) callAs(ctx context.Context, id string, m proto.Message, v any) error {
 	if ctx.Err() != nil {
 		return proto.NewError(proto.Cancelled)
 	}
@@ -197,8 +205,6 @@ func (c *Client) call(ctx context.Context, m proto.Message, v any) error {
 		c.mu.Unlock()
 		return unavailable()
 	}
-	c.seq++
-	id := strconv.Itoa(c.seq)
 	c.waiting[id] = ch
 	c.mu.Unlock()
 	defer func() {
@@ -269,6 +275,21 @@ func (c *Client) Secrets(ctx context.Context, r proto.SecretsRequest) (map[strin
 func (c *Client) Status(ctx context.Context) (out proto.Status, err error) {
 	err = c.call(ctx, proto.StatusRequest{}, &out)
 	return out, err
+}
+
+// Questions returns the open questions.
+func (c *Client) Questions(ctx context.Context) ([]proto.Approval, error) {
+	var out proto.Approvals
+	err := c.call(ctx, proto.Questions{}, &out)
+	return out.Items, err
+}
+
+// Answer answers a question. ruleError is the code of why its rule could not be
+// saved, although the answer counts this once.
+func (c *Client) Answer(ctx context.Context, question string, m proto.Answer) (ruleError string, err error) {
+	var out proto.AnswerResult
+	err = c.callAs(ctx, question, m, &out) // the ids of questions are no numbers
+	return out.RuleError, err
 }
 
 func (c *Client) Pair(ctx context.Context, provider string) error {

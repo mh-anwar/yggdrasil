@@ -69,7 +69,7 @@ func runCmd(ctx context.Context, _ *command, args []string) error {
 		r, _ := run.NotStarted(err, os.Stderr)
 		return exitError{r.ExitCode, nil}
 	}
-	q := proto.SecretsRequest{Program: path, Inline: program.Inline(path), Secrets: map[string]proto.SecretRef{}}
+	q := proto.SecretsRequest{Program: path, Inline: program.Inline(path), Replaceable: program.Replaceable(path), Secrets: map[string]proto.SecretRef{}}
 	for _, n := range names {
 		name, ref, err := parseRef(n)
 		if err != nil {
@@ -164,8 +164,9 @@ func parseRef(s string) (string, proto.SecretRef, error) {
 
 const rulesHelp = `
 Rules are changed in the Yggdrasil extension: click its button in the browser.
-There is no command for it, so that no agent can use one. You can also edit the
-file yourself.
+"Always allow" and "Never" in ygg approve make rules, too. There is no other
+command for it, so that no agent stumbles on one. You can also edit the file
+yourself, for example to take a rule back.
 
 Of all rules that fit, the strictest wins: never, then ask, then allow.`
 

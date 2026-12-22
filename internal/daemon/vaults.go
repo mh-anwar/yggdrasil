@@ -22,25 +22,26 @@ import (
 )
 
 // configured reads config.json. If it has a mistake no password manager is
-// used at all, and ygg status shows config.json with state error.
-func configured() []vault.Provider {
+// used at all, and ygg status shows config.json with state error. terminal
+// means that no browser may answer, which then holds as well.
+func configured() (ps []vault.Provider, terminal bool) {
 	b, err := os.ReadFile(filepath.Join(paths.Config(), "config.json"))
 	if errors.Is(err, fs.ErrNotExist) {
-		return []vault.Provider{keepassxc.New()}
+		return []vault.Provider{keepassxc.New()}, false
 	}
 	if err == nil {
-		var ps []vault.Provider
-		if ps, err = parseConfig(b); err == nil {
-			return ps
+		if ps, terminal, err = parseConfig(b); err == nil {
+			return ps, terminal
 		}
 	}
-	return []vault.Provider{badConfig{}}
+	return []vault.Provider{badConfig{}}, true
 }
 
-func parseConfig(b []byte) ([]vault.Provider, error) {
+func parseConfig(b []byte) (ps []vault.Provider, terminal bool, err error) {
 	var c struct {
-		Version   int `json:"version"`
-		Providers []struct {
+		Version   int    `json:"version"`
+		Answers   string `json:"answers"`
+		Providers *[]struct {
 			Name    string   `json:"name"`
 			Command string   `json:"command"`
 			Vaults  []string `json:"vaults"`
@@ -49,21 +50,28 @@ func parseConfig(b []byte) ([]vault.Provider, error) {
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&c); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if _, err := d.Token(); err != io.EOF || c.Version != 1 {
-		return nil, errors.New("not a version 1 file")
+		return nil, false, errors.New("not a version 1 file")
+	}
+	if c.Answers != "" && c.Answers != "browser" && c.Answers != "terminal" {
+		return nil, false, errors.New("answers must be browser or terminal")
+	}
+	terminal = c.Answers == "terminal"
+	if c.Providers == nil {
+		return []vault.Provider{keepassxc.New()}, terminal, nil
 	}
 	var out []vault.Provider
 	seen := map[string]bool{}
-	for _, p := range c.Providers {
+	for _, p := range *c.Providers {
 		bad := seen[p.Name] || (p.Name == "keepassxc") != (p.Command == "") ||
 			p.Command != "" && !filepath.IsAbs(p.Command) || (p.Name == "1password") != (len(p.Vaults) > 0)
 		for _, v := range p.Vaults {
 			bad = bad || v == "" || v[0] == '-' // op would take it for an option
 		}
 		if bad {
-			return nil, errors.New("a provider is not valid")
+			return nil, false, errors.New("a provider is not valid")
 		}
 		seen[p.Name] = true
 		switch p.Name {
@@ -74,10 +82,10 @@ func parseConfig(b []byte) ([]vault.Provider, error) {
 		case "bitwarden":
 			out = append(out, bitwarden.New(p.Command))
 		default:
-			return nil, errors.New("unknown provider")
+			return nil, false, errors.New("unknown provider")
 		}
 	}
-	return out, nil
+	return out, terminal, nil
 }
 
 type badConfig struct{}

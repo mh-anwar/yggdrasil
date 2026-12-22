@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/mh-anwar/yggdrasil/internal/ipc"
+	"github.com/mh-anwar/yggdrasil/internal/proto"
+	"github.com/mh-anwar/yggdrasil/internal/remote"
 	"github.com/mh-anwar/yggdrasil/internal/vault"
 )
 
@@ -35,6 +37,9 @@ type server struct {
 	version   string
 	providers []vault.Provider
 	quit      func()
+	// refusal says why a browser may not answer questions and change rules:
+	// "", remote_controlled or terminal_only.
+	refusal func(io.ReadWriteCloser) string
 
 	conns    sync.WaitGroup
 	requests sync.WaitGroup // Add only while mu is held and closing is false
@@ -54,14 +59,26 @@ type server struct {
 	rulesFile []byte // as last read or written
 }
 
-func newServer(version string, providers []vault.Provider, quit func()) *server {
+func newServer(version string, providers []vault.Provider, terminal bool, quit func()) *server {
 	s := &server{
-		version: version, providers: providers, quit: quit,
+		version: version, providers: providers, quit: quit, refusal: refusal(terminal),
 		open: map[*conn]bool{}, busy: map[tabKey]bool{}, paused: map[tabKey]paused{},
 	}
 	s.idle = time.AfterFunc(idleTime, s.idled)
 	s.rules() // from here on, changes of the file are noticed
 	return s
+}
+
+func refusal(terminal bool) func(io.ReadWriteCloser) string {
+	return func(rw io.ReadWriteCloser) string {
+		if terminal {
+			return proto.TerminalOnly
+		}
+		if pid, err := ipc.PeerPID(rw); err != nil || !remote.MayAnswer(pid) {
+			return proto.RemoteControlled
+		}
+		return ""
+	}
 }
 
 // Run serves until ctx ends, a stop message arrives or nobody needs it. It
@@ -73,7 +90,8 @@ func Run(ctx context.Context, version string) error {
 	}
 	ctx, quit := context.WithCancel(ctx)
 	defer quit()
-	s := newServer(version, configured(), quit)
+	providers, terminal := configured()
+	s := newServer(version, providers, terminal, quit)
 	defer context.AfterFunc(ctx, func() { l.Close() })()
 	for {
 		c, err := l.Accept()

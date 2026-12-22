@@ -246,6 +246,9 @@ func statusCmd(ctx context.Context, _ *command, args []string) error {
 		if b.Version != Version {
 			note = ". The program is " + Version + ": update the older one"
 		}
+		if !b.MayAnswer {
+			note += ". It cannot answer questions, by your settings or because it is under remote control: use ygg approve"
+		}
 		row("Browser", "%s connected, extension %s%s", b.Browser, b.Version, note)
 	}
 	for _, p := range st.Providers {

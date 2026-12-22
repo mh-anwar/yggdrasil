@@ -16,3 +16,6 @@ func enableEscapes() (restore func()) {
 	windows.SetConsoleMode(h, mode|windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING|windows.ENABLE_PROCESSED_OUTPUT)
 	return func() { windows.SetConsoleMode(h, mode) }
 }
+
+// discardInput forgets what was typed but not read yet.
+func discardInput() { windows.FlushConsoleInputBuffer(windows.Handle(os.Stdin.Fd())) }

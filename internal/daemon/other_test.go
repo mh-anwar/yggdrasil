@@ -73,7 +73,7 @@ func TestRoles(t *testing.T) {
 		for role, p := range peers {
 			for owner, ms := range msgs {
 				for _, m := range ms {
-					if owner != role {
+					if owner != role && !(role == proto.RoleUser && m.Type() == "answer") {
 						p.send("9", m)
 						p.failsWith("9", proto.NotAllowed)
 					}
@@ -366,11 +366,20 @@ func TestAskForSecrets(t *testing.T) {
 			t.Error("wrong values")
 		}
 
-		// The last browser goes away.
+		// The question stays when the last browser goes away.
 		a.send("3", command(refs))
 		want[proto.Approvals](b)
 		b.close()
-		a.failsWith("3", proto.NoAnswer)
+		synctest.Wait()
+		u := h.user()
+		u.send("1", proto.Questions{})
+		_, r = want[proto.Result](u)
+		var open proto.Approvals
+		if r.Into(&open); len(open.Items) != 2 {
+			t.Error(open)
+		}
+		a.send("3", proto.Cancel{})
+		a.failsWith("3", proto.Cancelled)
 	})
 	bubble(t, func(h *harness) {
 		h.setRules(askAll)
@@ -722,16 +731,26 @@ func TestIdle(t *testing.T) {
 
 func TestConfig(t *testing.T) {
 	good := `{"version":1,"providers":[{"name":"keepassxc"},{"name":"1password","command":"/usr/bin/op","vaults":["Agents"]},{"name":"bitwarden","command":"/usr/local/bin/bw"}]}`
-	if ps, err := parseConfig([]byte(good)); err != nil || len(ps) != 3 || ps[1].Name() != "1password" {
+	if ps, terminal, err := parseConfig([]byte(good)); err != nil || terminal || len(ps) != 3 || ps[1].Name() != "1password" {
 		t.Error(ps, err)
 	}
+	for c, want := range map[string]bool{`{"version":1,"answers":"terminal"}`: true, `{"version":1,"answers":"browser"}`: false, `{"version":1}`: false} {
+		if ps, terminal, err := parseConfig([]byte(c)); err != nil || terminal != want || len(ps) != 1 || ps[0].Name() != "keepassxc" {
+			t.Error(c, ps, terminal, err)
+		}
+	}
+	t.Setenv("YGG_HOME", t.TempDir())
+	os.WriteFile(filepath.Join(paths.Config(), "config.json"), []byte(`{"version":1,"answers":"termial"}`), 0o600)
+	if ps, terminal := configured(); !terminal || ps[0].Name() != "config.json" {
+		t.Error("a mistake lets browsers answer")
+	}
 	for _, bad := range []string{
-		``, `{}`, `{"version":2,"providers":[]}`, `{"version":1,"x":1}`, good + "x",
+		``, `{}`, `{"version":1,"answers":"yes"}`, `{"version":2,"providers":[]}`, `{"version":1,"x":1}`, good + "x",
 		`{"version":1,"providers":[{"name":"bitwarden","command":"bw"}]}`, `{"version":1,"providers":[{"name":"bitwarden"}]}`,
 		`{"version":1,"providers":[{"name":"1password","command":"/op"}]}`, `{"version":1,"providers":[{"name":"1password","command":"/op","vaults":["-x"]}]}`,
 		`{"version":1,"providers":[{"name":"keepassxc"},{"name":"keepassxc"}]}`, `{"version":1,"providers":[{"name":"other","command":"/x"}]}`,
 	} {
-		if _, err := parseConfig([]byte(bad)); err == nil {
+		if _, _, err := parseConfig([]byte(bad)); err == nil {
 			t.Errorf("accepted %s", bad)
 		}
 	}
@@ -803,6 +822,164 @@ func TestPrograms(t *testing.T) {
 		}
 		if h.v.called() != calls {
 			t.Error("never must not reach the vault")
+		}
+	})
+}
+
+// A browser that a program controls, or any if the settings say so, can sign
+// in but not decide.
+func TestBrowserThatMayNotAnswer(t *testing.T) {
+	for _, why := range []string{proto.RemoteControlled, proto.TerminalOnly} {
+		bubble(t, func(h *harness) {
+			h.setRules(askAll)
+			h.refusal = why
+			c := h.connect()
+			c.role = proto.RoleBrowser
+			c.send("", proto.Hello{Protocol: 1, Role: proto.RoleBrowser, Browser: "chromium"})
+			if _, w := want[proto.Welcome](c); w.MayAnswer == nil || *w.MayAnswer || w.Reason != why {
+				t.Errorf("%+v", w)
+			}
+			want[proto.Approvals](c)
+			h.refusal = ""
+			free := h.connect()
+			free.role = proto.RoleBrowser
+			free.send("", proto.Hello{Protocol: 1, Role: proto.RoleBrowser, Browser: "firefox"})
+			if _, w := want[proto.Welcome](free); w.MayAnswer == nil || !*w.MayAnswer || w.Reason != "" {
+				t.Errorf("%+v", w)
+			}
+			want[proto.Approvals](free)
+
+			u, a := h.user(), h.agent("claude")
+			u.send("1", proto.StatusRequest{})
+			_, r := want[proto.Result](u)
+			var st proto.Status
+			if r.Into(&st); st.Browsers[0].MayAnswer || !st.Browsers[1].MayAnswer {
+				t.Errorf("%+v", st.Browsers)
+			}
+
+			a.send("1", signIn(gh))
+			c.tabs("exact", at(42, gh))
+			free.tabs("none")
+			_, m := want[proto.Approvals](c) // it may show the question
+			want[proto.Approvals](free)
+			id := m.Items[0].ID
+			before, _ := os.ReadFile(paths.Rules())
+			for _, d := range []string{"allow_once", "allow_always", "refuse", "never"} {
+				c.send(id, proto.Answer{Decision: d})
+				c.failsWith(id, why)
+			}
+			rule := proto.Rule{Agent: "claude", Site: "github.com", Use: "sign_in", Action: "allow"}
+			c.send("r1", proto.PutRule{Rule: rule})
+			c.failsWith("r1", why)
+			c.send("r2", proto.DeleteRule{Rule: rule})
+			c.failsWith("r2", why)
+			if after, _ := os.ReadFile(paths.Rules()); string(after) != string(before) {
+				t.Error("the rules changed")
+			}
+			c.send("r3", proto.GetRules{})
+			want[proto.Rules](c)
+			a.quiet()
+
+			// The user answers elsewhere, and the sign-in goes on in it.
+			free.send(id, proto.Answer{Decision: "allow_once"})
+			want[proto.Approvals](free)
+			want[proto.Approvals](c)
+			op, _ := want[proto.Start](c)
+			c.send(op, form(1, "password"))
+			want[proto.Fill](c)
+			c.send(op, done("signed_in", ""))
+			a.result("1", "signed_in", "")
+		})
+	}
+}
+
+// ygg approve.
+func TestAnswersOfAUser(t *testing.T) {
+	bubble(t, func(h *harness) {
+		h.setRules(askAll)
+		u, a := h.user(), h.agent("claude")
+		ask := func() proto.Approval {
+			h.Helper()
+			synctest.Wait()
+			u.send("1", proto.Questions{})
+			id, r := want[proto.Result](u)
+			var m proto.Approvals
+			if r.Into(&m); id != "1" || len(m.Items) != 1 {
+				h.Fatalf("%s %+v", id, m)
+			}
+			return m.Items[0]
+		}
+		reply := func(q string) (out proto.AnswerResult) {
+			h.Helper()
+			id, r := want[proto.Result](u)
+			if r.Into(&out); id != q {
+				h.Error(id)
+			}
+			return out
+		}
+		refs := map[string]proto.SecretRef{"A": {URL: "example.com"}}
+		req := proto.SecretsRequest{Program: "/usr/bin/gh", Secrets: refs}
+		a.send("1", req) // no browser is there
+		q := ask()
+		u.send(q.ID, proto.Answer{Decision: "allow_once"}) // which account?
+		u.failsWith(q.ID, proto.QuestionClosed)
+		u.send(q.ID, proto.Answer{Decision: "allow_always", AccountID: q.Accounts[0].ID})
+		if out := reply(q.ID); out.RuleError != "" {
+			t.Error(out)
+		}
+		want[proto.Result](a)
+		u.send(q.ID, proto.Answer{Decision: "refuse"})
+		u.failsWith(q.ID, proto.QuestionClosed)
+		if set, _ := h.s.rules(); len(set.Rules) != 1 || set.Rules[0].Program != "/usr/bin/gh" {
+			t.Error(set)
+		}
+
+		// Always where it cannot be.
+		req.Program, req.Inline = "/usr/bin/sh", true
+		a.send("2", req)
+		q = ask()
+		u.send(q.ID, proto.Answer{Decision: "allow_always", AccountID: q.Accounts[0].ID})
+		if out := reply(q.ID); out.RuleError != proto.BadRequest {
+			t.Error(out)
+		}
+		want[proto.Result](a)
+
+		// Not open to an agent.
+		a.send("3", proto.Questions{})
+		a.failsWith("3", proto.NotAllowed)
+		a.send("a9", proto.Answer{Decision: "allow_once"})
+		a.failsWith("a9", proto.NotAllowed)
+	})
+}
+
+func TestReplaceableAndUnreadablePrograms(t *testing.T) {
+	refs := map[string]proto.SecretRef{"A": {URL: "github.com", Field: "api-key"}}
+	bubble(t, func(h *harness) {
+		h.setRules(askAll)
+		mine := filepath.Join(h.home, "deploy")
+		os.WriteFile(mine, []byte("#!/bin/sh\n"), 0o700)
+		a, b := h.agent("claude"), h.browser("firefox")
+		for i, req := range []proto.SecretsRequest{{Program: "/opt/tool", Replaceable: true, Secrets: refs}, {Program: mine, Secrets: refs}} {
+			id := fmt.Sprint(i)
+			a.send(id, req)
+			_, m := want[proto.Approvals](b)
+			q := m.Items[0]
+			if !q.Replaceable || q.Always || q.Inline {
+				t.Errorf("%+v", q)
+			}
+			b.send(q.ID, proto.Answer{Decision: "allow_always"})
+			want[proto.Approvals](b)
+			b.failsWith(q.ID, proto.BadRequest)
+			want[proto.Result](a)
+		}
+		// A rule by hand counts.
+		h.setRules(strings.Replace(rule("claude", "github.com", "command", "allow"), `"action"`, `"program":"`+mine+`","action"`, 1))
+		a.send("5", proto.SecretsRequest{Program: mine, Secrets: refs})
+		want[proto.Result](a)
+
+		for _, path := range []string{"/usr/bin/g\u202eh", "/usr/bin/gh\nx", "/usr/bin/a  b", "/usr/bin/\u3164gh"} {
+			a.send("6", proto.SecretsRequest{Program: path, Secrets: refs})
+			a.failsWith("6", proto.BadRequest)
 		}
 	})
 }

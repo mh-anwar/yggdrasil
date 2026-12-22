@@ -62,6 +62,9 @@ if (verb === 'add') {
     this.env.DISPLAY = ':' + (100 + process.pid % 900);
     const x = this.start('Xvfb', [this.env.DISPLAY, '-screen', '0', '1600x1000x24', '-nolisten', 'tcp']);
     await until('Xvfb', () => { if (x.exitCode !== null) throw new Error('Xvfb did not start'); return this.sh('xdotool', 'getdisplaygeometry'); });
+    // D-Bus starts dunst for the notifications. They must not lie on the toolbar.
+    fs.mkdirSync(`${this.config}/dunst`, { recursive: true });
+    fs.writeFileSync(`${this.config}/dunst/dunstrc`, '[global]\norigin = bottom-left\n');
     this.start('dbus-daemon', ['--session', '--nofork', '--address=' + this.env.DBUS_SESSION_BUS_ADDRESS]);
     fs.writeFileSync(`${this.T}/i3.conf`, `font pango:monospace 8\nipc-socket ${this.T}/i3.sock\nfocus_follows_mouse no\nfocus_on_window_activation focus\nfor_window [class="KeePassXC"] floating enable\n`);
     this.start('i3', ['-c', `${this.T}/i3.conf`], { I3SOCK: '' });
@@ -125,7 +128,42 @@ if (verb === 'add') {
     return { rpc, signIn: args => call('sign_in', args), command: args => call('run_with_secrets', args) };
   }
 
+  /** ygg on a terminal of its own, with somebody who reads and types. */
+  terminal(args) {
+    const p = spawn('python3', ['-c', 'import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))', this.ygg, ...args], { env: this.env, cwd: this.home, stdio: 'pipe', detached: true });
+    this.procs.push(p);
+    const t = { text: '', at: 0, ended: new Promise(ok => p.on('exit', ok)) };
+    for (const s of [p.stdout, p.stderr]) s.setEncoding('utf8').on('data', d => { t.text += d; this.said += d; });
+    t.sees = what => until(`"${what}" on the terminal`, () => { const i = t.text.indexOf(what, t.at); if (i < 0) return false; t.at = i + what.length; return true; });
+    t.types = s => p.stdin.write(s);
+    return t;
+  }
+  shot(file) { execFileSync('import', ['-window', 'root', file], { env: this.env }); }
+
   // --- browsers
+  /** Chromium as a user starts it: no debugger, nothing that controls it. Only the mouse and the keyboard of the screen reach it. */
+  async freeChromium() {
+    const profile = `${this.T}/free`, hosts = 'NativeMessagingHosts', root = `${os.homedir()}/.cache/ms-playwright`;
+    fs.mkdirSync(`${profile}/Default`, { recursive: true }); fs.mkdirSync(`${profile}/${hosts}`);
+    fs.copyFileSync(`${this.config}/chromium/${hosts}/yggdrasil_host.json`, `${profile}/${hosts}/yggdrasil_host.json`);
+    const id = JSON.parse(fs.readFileSync(path.join(ROOT, 'testdata/protocol/extension-ids.json'))).chromium[0];
+    fs.writeFileSync(`${profile}/Default/Preferences`, JSON.stringify({ extensions: { pinned_extensions: [id] } })); // so that its button is on the toolbar
+    const exe = process.env.YGG_CHROMIUM || fs.readdirSync(root).filter(d => /^chromium-\d+$/.test(d)).sort().map(d => `${root}/${d}/chrome-linux64/chrome`).filter(f => fs.existsSync(f)).pop();
+    const p = this.start(exe, ['--no-sandbox', '--no-first-run', '--disable-gpu', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--password-store=basic', `--user-data-dir=${profile}`, `--load-extension=${path.join(ROOT, 'extension/dist/chromium')}`, 'about:blank']);
+    await until('the window of the free browser', () => this.sh('xdotool', 'search', '--onlyvisible', '--name', 'about:blank'), 40000);
+    return {
+      /** The toolbar moves things about. The number of open questions is the only thing in this red up there. */
+      openPopup: async () => {
+        const [x, y] = await until('the red number on the button', () => {
+          const rgb = execFileSync('import', ['-window', 'root', '-depth', '8', 'rgb:-'], { env: this.env, maxBuffer: 1e8 });
+          for (let y = 60; y < 110; y++) for (let x = 0; x < 1600; x++) { const i = 3 * (1600 * y + x); if (rgb[i] === 0xb3 && rgb[i + 1] === 0x26 && rgb[i + 2] === 0x1e) return [x, y]; }
+          return null;
+        });
+        this.sh('xdotool', 'mousemove', String(x), String(y), 'click', '1');
+      },
+      quit: () => new Promise(ok => { p.on('exit', ok); process.kill(-p.pid, 'SIGTERM'); fs.rmSync(`${profile}/${hosts}`, { recursive: true }); }),
+    };
+  }
   async browser(kind) {
     const b = new RealBrowser(kind, this);
     this.browsers.push(b);

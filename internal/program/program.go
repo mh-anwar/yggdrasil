@@ -10,13 +10,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/mh-anwar/yggdrasil/internal/proto"
 )
 
 // ErrUnusable is a program that is there but cannot be named in a rule or
-// started: no permission, or a path that is too long or not UTF-8.
+// started: no permission, or a path that is too long or does not show as what it is.
 var ErrUnusable = errors.New("program: cannot be used")
 
 // Resolve returns the full path of what name means in the folder dir, or in
@@ -42,10 +43,22 @@ func Resolve(name, dir string) (string, error) {
 	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
 		return "", fs.ErrNotExist
 	}
-	if err != nil || !filepath.IsAbs(path) || !utf8.ValidString(path) || utf8.RuneCountInString(path) > proto.MaxProgram {
+	if err != nil || !filepath.IsAbs(path) || !Readable(path) || utf8.RuneCountInString(path) > proto.MaxProgram {
 		return "", ErrUnusable
 	}
 	return filepath.Clean(path), nil
+}
+
+// Readable reports whether a path shows on a screen as what it is: nothing
+// invisible, no line break, nothing that changes the direction of the text, and
+// no space that looks like another number of spaces.
+func Readable(path string) bool {
+	for _, r := range path {
+		if !unicode.IsPrint(r) || strings.ContainsRune("\u115f\u1160\u2800\u3164\uffa0", r) { // the last are letters without a shape
+			return false
+		}
+	}
+	return !strings.Contains(path, "  ") && utf8.ValidString(path)
 }
 
 // Programs whose work is to run code or other programs that they are given:
@@ -92,6 +105,9 @@ func Inline(path string) bool {
 // Replaceable reports whether programs of the user can put something else in
 // the place of this one.
 func Replaceable(path string) bool {
+	if outside(path) || outside(target(path)) {
+		return true
+	}
 	for _, start := range []string{path, target(path)} {
 		for p := start; ; p = filepath.Dir(p) {
 			if writable(p) {

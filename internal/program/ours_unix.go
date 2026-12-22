@@ -9,6 +9,9 @@ import (
 	"syscall"
 )
 
+// outside is for Windows, where the access list is not read.
+func outside(string) bool { return false }
+
 // ours reports whether we may write there, or give ourselves the right to.
 func ours(i fs.FileInfo) bool {
 	st, ok := i.Sys().(*syscall.Stat_t)

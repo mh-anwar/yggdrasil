@@ -30,11 +30,12 @@ type wanted struct {
 
 // secrets releases the keys of one command: all or none.
 func (s *server) secrets(ctx context.Context, agent string, req proto.SecretsRequest) (res proto.SecretsResult, err error) {
-	if !filepath.IsAbs(req.Program) {
+	if !filepath.IsAbs(req.Program) || !program.Readable(req.Program) {
 		return res, proto.NewError(proto.BadRequest)
 	}
 	// Not only what the client says: an old one may know fewer such programs.
-	prog := rules.Program{Path: req.Program, Inline: req.Inline || program.Inline(req.Program)}
+	prog := rules.Program{Path: req.Program, Inline: req.Inline || program.Inline(req.Program),
+		Replaceable: req.Replaceable || program.Replaceable(req.Program)}
 	var ws []*wanted
 	for name, ref := range req.Secrets {
 		page, err := site.Named(ref.URL)
@@ -236,7 +237,7 @@ func (s *server) status(ctx context.Context) proto.Status {
 	wg.Wait()
 	s.mu.Lock()
 	for _, b := range s.browsers {
-		out.Browsers = append(out.Browsers, proto.Browser{Browser: b.hello.Browser, Version: b.hello.Version})
+		out.Browsers = append(out.Browsers, proto.Browser{Browser: b.hello.Browser, Version: b.hello.Version, MayAnswer: b.refusal == ""})
 	}
 	s.mu.Unlock()
 	if set, err := s.rules(); err == nil {
