@@ -1,0 +1,3 @@
+[submodule "vendor/vulpine"]
+	path = vendor/vulpine
+	url = https://github.com/msevaroli/vulpine

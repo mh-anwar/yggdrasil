@@ -1,0 +1,11 @@
+{
+  "name": "agent-keys",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lets AI agents use your real Firefox in the background and log in with KeePassXC, without the passwords reaching the agent",
+  "license": "MIT",
+  "bin": { "agent-keys": "bin/agent-keys.js" },
+  "scripts": { "test": "node --test test/unit.test.js", "test:e2e": "node test/e2e.js" },
+  "engines": { "node": ">=22" },
+  "dependencies": { "tweetnacl": "1.0.3" }
+}
