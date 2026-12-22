@@ -1,0 +1,364 @@
+package proto
+
+import (
+	"regexp"
+	"slices"
+
+	"github.com/mh-anwar/yggdrasil/internal/vault"
+)
+
+var (
+	agentName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	envName   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	browsers  = set("firefox", "chrome", "edge", "brave", "chromium")
+	matches   = set("exact", "no_fragment", "no_query", "origin", "none")
+	decisions = set("allow_once", "allow_always", "refuse", "never")
+)
+
+// ValidAgent reports whether s can be the name of an agent.
+func ValidAgent(s string) bool { return agentName.MatchString(s) }
+
+// Opening.
+
+type Hello struct {
+	Protocol int    `json:"protocol"`
+	Role     string `json:"role"`
+	Agent    string `json:"agent,omitempty"`   // role agent only
+	Browser  string `json:"browser,omitempty"` // role browser only
+	Version  string `json:"version"`
+}
+
+func (Hello) Type() string { return "hello" }
+
+// Another protocol number may bring other fields, so then only the number
+// counts and the daemon can answer version_mismatch.
+func (m Hello) valid() bool {
+	if m.Protocol != Protocol {
+		return m.Protocol != 0
+	}
+	switch m.Role {
+	case RoleAgent:
+		return ValidAgent(m.Agent)
+	case RoleBrowser:
+		return browsers[m.Browser]
+	}
+	return m.Role == RoleUser
+}
+
+type Welcome struct {
+	Protocol int    `json:"protocol"`
+	Version  string `json:"version"`
+}
+
+func (Welcome) Type() string  { return "welcome" }
+func (m Welcome) valid() bool { return m.Protocol != 0 }
+
+// Client to daemon.
+
+type SignIn struct {
+	URL     string `json:"url"`
+	TabID   *int   `json:"tab_id,omitempty"`
+	Account string `json:"account,omitempty"`
+}
+
+func (SignIn) Type() string { return "sign_in" }
+func (m SignIn) valid() bool {
+	return within(m.URL, MaxURL) && (m.Account == "" || within(m.Account, MaxAccount))
+}
+
+type SignInResult struct {
+	Status  string `json:"status"`
+	Reason  string `json:"reason,omitempty"`
+	Message string `json:"message"`
+	Site    string `json:"site,omitempty"`
+	Account string `json:"account,omitempty"`
+	Browser string `json:"browser,omitempty"`
+	TabID   int    `json:"tab_id"`
+}
+
+// NewSignInResult fills in the fixed text. An unknown pair becomes
+// failed/unclear.
+func NewSignInResult(status, reason string) SignInResult {
+	text, ok := outcomeTexts[outcome{status, reason}]
+	if !ok {
+		status, reason = "failed", "unclear"
+		text = outcomeTexts[outcome{status, reason}]
+	}
+	return SignInResult{Status: status, Reason: reason, Message: text}
+}
+
+type SecretRef struct {
+	URL     string `json:"url"`
+	Account string `json:"account,omitempty"`
+	Field   string `json:"field,omitempty"` // empty means password
+}
+
+type SecretsRequest struct {
+	Program string               `json:"program"`
+	Secrets map[string]SecretRef `json:"secrets"`
+}
+
+func (SecretsRequest) Type() string { return "secrets" }
+func (m SecretsRequest) valid() bool {
+	for name, r := range m.Secrets {
+		if !envName.MatchString(name) || !within(r.URL, MaxURL) || r.Account != "" && !within(r.Account, MaxAccount) {
+			return false
+		}
+	}
+	return m.Program != "" && len(m.Secrets) > 0 && len(m.Secrets) <= MaxSecrets
+}
+
+// SecretsResult is the only reply that carries secrets.
+type SecretsResult struct {
+	Values map[string]vault.Secret
+}
+
+type Cancel struct{}
+
+func (Cancel) Type() string { return "cancel" }
+func (Cancel) valid() bool  { return true }
+
+type StatusRequest struct{}
+
+func (StatusRequest) Type() string { return "status" }
+func (StatusRequest) valid() bool  { return true }
+
+// Status is the result of a StatusRequest.
+type Status struct {
+	Version   string          `json:"version"`
+	PID       int             `json:"pid"`
+	Browsers  []Browser       `json:"browsers"`
+	Providers []ProviderState `json:"providers"`
+	Rules     RulesState      `json:"rules"`
+}
+
+type Browser struct {
+	Browser string `json:"browser"`
+	Version string `json:"version"`
+}
+
+type ProviderState struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
+}
+
+type RulesState struct {
+	OK    bool `json:"ok"`
+	Count int  `json:"count"`
+}
+
+type Pair struct {
+	Provider string `json:"provider"`
+}
+
+func (Pair) Type() string  { return "pair" }
+func (m Pair) valid() bool { return m.Provider != "" }
+
+type Unlock struct {
+	Provider string
+	Secret   vault.Secret
+}
+
+func (Unlock) Type() string  { return "unlock" }
+func (m Unlock) valid() bool { return m.Provider != "" && validSecret(m.Secret) }
+
+type AddCode struct {
+	URL     string
+	Account string
+	OTPAuth vault.Secret
+}
+
+func (AddCode) Type() string { return "add_code" }
+func (m AddCode) valid() bool {
+	return SignIn{URL: m.URL, Account: m.Account}.valid() && validSecret(m.OTPAuth)
+}
+
+type Stop struct{}
+
+func (Stop) Type() string { return "stop" }
+func (Stop) valid() bool  { return true }
+
+// Tab is one candidate in an ambiguous_tab error.
+type Tab struct {
+	TabID   int    `json:"tab_id"`
+	Browser string `json:"browser"`
+}
+
+// Account is one choice: in an ambiguous_account error with Vault, in a
+// question with ID.
+type Account struct {
+	ID      string `json:"id,omitempty"`
+	Account string `json:"account"`
+	Name    string `json:"name"`
+	Vault   string `json:"vault,omitempty"`
+}
+
+// Daemon and extension.
+
+type Ping struct{}
+
+func (Ping) Type() string { return "ping" }
+func (Ping) valid() bool  { return true }
+
+type Pong struct{}
+
+func (Pong) Type() string { return "pong" }
+func (Pong) valid() bool  { return true }
+
+type FindTabs struct {
+	URL   string `json:"url"`
+	TabID *int   `json:"tab_id,omitempty"`
+}
+
+func (FindTabs) Type() string  { return "find_tabs" }
+func (m FindTabs) valid() bool { return within(m.URL, MaxURL) }
+
+type Tabs struct {
+	Match string     `json:"match"`
+	Tabs  []FoundTab `json:"tabs"`
+}
+
+type FoundTab struct {
+	TabID  int    `json:"tab_id"`
+	Origin string `json:"origin"`
+	Access bool   `json:"access"`
+}
+
+func (Tabs) Type() string  { return "tabs" }
+func (m Tabs) valid() bool { return matches[m.Match] && (m.Match == "none") == (len(m.Tabs) == 0) }
+
+type Start struct {
+	TabID  int    `json:"tab_id"`
+	Origin string `json:"origin"`
+}
+
+func (Start) Type() string  { return "start" }
+func (m Start) valid() bool { return within(m.Origin, MaxURL) }
+
+type Form struct {
+	Step         int      `json:"step"`
+	Origin       string   `json:"origin"`
+	ActionOrigin string   `json:"action_origin"`
+	Needs        []string `json:"needs"` // of username, password, code
+	Rejected     bool     `json:"rejected"`
+	Stale        bool     `json:"stale,omitempty"`
+}
+
+func (Form) Type() string { return "form" }
+func (m Form) valid() bool {
+	for i, n := range m.Needs {
+		if n != "username" && n != "password" && n != "code" || slices.Contains(m.Needs[:i], n) {
+			return false
+		}
+	}
+	return m.Step > 0 && within(m.Origin, MaxURL) && within(m.ActionOrigin, MaxURL) && len(m.Needs) > 0
+}
+
+type Fill struct {
+	Step      int    `json:"step"`
+	Origin    string `json:"origin"`
+	Values    Values `json:"values"`
+	ExpiresAt int64  `json:"expires_at,omitempty"` // ms since 1970, exactly when Values has a code
+}
+
+// Values are what goes into the page. Empty ones are left out.
+type Values struct {
+	Username string
+	Password vault.Secret
+	Code     vault.Secret
+}
+
+func (Fill) Type() string { return "fill" }
+func (m Fill) valid() bool {
+	return m.Step > 0 && within(m.Origin, MaxURL) && (m.ExpiresAt != 0) == (m.Values.Code != vault.Secret{})
+}
+
+type End struct{}
+
+func (End) Type() string { return "end" }
+func (End) valid() bool  { return true }
+
+type Done struct {
+	Outcome string `json:"outcome"` // signed_in, needs_user, failed, ended, error
+	Reason  string `json:"reason,omitempty"`
+	Cleared bool   `json:"cleared"`
+}
+
+func (Done) Type() string { return "done" }
+func (m Done) valid() bool {
+	switch m.Outcome {
+	case "signed_in", "ended":
+		return m.Reason == ""
+	case "needs_user", "failed":
+		return outcomeTexts[outcome{m.Outcome, m.Reason}] != ""
+	case "error":
+		return errorTexts[m.Reason] != ""
+	}
+	return false
+}
+
+type Approvals struct {
+	Items []Approval `json:"items"`
+}
+
+// Approval is one open question.
+type Approval struct {
+	ID        string    `json:"id"`
+	Agent     string    `json:"agent"`
+	Use       string    `json:"use"` // sign_in or command
+	Site      string    `json:"site"`
+	Program   string    `json:"program,omitempty"` // command only
+	Accounts  []Account `json:"accounts"`
+	ExpiresAt int64     `json:"expires_at"` // ms since 1970
+}
+
+func (Approvals) Type() string { return "approvals" }
+func (Approvals) valid() bool  { return true }
+
+type Answer struct {
+	Decision  string `json:"decision"` // allow_once, allow_always, refuse, never
+	AccountID string `json:"account_id,omitempty"`
+}
+
+func (Answer) Type() string  { return "answer" }
+func (m Answer) valid() bool { return decisions[m.Decision] }
+
+type Rule struct {
+	Agent  string `json:"agent"`
+	Site   string `json:"site"`
+	Use    string `json:"use"`
+	Action string `json:"action"`
+}
+
+type GetRules struct{}
+
+func (GetRules) Type() string { return "get_rules" }
+func (GetRules) valid() bool  { return true }
+
+// PutRule and DeleteRule carry a rule that package rules still has to check.
+type PutRule struct {
+	Rule Rule `json:"rule"`
+}
+
+func (PutRule) Type() string  { return "put_rule" }
+func (m PutRule) valid() bool { return m.Rule != Rule{} }
+
+type DeleteRule struct {
+	Rule Rule `json:"rule"`
+}
+
+func (DeleteRule) Type() string  { return "delete_rule" }
+func (m DeleteRule) valid() bool { return m.Rule != Rule{} }
+
+type Rules struct {
+	Default string `json:"default"`
+	Rules   []Rule `json:"rules"`
+}
+
+func (Rules) Type() string  { return "rules" }
+func (m Rules) valid() bool { return m.Default != "" }
+
+func validSecret(s vault.Secret) bool {
+	n := len(s.Reveal())
+	return n > 0 && n <= MaxSecret
+}
