@@ -1,0 +1,9 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "error",
+    "id": "a1",
+    "code": "internal",
+    "message": "Something went wrong inside Yggdrasil. Nothing secret is in this message."
+  }
+}

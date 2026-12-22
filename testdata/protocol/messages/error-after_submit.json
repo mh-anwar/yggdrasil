@@ -1,0 +1,10 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "error",
+    "id": "1",
+    "code": "vault_locked",
+    "message": "The password manager is locked. Ask the user to unlock it, then try again.",
+    "after_submit": true
+  }
+}

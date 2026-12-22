@@ -21,6 +21,8 @@ const (
 	MaxID      = 64 // characters, as all limits without a unit
 	MaxURL     = 8192
 	MaxAccount = 256
+	MaxProgram = 256
+	MaxName    = 128   // of a field or an environment variable
 	MaxSecrets = 16    // per command
 	MaxSecret  = 65536 // bytes
 	MinSecret  = 4     // bytes, for a command
@@ -203,12 +205,14 @@ func within(s string, max int) bool { return s != "" && utf8.RuneCountInString(s
 // Error is an error message. Its text never comes from a password manager, a
 // page or the system.
 type Error struct {
-	Code     string    `json:"code"`
-	Message  string    `json:"message"`
-	Vault    string    `json:"vault,omitempty"`
-	Name     string    `json:"name,omitempty"`
-	Tabs     []Tab     `json:"tabs,omitempty"`
-	Accounts []Account `json:"accounts,omitempty"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Vault   string `json:"vault,omitempty"`
+	Name    string `json:"name,omitempty"`
+	// AfterSubmit means that an earlier step of the sign-in was submitted.
+	AfterSubmit bool      `json:"after_submit,omitempty"`
+	Tabs        []Tab     `json:"tabs,omitempty"`
+	Accounts    []Account `json:"accounts,omitempty"`
 }
 
 // NewError returns the error with the fixed text of its code. An unknown code

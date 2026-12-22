@@ -85,7 +85,7 @@
   },
   "no_answer": {
     "message": "The user did not answer in time, so this counts as a refusal.",
-    "when": "120 s passed, or no browser is connected to show the question"
+    "when": "120 s passed, no browser is connected to show the question, or too many are open"
   },
   "rules_invalid": {
     "message": "The rules file has a mistake, so everything is refused until the user fixes it.",
@@ -110,6 +110,10 @@
   "vault_error": {
     "message": "The password manager refused the request.",
     "when": "any other provider error; its own text is never passed on"
+  },
+  "vault_too_old": {
+    "message": "The password manager's command line program is too old. The user has to update it.",
+    "when": "op older than 2.30"
   },
   "secret_too_short": {
     "message": "This value is too short to be removed from the output safely, so the command was not run.",

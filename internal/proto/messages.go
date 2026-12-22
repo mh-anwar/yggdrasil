@@ -102,11 +102,11 @@ type SecretsRequest struct {
 func (SecretsRequest) Type() string { return "secrets" }
 func (m SecretsRequest) valid() bool {
 	for name, r := range m.Secrets {
-		if !envName.MatchString(name) || !within(r.URL, MaxURL) || r.Account != "" && !within(r.Account, MaxAccount) {
+		if !envName.MatchString(name) || len(name) > MaxName || r.Field != "" && !within(r.Field, MaxName) || !within(r.URL, MaxURL) || r.Account != "" && !within(r.Account, MaxAccount) {
 			return false
 		}
 	}
-	return m.Program != "" && len(m.Secrets) > 0 && len(m.Secrets) <= MaxSecrets
+	return within(m.Program, MaxProgram) && len(m.Secrets) > 0 && len(m.Secrets) <= MaxSecrets
 }
 
 // SecretsResult is the only reply that carries secrets.
@@ -309,8 +309,16 @@ type Approval struct {
 	Use       string    `json:"use"` // sign_in or command
 	Site      string    `json:"site"`
 	Program   string    `json:"program,omitempty"` // command only
+	Keys      []Key     `json:"keys,omitempty"`    // command only
 	Accounts  []Account `json:"accounts"`
+	Always    bool      `json:"always"`     // whether "Always allow" would work
 	ExpiresAt int64     `json:"expires_at"` // ms since 1970
+}
+
+// Key is one value a command asks for.
+type Key struct {
+	Variable string `json:"variable"`
+	Field    string `json:"field"`
 }
 
 func (Approvals) Type() string { return "approvals" }

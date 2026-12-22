@@ -33,7 +33,7 @@ One static binary, `ygg`. The role comes from the arguments, tested in this orde
 
 The browsers pass these arguments themselves ([Chrome](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging), [Firefox](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_messaging)) **[tried]**; a host manifest cannot add arguments.
 
-**Daemon.** One per user. It holds the rules, the providers, running sign-ins and open questions. Whoever needs it first starts it: connect; if that fails, start `ygg daemon` detached and retry for 5 s. There is no login item or service. It takes an exclusive lock on `daemon.lock` first; the loser of a race exits and its starter connects to the winner. A stale socket file is removed only while holding that lock.
+**Daemon.** One per user. It holds the rules, the providers, running sign-ins and open questions. Whoever needs it first starts it: connect; if that fails, start `ygg daemon` detached and retry for 5 s. There is no login item or service. It takes an exclusive lock on `daemon.lock` first; the loser of a race exits and its starter connects to the winner. A stale socket file is removed only while holding that lock. The daemon writes the address of its socket into `daemon.lock`, and a client that finds none at its own address looks there: a cron job without `XDG_RUNTIME_DIR` reaches the same daemon. Once a minute the daemon checks that its socket is still there; if not, it makes a new one, and if it has lost its lock file, it ends. It gets only a short list of variables from the environment of whoever starts it.
 
 - Detached means: `setsid` on Linux and macOS. On Windows `CREATE_BREAKAWAY_FROM_JOB | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`, because the browser [kills the job of its native host](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_messaging#closing_the_native_app); if breaking away is refused, retry without that flag. Standard streams go to the null device. The working directory is the state folder.
 - It ends 5 minutes after its last connection closes, but not while it holds a Bitwarden session key or a 1Password token, since ending would lock those again.
@@ -59,7 +59,7 @@ Windows needs its own access list because the [default one lets everyone read](h
 | config | `$XDG_CONFIG_HOME/yggdrasil` or `~/.config/yggdrasil` | `~/Library/Application Support/Yggdrasil` | `%LOCALAPPDATA%\Yggdrasil` |
 | state | `$XDG_STATE_HOME/yggdrasil` or `~/.local/state/yggdrasil` | same folder | same folder |
 
-Config: `rules.json`, `config.json`. State: `history.jsonl`, `keepassxc.json` (pairing), `install.json`, `daemon.lock`. Folders 0700, files 0600, written to a temporary file and renamed. If `YGG_HOME` is set, config, state and socket all live in it (on Windows the pipe name gets a hash of it); tests use this.
+Config: `rules.json`, `config.json`. State: `history.jsonl`, `keepassxc.json` (pairing), `install.json`, `daemon.lock`. Folders 0700, files 0600, written to a temporary file and renamed; if `rules.json` is a link, its target is replaced, not the link. If `YGG_HOME` is set, config, state and socket all live in it (on Windows the pipe name gets a hash of it); tests use this.
 
 `config.json`, optional; without it, KeePassXC is the only provider:
 
@@ -122,10 +122,11 @@ daemon    {"type":"result","id":"1","result":{"status":"failed","reason":"reject
 daemon    {"type":"error","id":"1","code":"ambiguous_tab","message":"Several tabs show that address. Call again with the choice of one of these tabs.","tabs":[{"tab_id":42,"browser":"firefox","choice":"k3f9-42"},{"tab_id":57,"browser":"chrome","choice":"q81x-57"}]}
 daemon    {"type":"error","id":"1","code":"ambiguous_account","message":"Several accounts fit. Call again with one of these account names or ids.","accounts":[{"id":"keepassxc:5f1c0000000000000000000000000001","account":"mo@example.com","name":"GitHub","vault":"keepassxc"},{"id":"keepassxc:5f1c0000000000000000000000000003","account":"work@example.com","name":"GitHub work","vault":"keepassxc"}]}
 daemon    {"type":"error","id":"1","code":"denied_by_rule","message":"The user's rules do not allow this. Do not try again."}
+daemon    {"type":"error","id":"1","code":"vault_locked","message":"The password manager is locked. Ask the user to unlock it, then try again.","after_submit":true}
 agent     {"type":"cancel","id":"1"}
 ```
 
-A `result` means the form was reached and the outcome is known. An `error` means nothing was submitted by this call. `account` in a request matches an entry's user name or title without regard to case, or its id exactly; the ids in an `ambiguous_account` error tell apart entries with the same name.
+A `result` means the form was reached and the outcome is known. An `error` means nothing was submitted by this call, unless it carries `after_submit: true`: then a later step failed, for example because the vault was locked in between. After an error of the password manager, or a cancel, a sign-in that had submitted something can be continued like one that waits for the user. `account` in a request matches an entry's user name or title without regard to case, or its id exactly; the ids in an `ambiguous_account` error tell apart entries with the same name.
 
 | `status` | `reason` | `message` |
 |---|---|---|
@@ -146,7 +147,7 @@ A `result` means the form was reached and the outcome is known. An `error` means
 | `failed` | `browser_gone` | The browser or its extension stopped during the sign-in. |
 | `failed` | `timeout` | The sign-in took too long and was stopped. |
 
-Secrets for a command. The keys of one command stand or fall together: each key that needs asking is its own question, all shown at once, and any refusal refuses the command and withdraws the rest. `url` may omit `https://`. `field` is `password` (default), `username` or a custom field. `code` is refused with `no_field`: codes are for sign-ins only.
+Secrets for a command. The keys of one command stand or fall together: each key that needs asking is its own question, all shown at once, and any refusal refuses the command and withdraws the rest. `url` may omit `https://`. `field` is `password` (default), `username` or a custom field. `code` is refused with `no_field`: codes are for sign-ins only. Names of fields and variables have at most 128 characters, the program's name 256.
 
 ```
 agent     {"type":"secrets","id":"2","program":"gh","secrets":{"GH_TOKEN":{"url":"https://github.com","account":"mo@example.com","field":"api-key"}}}
@@ -205,11 +206,12 @@ extension {"type":"done","id":"op1","outcome":"error","reason":"no_form","cleare
 Questions and rules:
 
 ```
-daemon    {"type":"approvals","items":[{"id":"a1","agent":"claude","use":"sign_in","site":"github.com","accounts":[{"id":"keepassxc:5f1c0000000000000000000000000001","account":"mo@example.com","name":"GitHub"}],"expires_at":1767225720000}]}
-daemon    {"type":"approvals","items":[{"id":"a2","agent":"codex","use":"command","site":"api.example.com","program":"curl","accounts":[{"id":"keepassxc:5f1c0000000000000000000000000002","account":"svc","name":"Example API"}],"expires_at":1767225720000}]}
+daemon    {"type":"approvals","items":[{"id":"a1","agent":"claude","use":"sign_in","site":"github.com","accounts":[{"id":"keepassxc:5f1c0000000000000000000000000001","account":"mo@example.com","name":"GitHub"}],"expires_at":1767225720000,"always":true}]}
+daemon    {"type":"approvals","items":[{"id":"a2","agent":"codex","use":"command","site":"api.example.com","program":"curl","accounts":[{"id":"keepassxc:5f1c0000000000000000000000000002","account":"svc","name":"Example API"}],"expires_at":1767225720000,"keys":[{"variable":"API_TOKEN","field":"api-key"},{"variable":"API_USER","field":"username"}],"always":false}]}
 daemon    {"type":"approvals","items":[]}
 extension {"type":"answer","id":"a1","decision":"allow_always","account_id":"keepassxc:5f1c0000000000000000000000000001"}
 extension {"type":"answer","id":"a1","decision":"refuse"}
+daemon    {"type":"error","id":"a1","code":"internal","message":"Something went wrong inside Yggdrasil. Nothing secret is in this message."}
 extension {"type":"get_rules","id":"r1"}
 extension {"type":"put_rule","id":"r2","rule":{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}}
 extension {"type":"delete_rule","id":"r3","rule":{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}}
@@ -217,7 +219,7 @@ daemon    {"type":"rules","id":"r1","default":"ask","rules":[{"agent":"claude","
 daemon    {"type":"error","id":"r1","code":"rules_invalid","message":"The rules file has a mistake, so everything is refused until the user fixes it."}
 ```
 
-`approvals` is always the complete list and goes to every browser on connecting and on each change. `decision` is `allow_once`, `allow_always`, `refuse` or `never`; the first answer counts, later ones are ignored. `account_id` is required with an allowing answer when several accounts were offered. `get_rules`, `put_rule` and `delete_rule` answer with `rules`; `put_rule` replaces the rule with the same agent, site and use.
+`approvals` is always the complete list and goes to every browser on connecting and on each change. `decision` is `allow_once`, `allow_always`, `refuse` or `never`; the first answer counts, later ones are ignored. `account_id` is required with an allowing answer when several accounts were offered. For a command, `keys` lists what it gets; all keys from the same site and account are one question. `always` is false when a rule for this agent and host would not lead to `allow`, because an `ask` or `never` rule that covers more wins, or the host is a public suffix: the popup then offers no *Always allow* and says why. If the rule of an *Always allow* or *Never* cannot be saved, the answer still counts this once and the browser gets an `error` with the id of the question. `get_rules`, `put_rule` and `delete_rule` answer with `rules`; `put_rule` replaces the rule with the same agent, site and use.
 
 Sequences for the common cases are in `testdata/protocol/conversations/`.
 
@@ -279,6 +281,10 @@ Two tools. There is no tool to list entries, read rules or read history.
     "message": {
      "type": "string"
     },
+    "after_submit": {
+     "type": "boolean",
+     "description": "With status error: something had already been submitted to the site."
+    },
     "site": {
      "type": "string"
     },
@@ -322,7 +328,8 @@ Two tools. There is no tool to list entries, read rules or read history.
      "minProperties": 1,
      "maxProperties": 16,
      "propertyNames": {
-      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+      "maxLength": 128
      },
      "additionalProperties": {
       "type": "object",
@@ -341,7 +348,8 @@ Two tools. There is no tool to list entries, read rules or read history.
        },
        "field": {
         "type": "string",
-        "description": "password (default), username, or the name of a custom field"
+        "description": "password (default), username, or the name of a custom field",
+        "maxLength": 128
        }
       }
      }
@@ -496,13 +504,14 @@ One closed list. Texts are fixed; text from a password manager, a page or the sy
 | `ambiguous_account` | more than one entry, rule is allow; carries accounts | Several accounts fit. Call again with one of these account names or ids. |
 | `denied_by_rule` | a never rule | The user's rules do not allow this. Do not try again. |
 | `refused_by_user` | answer refuse or never | The user refused. |
-| `no_answer` | 120 s passed, or no browser is connected to show the question | The user did not answer in time, so this counts as a refusal. |
+| `no_answer` | 120 s passed, no browser is connected to show the question, or too many are open | The user did not answer in time, so this counts as a refusal. |
 | `rules_invalid` | rules.json does not parse or validate | The rules file has a mistake, so everything is refused until the user fixes it. |
 | `vault_not_running` | no KeePassXC socket; op or bw not found | The password manager is not running, or its browser integration is off. |
 | `vault_not_paired` | no association, or KeePassXC does not know it | The user has to connect Yggdrasil to the password manager once: ygg pair. |
 | `vault_locked` | locked database, no session key or token in memory | The password manager is locked. Ask the user to unlock it, then try again. |
 | `vault_timeout` | provider call ran out of time | The password manager did not answer in 30 s. A dialog of its own may be waiting for the user. |
 | `vault_error` | any other provider error; its own text is never passed on | The password manager refused the request. |
+| `vault_too_old` | op older than 2.30 | The password manager's command line program is too old. The user has to update it. |
 | `secret_too_short` | a secret under 4 bytes for a command | This value is too short to be removed from the output safely, so the command was not run. |
 | `code_exists` | add_code on an entry with a code | The entry already has an authenticator code. Yggdrasil does not replace it. |
 | `manual_step` | add_code with KeePassXC or 1Password | This password manager cannot take the code from another program. Follow the steps shown. |
@@ -523,12 +532,14 @@ Host permissions are enough to [read the address of a tab](https://developer.chr
 ### 3.2 Order of checks in the daemon
 
 1. The tab, as above. The origin is https, or http on `localhost`, `127.0.0.1` or `[::1]`; else `not_https`.
-2. An unfinished sign-in in that tab, by the same agent and on the same registrable domain, younger than 15 min: reuse its account and permission; go to 6.
+2. An unfinished sign-in in that tab, by the same agent, on the same registrable domain, for the same account if one is named, younger than 15 min: use its account, and go to 6 if the rule for the host is `allow`, or is `ask` and the user has already allowed this very host for it. Otherwise go on with 3. The 15 min are counted from the first pause and are not extended by going on. The record stays until a sign-in in the tab ends or pauses, so neither another agent's call nor a locked vault loses it.
 3. The rule for `sign_in`. `never` ends here, before the vault is touched.
 4. `Find` in all providers. No entry: `no_entry`, or the lock error if a provider was locked. `account` narrows. If the rule is `allow` and several remain: `ambiguous_account`.
 5. If the rule is `ask`: a question that lists the accounts, so the user picks one and the agent learns no account names first.
-6. `start`. On each `form`: check again that the origin is allowed as in 1; that its registrable domain is that of step 1; that the rule for its host is not `never`; that the chosen entry is still found for it; that `action_origin` is https (or localhost) with the same registrable domain, else `cross_site_form`. A later step on another domain ends as `needs_user`/`other_site`.
-7. Fetch only what `needs` lists, at that moment, and send `fill`. The password is fetched once per sign-in and never sent twice.
+6. `start`. On each `form`: check again that the origin is allowed as in 1; that its registrable domain is that of step 1; the rule for its host, as below; that the chosen entry is still found for it; that `action_origin` is https (or localhost) with the same registrable domain, else `cross_site_form`. A later step on another domain ends as `needs_user`/`other_site`.
+7. Write the `started` line of the history. Fetch only what `needs` lists, at that moment. Check the rule once more, since the vault and the wait for a code take time, and send `fill`. The password is sent once per sign-in. If it is needed again after a pause and the rule is `ask`, the user is asked again.
+
+The rule for the host of a form: `never` stops. `ask` asks, unless the user has already allowed this host in this sign-in. For a later step on another host of the same domain, only an `ask` rule that covers that host and not the one already allowed asks; the default does not, since such steps are common and the entry has to fit anyway.
 
 ### 3.3 In the page
 
@@ -580,7 +591,7 @@ After a submit the background sends `check` until one of these holds for two che
 
 A new document: the port closes; when `tabs.onUpdated` reports `complete`, `page.js` is injected again and the origin goes to the daemon in the next `form`.
 
-**`needs_user` and `needs_code` keep the half-finished sign-in.** Values are cleared and the page is otherwise left alone: no reload, no navigation. The daemon remembers tab, site, agent and account, no secret. The user finishes the step in that tab; the agent calls `sign_in` again. If a form is left, it goes on there with the same account and without a new question. If no form is left, the answer is `signed_in`.
+**`needs_user` and `needs_code` keep the half-finished sign-in.** Values are cleared and the page is otherwise left alone: no reload, no navigation. The daemon remembers tab, site, agent and account, no secret. The user finishes the step in that tab; the agent calls `sign_in` again. If a form is left, it goes on there with the same account (section 3.2, step 2). If no form is left, nobody can tell whether the user finished, went back or closed a dialog, so the answer is `failed`/`unclear`, which asks the agent to look at the page.
 
 ### 3.6 Authenticator codes (R13)
 
@@ -670,7 +681,7 @@ The daemon asks all configured providers at once and joins the results; ids get 
 
 **Matching** (KeePassXC does its own). `site.Match(entryURL, page)` is defined by `site-matching.json`: same host; page is a subdomain of the entry's host; same registrable domain. Only the best group is offered. A port in the entry must match. The registrable domain comes from the Public Suffix List, private part included, so `a.github.io` and `b.github.io` are different sites.
 
-| | KeePassXC | 1Password (`op` 2.18+) **[untried]** | Bitwarden (`bw`) **[untried]** |
+| | KeePassXC | 1Password (`op` 2.30+) **[untried]** | Bitwarden (`bw`) **[untried]** |
 |---|---|---|---|
 | Reached by | its browser protocol on its socket | child process | child process |
 | Kept open by | KeePassXC itself | service account token in the daemon's memory | session key in the daemon's memory |
@@ -684,7 +695,7 @@ After a restart of the computer, 1Password and Bitwarden need one `ygg unlock`, 
 
 **KeePassXC.** Port `src/keepassxc.js`. Crypto is `nacl/box`; the reply's nonce is the request's plus one; replies are JSON objects without a separator; notices that nobody asked for are skipped; one connection per call.
 
-- Socket **[source: `BrowserShared.cpp` 2.8.0]**: Linux `$XDG_RUNTIME_DIR/app/org.keepassxc.KeePassXC/org.keepassxc.KeePassXC.BrowserServer`, then the same name directly in `$XDG_RUNTIME_DIR`. macOS: that name in the user's temporary folder (`getconf DARWIN_USER_TEMP_DIR`). Windows: `\\.\pipe\org.keepassxc.KeePassXC.BrowserServer_<USERNAME>`.
+- Socket **[source: `BrowserShared.cpp` 2.8.0]**: Linux `$XDG_RUNTIME_DIR/app/org.keepassxc.KeePassXC/org.keepassxc.KeePassXC.BrowserServer`, then the same name directly in `$XDG_RUNTIME_DIR`. macOS: that name in the user's temporary folder, as `getconf DARWIN_USER_TEMP_DIR` gives it. Windows: `\\.\pipe\org.keepassxc.KeePassXC.BrowserServer_<USERNAME>`.
 - `Pair`: `change-public-keys`, `associate`; KeePassXC asks the user for a name. Id and key go to `keepassxc.json`. The user starts this, so its dialog is expected.
 - `Find` and `Get`: `test-associate`, then `get-logins` with the page's origin and `triggerUnlock: "false"`. Both use the same call; `Find` drops the secrets. Custom fields are attributes named `KPH: <field>`. KeePassXC decides what matches.
 - `get-logins` is the only lookup. Entries are never fetched by uuid or path and never listed, which avoids the crash of [#13865](https://github.com/keepassxreboot/keepassxc/issues/13865) and the need for "allow limited access to all entries". The cost: a key is found by its site, so its entry needs an address.
@@ -692,6 +703,7 @@ After a restart of the computer, 1Password and Bitwarden need one `ygg unlock`, 
 
 **1Password.** `Unlock` takes a [service account token](https://www.1password.dev/service-accounts/use-with-1password-cli/). Environment: `OP_SERVICE_ACCOUNT_TOKEN`, `OP_BIOMETRIC_UNLOCK_ENABLED=false`; `OP_CONNECT_*` removed, since it would win.
 
+- `--reveal` came with `op` 2.30; before, `Unlock` looks at `op --version` and answers `vault_too_old` for an older one.
 - Check: `op vault list --format json`.
 - Find, for each configured vault: `op item list --vault <vault> --categories "Login,API Credential" --format json`, matching `urls[].href`.
 - Get: `op item get <id> --vault <vault> --format json --reveal`; password by `purpose: "PASSWORD"`, or by id `credential` in an API credential; custom fields by `label`. Code: `op item get <id> --vault <vault> --otp`.
@@ -760,13 +772,13 @@ QR reading uses `gozxing`. It read codes of 80 to 900 characters, skewed by 3 %;
 }
 ```
 
-- `agent`: a name or `*`. `site`: a host in lower case (punycode) that covers itself and its subdomains, or `*`. No address, port or public suffix. `use`: `sign_in`, `command`, `code` or `*`. `action`: `allow`, `ask`, `never`.
+- `agent`: a name or `*`. `site`: a host in lower case (punycode) that covers itself and its subdomains, or `*`. No address or port. A public suffix (`co.uk`, `netlify.app`) only with `never`: anybody can own a host below it, so `allow` or `ask` for it would let strangers in. `use`: `sign_in`, `command`, `code` or `*`. `action`: `allow`, `ask`, `never`.
 - `use: "code"` may only be `never`. It keeps codes for that site to the user while passwords still work. `Decide` for `code` answers `never` if a `never` rule for `code` or `*` matches, else `allow`: the sign-in itself was already decided.
 - `default` is `ask` or `never`; a missing file means `{"version":1,"default":"ask","rules":[]}`. So nothing is released before the user said so once.
 - **Of all rules that match, the strictest wins: `never`, then `ask`, then `allow`.** Order and detail do not matter. No match: `default`. An `allow` for one agent works beside the default, but not beside an `ask` that also covers it.
-- For commands, a `never` rule that matches any address of the entry also refuses, where the provider tells the addresses (KeePassXC does not).
+- For commands, a `never` rule that matches any address of the entry also refuses, where the provider tells the addresses (KeePassXC does not). An address of which no host can be read, such as a pattern, counts as matching if the agent has any `never` rule for commands.
 - Unknown fields or values make the file invalid. An invalid file refuses everything (`rules_invalid`); `ygg rules` shows the mistake.
-- The file is read anew for each decision.
+- The file is read anew for each decision, and all rules are checked again right before a secret is released, so a `never` set while a request runs still stops it.
 
 `rules/decisions.json` and `rules/invalid.json` are the test cases.
 
@@ -775,37 +787,42 @@ QR reading uses `gozxing`. It read codes of 80 to 900 characters, skewed by 3 %;
 - The page shows agent, site, account and, for commands, the program's name and: "This program can read the key. Allow only if you trust the agent with it."
 - *Always allow* and *Never* write a rule for this agent, the exact host and this use.
 - No browser connected: `no_answer` at once. An `ask` for a command therefore needs an open browser; unattended runs need `allow`.
-- At most 20 open questions; more are refused.
+- At most 5 open questions for one agent and 20 in all; more are refused.
 
 **Changing rules.** In the popup's list of rules, or in the file by hand. `ygg rules` only prints and checks, so there is no command to change them that an agent could stumble on. The agent's tools have no such call, and the `agent` role cannot send one. An agent with a shell could still edit the file or pose as a browser; every change made through the daemon, and every change of the file it notices, goes into the history as `use: "rules"`.
 
 ## 7. History and redaction
 
-**History (R6).** `history.jsonl`, written only by the daemon, one line per use, before the reply is sent. The file is opened for writing before a secret is fetched; if that fails, the use is refused with `internal`:
+**History (R6).** `history.jsonl`, written only by the daemon, one line per use, before the reply is sent. A sign-in also has a `started` line, written before its first secret is fetched; if it cannot be written, the use is refused with `internal`. So a use is on record even if the daemon is killed in the middle. A command gets its keys only after its line was written:
 
 ```
+{"v":1,"time":"2026-01-01T00:00:00.000Z","agent":"claude","use":"sign_in","site":"github.com","browser":"firefox","vault":"keepassxc","entry":"GitHub","account":"mo@example.com","decision":"rule","outcome":"started"}
 {"v":1,"time":"2026-01-01T00:00:00.000Z","agent":"claude","use":"sign_in","site":"github.com","browser":"firefox","vault":"keepassxc","entry":"GitHub","account":"mo@example.com","decision":"rule","outcome":"signed_in","code_used":true}
 {"v":1,"time":"2026-01-01T00:01:00.000Z","agent":"codex","use":"sign_in","site":"mybank.example","browser":"chrome","decision":"rule","outcome":"denied_by_rule"}
 {"v":1,"time":"2026-01-01T00:02:00.000Z","agent":"claude","use":"command","site":"api.example.com","vault":"keepassxc","entry":"Example API","account":"svc","decision":"asked","outcome":"released","program":"curl","names":["API_TOKEN"]}
 {"v":1,"time":"2026-01-01T00:03:00.000Z","use":"rules","outcome":"changed","via":"browser","rule":{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}}
 {"v":1,"time":"2026-01-01T00:04:00.000Z","use":"add_code","site":"github.com","vault":"bitwarden","entry":"GitHub","outcome":"stored"}
+{"v":1,"time":"2026-01-01T00:05:00.000Z","use":"rules","outcome":"changed","via":"browser","removed":true,"rule":{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}}
+{"v":1,"time":"2026-01-01T00:06:00.000Z","use":"unlock","vault":"bitwarden","outcome":"unlocked"}
 ```
 
-`decision` is `rule` or `asked`. `outcome` is a result status with `reason` where there is one, an error code, or `released` for a command, `changed`, `stored`, `paired`, `unlocked`. For commands the program's base name and the variable names are kept, not its arguments. A refusal is recorded too.
+`decision` is `rule` or `asked`. `outcome` is a result status with `reason` where there is one, an error code, or `started`, `released` for a command, `changed` (with `removed` for a deleted rule), `stored`, `paired`, `unlocked`. For commands the program's base name and the variable names are kept, not its arguments. A refusal is recorded too.
 
 At 5 MB the file becomes `history.old.jsonl`, replacing the previous one, so about 25,000 uses are kept and nothing grows without end. `ygg history` prints, `ygg history --clear` deletes both.
 
 **Redaction (R7)** is needed only for command output: sign-in replies contain no page text at all. Port `src/redact.js` with its list of encodings, checked by `redaction.json`. What changes in Go:
 
-- Work on bytes; make text valid UTF-8 only afterwards. `encodeURIComponent`, form encoding and `JSON.stringify` are written to give the same results as in JavaScript, which differ from `net/url` and `encoding/json`.
-- **Streaming.** `redact.NewWriter` holds back the last `longest form - 1` bytes until more arrive or `Close`, and replaces the longest match at the leftmost place. A secret split between two chunks is found.
+- Work on bytes; make text valid UTF-8 only afterwards.
+- Text forms are not listed but matched character by character: each character of the secret may stand as itself, percent-encoded, escaped with backslashes (JSON, shell, Python, JavaScript, once or nested), as an HTML entity, or in a shell's quote splice (`'\\''`). So every choice of which characters an encoder leaves alone is covered. Hex and base64 (at three offsets, both alphabets) may be broken over lines.
+- White space around the secret is not part of it, since programs trim it. White space inside also matches when collapsed to one space. Of a secret with several lines, each line of 8 bytes or more is a secret of its own; line ends may be LF, CRLF or a space, and lines may be indented.
+- **Streaming.** `redact.NewWriter` holds back only an end that could be the beginning of a secret in one of these forms, until more arrives or `Close`. So a prompt appears at once. Secrets that overlap in the output become one mark.
 - The output limit (200,000 bytes per stream for MCP) applies after redaction; the rest is read and dropped so that the command does not block.
-- A secret under 4 bytes refuses the command instead of passing through silently.
+- A secret under 4 bytes without the white space around it refuses the command instead of passing through silently.
 - User names are not redacted.
 
-Not caught: a secret that is reversed, split, compressed, encrypted, or base64 broken over lines.
+Not caught: a secret that is reversed, cut into pieces, compressed or encrypted, a line under 8 bytes shown alone, and encodings not named here.
 
-**Running** (in the `ygg mcp` or `ygg run` process): no shell, its own process group (a job object on Windows), the caller's environment plus the secrets, killed as a group on timeout or cancel.
+**Running** (in the `ygg mcp` or `ygg run` process): no shell, its own process group (a job object on Windows), the caller's environment plus the secrets, killed as a group on timeout or cancel. On a terminal the command gets the foreground, and Ctrl-Z and `fg` work as for any command.
 
 ## 8. Install and remove
 
@@ -924,7 +941,7 @@ type SecretRef struct { URL, Account, Field string }
 type SecretsRequest struct { Program string; Secrets map[string]SecretRef }
 type AddCode struct { URL, Account string; OTPAuth vault.Secret }
 type Status struct { Version string; PID int; Browsers []Browser; Providers []ProviderState; Rules RulesState }
-type Error struct { Code, Message, Vault, Name string; Tabs []Tab; Accounts []Account } // implements error
+type Error struct { Code, Message, Vault, Name string; AfterSubmit bool; Tabs []Tab; Accounts []Account } // implements error
 const Protocol = 1; const MaxMessage = 1 << 20
 
 package client

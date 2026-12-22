@@ -15,7 +15,8 @@
             "name": "GitHub"
           }
         ],
-        "expires_at": 1767225720000
+        "expires_at": 1767225720000,
+        "always": true
       }
     ]
   }

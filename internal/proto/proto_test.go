@@ -167,7 +167,7 @@ func TestLimits(t *testing.T) {
 	var l map[string]any
 	load(t, fixtures+"limits.json", &l)
 	for name, got := range map[string]int{
-		"message_bytes": MaxMessage, "id_chars": MaxID, "url_chars": MaxURL, "account_chars": MaxAccount,
+		"message_bytes": MaxMessage, "id_chars": MaxID, "url_chars": MaxURL, "account_chars": MaxAccount, "program_chars": MaxProgram, "field_chars": MaxName, "variable_chars": MaxName,
 		"secrets_per_command": MaxSecrets, "secret_bytes_max": MaxSecret,
 		"secret_bytes_min_for_command": MinSecret, "steps": MaxSteps,
 	} {
@@ -194,6 +194,9 @@ func TestDecodeRefuses(t *testing.T) {
 		`{"type":"secrets","id":"1","program":"gh","secrets":{}}`,
 		`{"type":"secrets","id":"1","program":"gh","secrets":{"A=B":{"url":"x"}}}`,
 		`{"type":"secrets","id":"1","program":"gh","secrets":{"A":{}}}`,
+		`{"type":"secrets","id":"1","program":"` + long[:257] + `","secrets":{"A":{"url":"x"}}}`,
+		`{"type":"secrets","id":"1","program":"x","secrets":{"A":{"url":"x","field":"` + long[:129] + `"}}}`,
+		`{"type":"secrets","id":"1","program":"x","secrets":{"` + long[:129] + `":{"url":"x"}}}`,
 		`{"type":"unlock","id":"1","provider":"bitwarden"}`,
 		`{"type":"unlock","id":"1","provider":"bitwarden","secret":7}`,
 		`{"type":"hello","role":"user"}`, `{"type":"hello","protocol":1,"role":"root"}`,
@@ -233,7 +236,7 @@ func TestEncode(t *testing.T) {
 		want string
 	}{
 		{Approvals{}, "", `{"type":"approvals","items":[]}`},
-		{Approvals{Items: []Approval{{ID: "a"}}}, "", `{"type":"approvals","items":[{"id":"a","agent":"","use":"","site":"","accounts":[],"expires_at":0}]}`},
+		{Approvals{Items: []Approval{{ID: "a"}}}, "", `{"type":"approvals","items":[{"id":"a","agent":"","use":"","site":"","accounts":[],"always":false,"expires_at":0}]}`},
 		{Tabs{Match: "none"}, "1", `{"type":"tabs","id":"1","match":"none","tabs":[]}`},
 		{Rules{Default: "ask"}, "1", `{"type":"rules","id":"1","default":"ask","rules":[]}`},
 		{End{}, "1", `{"type":"end","id":"1"}`},

@@ -16,7 +16,18 @@
             "name": "Example API"
           }
         ],
-        "expires_at": 1767225720000
+        "expires_at": 1767225720000,
+        "keys": [
+          {
+            "variable": "API_TOKEN",
+            "field": "api-key"
+          },
+          {
+            "variable": "API_USER",
+            "field": "username"
+          }
+        ],
+        "always": false
       }
     ]
   }
