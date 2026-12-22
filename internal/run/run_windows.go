@@ -33,6 +33,8 @@ func (g *group) started() {
 	g.job = job
 }
 
+func (g *group) failed() {}
+
 func (g *group) kill() {
 	if g.job != 0 {
 		windows.TerminateJobObject(g.job, 1)

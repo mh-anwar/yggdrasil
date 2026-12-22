@@ -45,7 +45,7 @@ func Run(ctx context.Context, s Spec, stdout, stderr io.Writer) (Result, error) 
 	env := os.Environ()
 	secrets := make([]vault.Secret, 0, len(s.Secrets))
 	for name, v := range s.Secrets {
-		if len(v.Reveal()) < proto.MinSecret {
+		if redact.TooShort(v) {
 			return Result{}, proto.NewError(proto.SecretTooShort)
 		}
 		secrets = append(secrets, v)
@@ -66,14 +66,17 @@ func Run(ctx context.Context, s Spec, stdout, stderr io.Writer) (Result, error) 
 	cmd.Dir, cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = s.Dir, env, s.Stdin, out, errOut
 	cmd.WaitDelay = leftBehind
 	group := newGroup(cmd)
-	defer group.release()
 	cmd.Cancel = func() error { group.kill(); return cmd.Process.Kill() }
 
 	err := cmd.Start()
 	if err == nil {
 		group.started()
 		err = cmd.Wait()
-	} else if limited.Err() == nil {
+		group.release()
+	} else {
+		group.failed()
+	}
+	if err != nil && cmd.Process == nil && limited.Err() == nil {
 		code, why := 126, "cannot be used"
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
 			code, why = 127, "was not found"

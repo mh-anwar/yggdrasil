@@ -65,7 +65,7 @@ var errorTexts = map[string]string{
 	"vault_locked":       "The password manager is locked. Ask the user to unlock it, then try again.",
 	"vault_timeout":      "The password manager did not answer in 30 s. A dialog of its own may be waiting for the user.",
 	"vault_error":        "The password manager refused the request.",
-	"vault_too_old":      "The password manager's command line program is too old. The user has to update it.",
+	"vault_too_old":      "The password manager's command line program is too old and has to be updated.",
 	"secret_too_short":   "This value is too short to be removed from the output safely, so the command was not run.",
 	"code_exists":        "The entry already has an authenticator code. Yggdrasil does not replace it.",
 	"manual_step":        "This password manager cannot take the code from another program. Follow the steps shown.",

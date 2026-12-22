@@ -166,3 +166,55 @@ func bytesOf(s string) (out []string) {
 type failing struct{}
 
 func (failing) Write([]byte) (int, error) { return 0, errors.New("x") }
+
+// A prompt has to appear although nothing follows it yet.
+func TestPromptsAppear(t *testing.T) {
+	for _, prompt := range []string{"Password: ", "Continue? [y/N] ", ">>> ", "100% done\r", "user@host:~$ ", "secret: hunter22-long done? "} {
+		var b bytes.Buffer
+		w := NewWriter(&b, vault.NewSecret([]byte("hunter22-long")), vault.NewSecret([]byte("sk_test/+x\n")))
+		w.Write([]byte(prompt))
+		if got := b.String(); got != strings.ReplaceAll(prompt, "hunter22-long", Mark) {
+			t.Errorf("%q shows as %q", prompt, got)
+		}
+	}
+	// But not the beginning of a secret, in any form.
+	for _, start := range []string{"hunter22-lon", "hunter22%2", "hunter22&#4", "sk_test", `sk_test\`} {
+		var b bytes.Buffer
+		w := NewWriter(&b, vault.NewSecret([]byte("hunter22-long")), vault.NewSecret([]byte("sk_test/+x\n")))
+		w.Write([]byte("x " + start))
+		if b.String() != "x " {
+			t.Errorf("%q shows %q", start, b.String())
+		}
+	}
+}
+
+func TestTooShort(t *testing.T) {
+	for s, want := range map[string]bool{"": true, "abc": true, "abc\n\n\n": true, "abcd": false, " abcd ": false} {
+		if TooShort(vault.NewSecret([]byte(s))) != want {
+			t.Errorf("%q", s)
+		}
+	}
+}
+
+func BenchmarkBigKeyAndOutput(b *testing.B) {
+	key := make([]byte, 48*1024)
+	for i := range key {
+		key[i] = byte(i * i >> 3)
+	}
+	text := base64.StdEncoding.EncodeToString(key)
+	var lines []string
+	for ; len(text) > 64; text = text[64:] {
+		lines = append(lines, text[:64])
+	}
+	s := vault.NewSecret([]byte(strings.Join(lines, "\n")))
+	out := []byte(strings.Repeat("some ordinary output, 50% done & \\n more of it\n", 20000))
+	b.SetBytes(int64(len(out)))
+	for b.Loop() {
+		w := NewWriter(&bytes.Buffer{}, s)
+		for c := out; len(c) > 0; c = c[min(len(c), 32<<10):] {
+			w.Write(c[:min(len(c), 32<<10)])
+		}
+		w.Write([]byte(strings.Join(lines, "\n")))
+		w.Close()
+	}
+}

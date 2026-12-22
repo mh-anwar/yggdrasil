@@ -112,7 +112,7 @@
     "when": "any other provider error; its own text is never passed on"
   },
   "vault_too_old": {
-    "message": "The password manager's command line program is too old. The user has to update it.",
+    "message": "The password manager's command line program is too old and has to be updated.",
     "when": "op older than 2.30"
   },
   "secret_too_short": {

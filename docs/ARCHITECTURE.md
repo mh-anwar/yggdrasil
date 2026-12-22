@@ -511,7 +511,7 @@ One closed list. Texts are fixed; text from a password manager, a page or the sy
 | `vault_locked` | locked database, no session key or token in memory | The password manager is locked. Ask the user to unlock it, then try again. |
 | `vault_timeout` | provider call ran out of time | The password manager did not answer in 30 s. A dialog of its own may be waiting for the user. |
 | `vault_error` | any other provider error; its own text is never passed on | The password manager refused the request. |
-| `vault_too_old` | op older than 2.30 | The password manager's command line program is too old. The user has to update it. |
+| `vault_too_old` | op older than 2.30 | The password manager's command line program is too old and has to be updated. |
 | `secret_too_short` | a secret under 4 bytes for a command | This value is too short to be removed from the output safely, so the command was not run. |
 | `code_exists` | add_code on an entry with a code | The entry already has an authenticator code. Yggdrasil does not replace it. |
 | `manual_step` | add_code with KeePassXC or 1Password | This password manager cannot take the code from another program. Follow the steps shown. |
@@ -813,7 +813,7 @@ At 5 MB the file becomes `history.old.jsonl`, replacing the previous one, so abo
 **Redaction (R7)** is needed only for command output: sign-in replies contain no page text at all. Port `src/redact.js` with its list of encodings, checked by `redaction.json`. What changes in Go:
 
 - Work on bytes; make text valid UTF-8 only afterwards.
-- Text forms are not listed but matched character by character: each character of the secret may stand as itself, percent-encoded, escaped with backslashes (JSON, shell, Python, JavaScript, once or nested), as an HTML entity, or in a shell's quote splice (`'\\''`). So every choice of which characters an encoder leaves alone is covered. Hex and base64 (at three offsets, both alphabets) may be broken over lines.
+- Text forms are not listed but matched character by character: each character of the secret may stand as itself, percent-encoded, escaped with backslashes (JSON, shell, Python, JavaScript, once or nested), as an HTML entity, or in a shell's quote splice (`'\''`). So every choice of which characters an encoder leaves alone is covered. Hex and base64 (at three offsets, both alphabets) may be broken over lines.
 - White space around the secret is not part of it, since programs trim it. White space inside also matches when collapsed to one space. Of a secret with several lines, each line of 8 bytes or more is a secret of its own; line ends may be LF, CRLF or a space, and lines may be indented.
 - **Streaming.** `redact.NewWriter` holds back only an end that could be the beginning of a secret in one of these forms, until more arrives or `Close`. So a prompt appears at once. Secrets that overlap in the output become one mark.
 - The output limit (200,000 bytes per stream for MCP) applies after redaction; the rest is read and dropped so that the command does not block.
