@@ -32,6 +32,8 @@ var forUser = map[string]string{
 	proto.DaemonUnavailable: "The background process of Yggdrasil could not be reached or started. Run ygg stop and try again. If that does not help, ygg daemon in a second terminal shows whether it can run at all.",
 	proto.Internal:          "Something went wrong inside Yggdrasil. Run ygg stop, then try again.",
 	proto.Cancelled:         "Cancelled.",
+	proto.NoSiteAccess:      "The extension may not use this site. Click its button in the browser to allow it.",
+	proto.NotHTTPS:          "Only addresses with https, or on this computer (localhost), can be used.",
 	proto.NoEntry:           "Your password manager has no entry for this site. Make one with this address first, and check the spelling of the site.",
 	proto.NoField:           "The entry has no such field. In KeePassXC, an extra field must be an additional attribute whose name starts with \"KPH: \". Codes cannot be used here.",
 	proto.DeniedByRule:      "Your rules do not allow this. To see them, run: ygg rules",

@@ -1,0 +1,214 @@
+// End to end: the real ygg, KeePassXC, Firefox and Chromium, off-screen.
+//   make e2e            YGG_KEEP=1 keeps the folder with everything they wrote
+import { execFileSync, spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Rig, SECRETS, sleep, until } from './rig.mjs';
+
+const S = SECRETS, rig = new Rig();
+let failed = 0;
+const check = (name, ok, info = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : ': ' + String(typeof info === 'string' ? info : JSON.stringify(info)).slice(0, 800)}`); if (!ok) failed++; };
+
+function code(at) {
+  const h = crypto.createHmac('sha1', Buffer.from('Hello!\xde\xad\xbe\xef', 'latin1')).update(Buffer.from(Math.floor(at / 30000).toString(16).padStart(16, '0'), 'hex')).digest();
+  return String((h.readUInt32BE(h[19] & 15) & 0x7fffffff) % 1e6).padStart(6, '0'); // the key is SECRETS.seed in base32
+}
+const codesNow = () => [-60000, -30000, 0].map(d => code(Date.now() + d));
+
+const PAGES = {
+  '/login': '<title>Login</title><form method=post action=otp><input name=q placeholder=Search><input name=u autocomplete=username><input name=p type=password><button>Sign in</button></form>',
+  'POST /otp': '<title>Code</title><form method=post action=done><input name=code autocomplete=one-time-code><button>Verify</button></form>',
+  'POST /done': '<title>Welcome</title><p>Welcome in',
+};
+const files = dir => fs.readdirSync(dir, { withFileTypes: true, recursive: true }).filter(e => e.isFile()).map(e => path.join(e.parentPath, e.name));
+const read = f => { try { return fs.readFileSync(f); } catch { return Buffer.alloc(0); } };
+
+/** Every way a secret is likely to be written. */
+function forms(s) {
+  const b = Buffer.from(s), all = [s, JSON.stringify(s).slice(1, -1), encodeURIComponent(s), new URLSearchParams({ s }).toString().slice(2), b.toString('hex')];
+  for (const shift of [0, 1, 2]) all.push(Buffer.concat([Buffer.alloc(shift), b]).toString('base64').slice(shift && shift + 1, -4));
+  return [...new Set(all)];
+}
+
+async function main() {
+  // --- install, before anything runs
+  let r = await rig.run(['install', '--dry-run']);
+  check('a dry run finds both browsers and writes nothing', r.code === 0 && /\.mozilla/.test(r.out) && /chromium/.test(r.out) && !fs.existsSync(`${rig.home}/.local`), r);
+  r = await rig.run(['install']);
+  const manifests = [`${rig.home}/.mozilla/native-messaging-hosts/yggdrasil_host.json`, `${rig.home}/.config/chromium/NativeMessagingHosts/yggdrasil_host.json`];
+  check('install', r.code === 0 && manifests.every(m => JSON.parse(read(m)).path === rig.ygg), r);
+  rig.traceYgg();
+
+  await rig.desktop();
+  await rig.keepassxc({
+    site: { Title: 'Site', UserName: 'mo@example.com', Password: S.password, URL: 'http://localhost', otp: `otpauth://totp/x?secret=${S.seed}&period=30&digits=6` },
+    bank: { Title: 'Bank', UserName: 'mo', Password: S.bank, URL: 'http://127.0.0.1' },
+    api: { Title: 'Some API', UserName: 'svc', Password: S.key, URL: 'https://api.example.com', 'KPH: extra': S.field },
+    d1: { Title: 'Dup one', UserName: 'one', Password: S.dup1, URL: 'https://dup.example.com' },
+    d2: { Title: 'Dup two', UserName: 'two', Password: S.dup2, URL: 'https://dup.example.com' },
+  });
+
+  // --- the first command starts the daemon; pairing goes through KeePassXC's own dialog
+  check('status without a daemon', /That is fine/.test((await rig.run(['status'])).out));
+  const pairing = rig.run(['pair']);
+  const dialog = (await until('the pairing dialog', () => rig.sh('xdotool', 'search', '--onlyvisible', '--name', 'association request'))).split('\n')[0];
+  await sleep(500);
+  rig.sh('xdotool', 'windowfocus', '--sync', dialog); rig.sh('xdotool', 'type', 'yggdrasil'); rig.sh('xdotool', 'key', 'Return');
+  r = await pairing;
+  check('pair', r.code === 0, r);
+  rig.i3('[class="(?i)keepassxc"] move container to workspace 9');
+
+  const config = `${rig.home}/.config/yggdrasil/rules.json`;
+  fs.mkdirSync(path.dirname(config), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(config, JSON.stringify({ version: 1, default: 'ask', rules: [
+    { agent: 'claude', site: 'localhost', use: 'sign_in', action: 'allow' }, { agent: '*', site: '127.0.0.1', use: '*', action: 'never' },
+    { agent: 'claude', site: 'example.com', use: 'command', action: 'allow' }] }), { mode: 0o600 });
+
+  rig.i3('workspace 2');
+  const [firefox, chromium] = [await rig.browser('firefox'), await rig.browser('chromium')];
+  const status = await until('both browsers', async () => { const s = (await rig.run(['status'])).out; return /firefox connected/.test(s) && /chrom\w+ connected/.test(s) && s; }, 90000);
+  check('status names both browsers and KeePassXC', /keepassxc: ready/.test(status), status);
+
+  // --- the user works in another window from here on
+  rig.i3('workspace 5');
+  fs.writeFileSync(`${rig.T}/app.py`, `import tkinter as tk\nr=tk.Tk(); r.title("OtherApp"); t=tk.Text(r); t.pack(); t.focus_force()\ndef s(e): open("${rig.T}/typed","w").write(t.get("1.0","end-1c"))\nt.bind("<KeyRelease>",s); r.mainloop()`);
+  rig.start('python3', [`${rig.T}/app.py`]);
+  await until('the other window', () => rig.sh('xdotool', 'search', '--onlyvisible', '--name', 'OtherApp'));
+  await sleep(700);
+  const events = [];
+  const watch = spawn('i3-msg', ['-s', `${rig.T}/i3.sock`, '-t', 'subscribe', '-m', '["window","workspace"]'], { env: rig.env, detached: true });
+  rig.procs.push(watch);
+  watch.stdout.setEncoding('utf8').on('data', d => events.push(...d.split('\n').filter(l => l.startsWith('{"change":"focus"')).map(l => l.slice(0, 200))));
+  let sent = '', typing = true;
+  const typist = (async () => { for (let i = 0; typing; i++) { const c = 'abcdefghijklmnopqrstuvwxyz'[i % 26]; await new Promise(ok => spawn('xdotool', ['key', c], { env: rig.env }).on('close', ok)); sent += c; await sleep(30); } })();
+
+  const claude = rig.agent('claude'), codex = rig.agent('codex');
+  await claude.rpc('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+  const tools = (await claude.rpc('tools/list')).result.tools.map(t => t.name);
+  check('an agent has two tools and no more', String(tools) === 'sign_in,run_with_secrets', tools);
+
+  // --- sign in with a code, in both browsers at the same time
+  const used = [];
+  const visits = await Promise.all([firefox, chromium].map(async b => {
+    const mount = b.mount(PAGES), url = `${b.http}/${mount}/login`;
+    return { b, mount, url, tab: await b.open(url) };
+  }));
+  const results = await Promise.all(visits.map(v => claude.signIn({ url: v.url, tab_id: v.tab })));
+  for (const [i, { b, mount }] of visits.entries()) {
+    const posts = b.posts(mount), [first, second] = posts.map(p => p.params);
+    used.push(second?.code);
+    check(`${b.kind}: signed in with password and code`, results[i].status === 'signed_in' && results[i].account === 'mo@example.com', results[i]);
+    check(`${b.kind}: the site got exactly the right values, once`, posts.length === 2 && first.u === 'mo@example.com' && first.p === S.password && first.q === '' && codesNow().includes(second.code), posts.length);
+  }
+
+  // --- the same address in both browsers
+  const both = `${firefox.http}/${firefox.mount(PAGES)}/login`;
+  await firefox.open(both); const other = await chromium.open(both);
+  r = await claude.signIn({ url: both });
+  check('a tab open in both browsers is ambiguous', r.code === 'ambiguous_tab' && r.tabs?.length === 2 && r.tabs.every(t => t.choice), r);
+  const pick = r.tabs?.find(t => t.browser !== 'firefox');
+  r = await claude.signIn({ url: both, choice: pick?.choice });
+  check('the choice picks one of them', r.status === 'signed_in' && r.tab_id === other && r.browser === pick.browser, r);
+  used.push(firefox.site.log.filter(l => l.params.code).at(-1)?.params.code);
+
+  // --- never
+  const bank = `${firefox.otherHttp}/${firefox.mount(PAGES)}/login`;
+  await firefox.open(bank);
+  r = await claude.signIn({ url: bank });
+  check('never: refused, and nothing reached the site', r.code === 'denied_by_rule' && !firefox.site.log.some(l => l.method === 'POST' && l.host?.startsWith('127.')), r);
+  r = await claude.signIn({ url: `${firefox.http}/nowhere` });
+  check('an address no tab shows', r.code === 'no_tab', r);
+
+  // --- a question, while the user is typing
+  const asked = firefox.mount(PAGES), askedUrl = `${firefox.http}/${asked}/login`;
+  await firefox.open(askedUrl);
+  const question = codex.signIn({ url: askedUrl });
+  await sleep(3000);
+  check('nothing is filled while the question is open', firefox.posts(asked).length === 0);
+
+  // --- commands
+  r = await claude.command({ argv: ['sh', '-c', 'echo "len ${#K} $K"; printf %s "u:$K" | base64; echo "$X" >&2'], secrets: { K: { url: 'api.example.com' }, X: { url: 'api.example.com', field: 'extra' } } });
+  check('a command gets the key and its output does not have it', r.status === 'exited' && r.exit_code === 0 && r.stdout.startsWith(`len ${S.key.length} [redacted`) && !forms(S.key).some(f => r.stdout.includes(f)) && /^\[redacted/.test(r.stderr), r);
+  r = await claude.command({ argv: ['true'], secrets: { K: { url: 'dup.example.com' } } });
+  check('several accounts are named with ids', r.code === 'ambiguous_account' && r.accounts?.length === 2 && r.accounts.every(a => a.id), r);
+  r = await claude.command({ argv: ['sh', '-c', 'echo ${#K}'], secrets: { K: { url: 'dup.example.com', account: r.accounts?.[1]?.id } } });
+  check('and one can be picked by its id', r.stdout === `${S.dup1.length}\n`, r);
+  r = await rig.run(['run', '--agent', 'claude', 'K=api.example.com', '--', 'sh', '-c', 'cat; echo "$K"; exit 3'], { stdin: 'in ' });
+  check('ygg run', r.code === 3 && r.out === 'in [redacted by yggdrasil]\n', r);
+  r = await rig.run(['run', '--agent', 'claude', 'K=http://127.0.0.1', '--', 'touch', `${rig.T}/ran`]);
+  check('ygg run: never is 125 and the command does not run', r.code === 125 && !fs.existsSync(`${rig.T}/ran`), r);
+
+  // --- the user was never disturbed
+  typing = false; await typist; await sleep(500);
+  const typed = String(read(`${rig.T}/typed`));
+  check(`typing in another window: no key of ${sent.length} was lost, no focus change`, sent.length > 50 && typed === sent && !events.length, `${sent}\n${typed}\n${events}`);
+  watch.kill();
+
+  // --- the question is answered in the popup
+  rig.i3('workspace 2');
+  // With real keys: the page puts the focus on its first button, "Allow once".
+  const xdo = (...a) => rig.sh('xdotool', ...a);
+  xdo('windowfocus', '--sync', xdo('search', '--onlyvisible', '--class', 'firefox').split('\n')[0]);
+  xdo('key', 'ctrl+t'); await sleep(500);
+  xdo('type', `moz-extension://${firefox.uuid}/popup.html`); xdo('key', 'Return');
+  await sleep(2000);
+  xdo('key', 'Return');
+  r = await question;
+  used.push(firefox.posts(asked).at(-1)?.params.code);
+  check('allowed once in the popup: signed in', r.status === 'signed_in' && firefox.posts(asked).length === 2, r);
+  const againUrl = `${chromium.http}/${chromium.mount(PAGES)}/login`;
+  await chromium.open(againUrl);
+  const second = codex.signIn({ url: againUrl });
+  const popup2 = await chromium.popup();
+  await until('the second question', () => popup2.js(`!!document.querySelector('article h2')`));
+  await sleep(600);
+  await popup2.click('button[data-decision="never"]');
+  r = await second;
+  check('once was once, and "Never" refuses', r.code === 'refused_by_user', r);
+  await popup2.close();
+  r = await codex.signIn({ url: againUrl });
+  check('and is remembered', r.code === 'denied_by_rule', r);
+
+  // --- a locked database
+  rig.lockKeepassxc(); await sleep(1000);
+  const locked = `${chromium.http}/${chromium.mount(PAGES)}/login`;
+  await chromium.open(locked);
+  r = await claude.signIn({ url: locked });
+  check('a locked database says so', r.code === 'vault_locked', r);
+
+  // --- what the user can read afterwards
+  const history = await rig.run(['history']), rules = await rig.run(['rules']);
+  check('the history shows who did what', /claude +sign in to localhost as mo@example.com \(Site\).*signed in/.test(history.out) && /refused by a rule/.test(history.out) && /codex.*refused by you/.test(history.out) && /run sh with K from api.example.com/.test(history.out), history.out);
+  check('the rules show the new one', /codex +localhost +signing in +never/.test(rules.out), rules.out);
+
+  // --- stop, search, uninstall
+  await firefox.quit(); firefox.stopped = true; await chromium.quit(); chromium.stopped = true;
+  r = await rig.run(['stop']);
+  check('stop', r.code === 0 && /has stopped/.test(r.out), r);
+  await sleep(1000);
+
+  const secrets = [...new Set([...Object.values(S).flatMap(forms), ...used.filter(Boolean)])];
+  const heard = secrets.filter(s => rig.said.includes(s));
+  check(`no secret in anything ygg said (${rig.said.length} characters, ${secrets.length} forms)`, used.filter(Boolean).length === 4 && heard.length === 0, heard);
+  const all = [...new Set([...files(rig.T), ...rig.browsers.flatMap(b => files(b.dir))])].filter(f => !f.endsWith('t.kdbx'));
+  // Six digits turn up by chance in a browser's files, so codes are only looked for in ours.
+  const own = f => f.includes('/yggdrasil/') || f.startsWith(rig.trace);
+  const found = all.flatMap(f => { const b = read(f); return secrets.filter(s => (s.length > 6 || own(f)) && (b.includes(s) || s.length > 6 && b.includes(Buffer.from(s, 'utf16le')))).map(s => `${f}: ${s}`); });
+  check(`no secret in any of ${all.length} files`, all.length > 50 && all.some(own) && found.length === 0, found);
+
+  const traces = files(rig.trace).map(f => String(read(f)));
+  const sockets = traces.join('\n').split('\n').filter(l => /\bsocket(pair)?\(/.test(l));
+  const foreign = sockets.filter(l => !/\bsocket(pair)?\(AF_UNIX,/.test(l));
+  check(`every socket of ${traces.length} ygg processes is a unix socket (${sockets.length})`, traces.length >= 10 && sockets.length >= 10 && foreign.length === 0, foreign);
+  check('the extension made no request except for its own files', chromium.requests.every(u => u.startsWith('chrome-extension://')), chromium.requests);
+
+  r = await rig.run(['uninstall']);
+  const left = files(rig.home).filter(f => /yggdrasil_host|install\.json/.test(f));
+  check('uninstall removes the manifests and keeps rules and history', r.code === 0 && !left.length && fs.existsSync(config) && fs.existsSync(`${rig.home}/.local/state/yggdrasil/history.jsonl`), [r, left]);
+}
+
+try { await main(); } catch (e) { failed++; console.error('ERROR', e); if (process.env.YGG_SHOT) try { execFileSync('import', ['-window', 'root', process.env.YGG_SHOT], { env: rig.env }); } catch { /* no picture */ } }
+await rig.stop();
+console.log(failed ? `${failed} FAILED` : 'all passed');
+process.exit(failed ? 1 : 0);

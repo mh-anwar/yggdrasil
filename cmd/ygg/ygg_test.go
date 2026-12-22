@@ -1,0 +1,493 @@
+//go:build linux
+
+package main
+
+import (
+	"bufio"
+	"encoding/base64"
+	"encoding/binary"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mh-anwar/yggdrasil/internal/proto"
+	"github.com/mh-anwar/yggdrasil/internal/vault"
+)
+
+const (
+	key   = "test-value-0123456789" // made up, as every secret here
+	setup = "JBSWY3DPEHPK3PXP"
+)
+
+func write(t *testing.T, path, text string) {
+	t.Helper()
+	os.MkdirAll(filepath.Dir(path), 0o700)
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func values(names ...string) proto.Message {
+	m := map[string]vault.Secret{}
+	for _, n := range names {
+		m[n] = vault.NewSecret([]byte(key))
+	}
+	return result(proto.SecretsResult{Values: m})
+}
+
+func TestMCPProcess(t *testing.T) {
+	home(t)
+	cancelled := make(chan bool, 1)
+	d := startDaemon(t, func(h proto.Hello, f proto.Frame) proto.Message {
+		switch q := f.Message.(type) {
+		case proto.SignIn:
+			if q.URL == "https://slow.example" {
+				return nil
+			}
+			e := proto.NewError(proto.AmbiguousTab)
+			e.Tabs = []proto.Tab{{TabID: 42, Browser: "firefox", Choice: "k3f9-42"}}
+			return e
+		case proto.SecretsRequest:
+			return values("K")
+		case proto.Cancel:
+			cancelled <- true
+		}
+		return nil
+	})
+	cmd := exec.Command(ygg, "mcp", "--agent", "claude")
+	in, _ := cmd.StdinPipe()
+	outPipe, _ := cmd.StdoutPipe()
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Process.Kill()
+	out := bufio.NewReader(outPipe)
+	ask := func(s string) string {
+		io.WriteString(in, s+"\n")
+		l, err := out.ReadString('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	if l := ask(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"sign_in","arguments":{"url":"https://a.example","choice":"x"}}}`); !strings.Contains(l, `"choice":"k3f9-42"`) || !strings.Contains(l, `"isError":true`) {
+		t.Error(l)
+	}
+	l := ask(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run_with_secrets","arguments":{"argv":["sh","-c","echo \"$K\"; printf %s \"$K\" | base64; echo \"$K\" >&2; exit 3"],"secrets":{"K":{"url":"a.example"}}}}}`)
+	if strings.Contains(l, key) || strings.Contains(l, base64.StdEncoding.EncodeToString([]byte(key))) || !strings.Contains(l, `"exit_code":3`) || strings.Count(l, "[redacted by yggdrasil]") != 6 {
+		t.Error(l)
+	}
+	io.WriteString(in, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"sign_in","arguments":{"url":"https://slow.example"}}}`+"\n")
+	for len(d.requests()) < 3 {
+		time.Sleep(time.Millisecond)
+	}
+	io.WriteString(in, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":3}}`+"\n")
+	select {
+	case <-cancelled:
+	case <-time.After(5 * time.Second):
+		t.Error("the daemon did not hear of the cancel")
+	}
+	in.Close()
+	if rest, _ := io.ReadAll(out); len(rest) > 0 {
+		t.Errorf("more output: %s", rest)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Error(err)
+	}
+	for _, h := range d.helloed() {
+		if h.Role != proto.RoleAgent || h.Agent != "claude" {
+			t.Errorf("%+v", h)
+		}
+	}
+}
+
+func TestMCPAgentName(t *testing.T) {
+	home(t)
+	for _, args := range [][]string{{"mcp", "--agent", "Claude Code"}, {"mcp", "--agent", "*"}, {"mcp", "extra"}, {"mcp", "--agent"}} {
+		if o := do(t, "", args...); o.code != 2 || o.out != "" || o.errOut == "" {
+			t.Errorf("%q: %+v", args, o)
+		}
+	}
+}
+
+func TestHostProcess(t *testing.T) {
+	home(t)
+	d := startDaemon(t, func(proto.Hello, proto.Frame) proto.Message { return nil })
+	for _, args := range [][]string{
+		{"chrome-extension://migkhmnfcekklbgbjejiagpjiafcpdbh/"},
+		{"/x/.mozilla/native-messaging-hosts/yggdrasil_host.json", "agent-sign-in@yggdrasil"},
+	} {
+		cmd := exec.Command(ygg, args...)
+		in, _ := cmd.StdinPipe()
+		out, _ := cmd.StdoutPipe()
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer cmd.Process.Kill()
+		hello := `{"type":"hello","protocol":1,"role":"browser","browser":"firefox","version":"0.1.0"}`
+		in.Write(append(binary.NativeEndian.AppendUint32(nil, uint32(len(hello))), hello...))
+		want := `{"type":"welcome","protocol":1,"version":"0.1.0"}`
+		got := make([]byte, 4+len(want))
+		if _, err := io.ReadFull(out, got); err != nil || string(got[4:]) != want || binary.NativeEndian.Uint32(got) != uint32(len(want)) {
+			t.Fatalf("%q %v", got, err)
+		}
+		in.Close()
+		if err := cmd.Wait(); err != nil {
+			t.Error(err)
+		}
+	}
+	if len(d.helloed()) != 2 {
+		t.Error(d.helloed())
+	}
+}
+
+func TestRun(t *testing.T) {
+	home(t)
+	d := startDaemon(t, func(h proto.Hello, f proto.Frame) proto.Message {
+		q := f.Message.(proto.SecretsRequest)
+		switch q.Secrets["K"].URL {
+		case "never.example":
+			return proto.NewError(proto.DeniedByRule)
+		case "two.example":
+			e := proto.NewError(proto.AmbiguousAccount)
+			e.Accounts = []proto.Account{{ID: "keepassxc:01", Account: "mo", Name: "One", Vault: "keepassxc"}, {ID: "keepassxc:02", Account: "Mo", Name: "Two", Vault: "keepassxc"}, {ID: "keepassxc:03", Account: "work", Name: "Three", Vault: "keepassxc"}}
+			return e
+		}
+		return values("K")
+	})
+	o := do(t, "from stdin", "run", "K=me@site.example#api-key", "--", "sh", "-c", `cat; echo " $K"; echo "$K" >&2; exit 7`)
+	if o.code != 7 || o.out != "from stdin [redacted by yggdrasil]\n" || o.errOut != "[redacted by yggdrasil]\n" {
+		t.Errorf("%+v", o)
+	}
+	q := d.requests()[0].Message.(proto.SecretsRequest)
+	if q.Program != "sh" || q.Secrets["K"] != (proto.SecretRef{URL: "site.example", Account: "me", Field: "api-key"}) || d.helloed()[0].Agent != "terminal" {
+		t.Errorf("%+v %+v", q, d.helloed())
+	}
+	do(t, "", "run", "--agent", "cron", "K=site.example", "--", "true")
+	if h := d.helloed()[1]; h.Agent != "cron" || h.Role != proto.RoleAgent {
+		t.Errorf("%+v", h)
+	}
+	asked := len(d.requests())
+	for _, args := range [][]string{
+		{"K=never.example", "--", "touch", "ran"},
+		{"K=two.example", "--", "touch", "ran"},
+	} {
+		if o := do(t, "", append([]string{"run"}, args...)...); o.code != 125 || o.errOut == "" || o.out != "" {
+			t.Errorf("%q: %+v", args, o)
+		}
+		asked++
+	}
+	o = do(t, "", "run", "K=two.example", "--", "true")
+	for _, want := range []string{"keepassxc:01@", "keepassxc:02@", "work@"} {
+		if !strings.Contains(o.errOut, want) {
+			t.Errorf("%s is missing in %s", want, o.errOut)
+		}
+	}
+	asked++
+	for _, args := range [][]string{
+		{}, {"K=site.example"}, {"--", "touch", "ran"}, {"K=site.example", "--"}, {"K", "--", "touch", "ran"}, {"1K=site.example", "--", "touch", "ran"},
+		{"K=", "--", "touch", "ran"}, {"K=a#", "--", "touch", "ran"}, {"K=@a", "--", "touch", "ran"}, {"K=a", "K=b", "--", "touch", "ran"},
+		{"--agent", "No Good", "K=a", "--", "touch", "ran"}, {"--what", "K=a", "--", "touch", "ran"},
+	} {
+		if o := do(t, "", append([]string{"run"}, args...)...); o.code != 125 || o.errOut == "" || o.out != "" {
+			t.Errorf("%q: %+v", args, o)
+		}
+	}
+	if len(d.requests()) != asked {
+		t.Error("a mistake reached the daemon")
+	}
+	if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), "ran")); !errors.Is(err, fs.ErrNotExist) {
+		t.Error("a refused command ran")
+	}
+}
+
+// stop and status must not start a daemon.
+func TestNotRunning(t *testing.T) {
+	dir := home(t)
+	if o := do(t, "", "stop"); o.code != 0 || !strings.Contains(o.out, "was not running") {
+		t.Errorf("%+v", o)
+	}
+	o := do(t, "", "status")
+	if o.code != 0 || !strings.Contains(o.out, "ygg install") || !strings.Contains(o.out, "That is fine") {
+		t.Errorf("%+v", o)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ygg")); !errors.Is(err, fs.ErrNotExist) {
+		t.Error("something was started or written")
+	}
+}
+
+func TestStatus(t *testing.T) {
+	dir := home(t)
+	write(t, filepath.Join(dir, "ygg", "rules.json"), `{"version":1,"default":"never","rules":[]}`)
+	os.Chmod(filepath.Join(dir, "ygg"), 0o700)
+	d := startDaemon(t, func(h proto.Hello, f proto.Frame) proto.Message {
+		if f.Type == "stop" {
+			return result(nil)
+		}
+		return result(proto.Status{Version: "0.1.0", PID: 4242, Browsers: []proto.Browser{{Browser: "firefox", Version: "0.0.9"}},
+			Providers: []proto.ProviderState{{Name: "keepassxc", State: "not_paired"}, {Name: "bitwarden", State: "locked"}}})
+	})
+	o := do(t, "", "status")
+	for _, want := range []string{"process 4242", "firefox connected, extension 0.0.9. The program is 0.1.0", "keepassxc: not connected yet. Run: ygg pair", "ygg unlock bitwarden", "otherwise: never"} {
+		if !strings.Contains(o.out, want) {
+			t.Errorf("%q is missing in\n%s", want, o.out)
+		}
+	}
+	if o := do(t, "", "stop"); o.code != 0 || !strings.Contains(o.out, "has stopped") {
+		t.Errorf("%+v", o)
+	}
+	for _, h := range d.helloed() {
+		if h.Role != proto.RoleUser {
+			t.Errorf("%+v", h)
+		}
+	}
+}
+
+func TestRules(t *testing.T) {
+	dir := home(t)
+	file := filepath.Join(dir, "ygg", "rules.json")
+	if o := do(t, "", "rules"); o.code != 0 || !strings.Contains(o.out, "you are asked about in the browser") {
+		t.Errorf("%+v", o)
+	}
+	const text = `{"version":1,"default":"ask","rules":[{"agent":"*","site":"bank.example","use":"*","action":"never"}]}`
+	write(t, file, text)
+	if o := do(t, "", "rules"); o.code != 0 || !strings.Contains(o.out, "every agent  bank.example  everything  never") {
+		t.Errorf("%+v", o)
+	}
+	for _, args := range [][]string{{"rules", "add"}, {"rules", "--allow", "x"}, {"rules", "clear"}} {
+		if o := do(t, "", args...); o.code != 2 {
+			t.Errorf("%q: %+v", args, o)
+		}
+	}
+	if b, _ := os.ReadFile(file); string(b) != text {
+		t.Error("the rules were changed")
+	}
+	write(t, file, `{"version":1,"default":"allow","rules":[]}`)
+	if o := do(t, "", "rules"); o.code != 1 || !strings.Contains(o.errOut, file) {
+		t.Errorf("%+v", o)
+	}
+}
+
+func TestHistory(t *testing.T) {
+	dir := home(t)
+	if o := do(t, "", "history"); o.code != 0 || !strings.Contains(o.out, "No agent has used anything yet") {
+		t.Errorf("%+v", o)
+	}
+	b, err := os.ReadFile("../../testdata/protocol/history.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "ygg", "history.jsonl")
+	write(t, file, string(b)+`{"v":1,"time":"2026-01-01T00:05:00.000Z","agent":"claude","use":"sign_in","site":"a.example","entry":"\u001b[2Jx\ny","outcome":"no_entry"}
+{"v":1,"time":"2026-01-01T00:06:00.000Z","use":"pair","vault":"keepassxc","outcome":"paired"}
+{"v":1,"time":"2026-01-01T00:07:00.000Z","use":"rules","outcome":"changed","via":"file"}
+{broken
+`)
+	o := do(t, "", "history")
+	lines := strings.Split(strings.TrimSpace(o.out), "\n")
+	if o.code != 0 || len(lines) != 9 || strings.Contains(o.out, "\x1b") {
+		t.Errorf("%+v", o)
+	}
+	for i, want := range []string{
+		"claude     sign in to github.com as mo@example.com (GitHub) in firefox: signed in, with a code",
+		"codex      sign in to mybank.example in chrome: refused by a rule",
+		"claude     run curl with API_TOKEN from api.example.com as svc (Example API): allowed, you were asked",
+		"you        rules: allow claude on github.com (sign_in): changed",
+		"you        authenticator code for github.com (GitHub): stored",
+		"claude     sign in to a.example (\uFFFD[2Jx y): no entry",
+		"you        pair keepassxc: connected",
+		"someone    rules file: changed",
+		"(a line that cannot be read)",
+	} {
+		if !strings.HasSuffix(lines[i], want) {
+			t.Errorf("got  %s\nwant %s", lines[i], want)
+		}
+	}
+
+	// Without a person at a terminal nothing is deleted.
+	for _, args := range [][]string{{"history", "--clear"}, {"uninstall", "--purge"}} {
+		if o := do(t, "yes\n", args...); o.code != 1 || !strings.Contains(o.errOut, "terminal") {
+			t.Errorf("%q: %+v", args, o)
+		}
+	}
+	p := atTerminal(t, "history", "--clear")
+	p.waitFor("Type yes")
+	p.types("no\n")
+	if p.end() != 1 {
+		t.Error(p.screen())
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatal("the history was deleted")
+	}
+	p = atTerminal(t, "history", "--clear")
+	p.waitFor("Type yes")
+	p.types("yes\n")
+	if p.end() != 0 {
+		t.Error(p.screen())
+	}
+	if _, err := os.Stat(file); err == nil {
+		t.Error("the history is still there")
+	}
+}
+
+func TestUnlock(t *testing.T) {
+	home(t)
+	d := startDaemon(t, func(_ proto.Hello, f proto.Frame) proto.Message {
+		if string(f.Message.(proto.Unlock).Secret.Reveal()) != "test master password" {
+			return proto.NewError(proto.VaultError)
+		}
+		return result(nil)
+	})
+	p := atTerminal(t, "unlock", "bitwarden")
+	p.waitFor("not shown")
+	time.Sleep(50 * time.Millisecond) // until echo is off
+	p.types("test master password\n")
+	if p.end() != 0 || strings.Contains(p.screen(), "test master") {
+		t.Error(p.screen())
+	}
+	if o := do(t, "test master password\n", "unlock", "bitwarden"); o.code != 0 {
+		t.Errorf("%+v", o)
+	}
+	if o := do(t, "wrong secret\n", "unlock", "bitwarden"); o.code != 1 || strings.Contains(o.out+o.errOut, "wrong secret") {
+		t.Errorf("%+v", o)
+	}
+	n := len(d.requests())
+	for _, args := range [][]string{{"unlock"}, {"unlock", "keepassxc"}, {"unlock", "lastpass"}} {
+		if o := do(t, "x", args...); o.code == 0 {
+			t.Errorf("%q: %+v", args, o)
+		}
+	}
+	if o := do(t, "", "unlock", "bitwarden"); o.code != 1 || len(d.requests()) != n {
+		t.Errorf("%+v", o)
+	}
+}
+
+func TestAddCodeNeedsATerminal(t *testing.T) {
+	home(t)
+	d := startDaemon(t, func(proto.Hello, proto.Frame) proto.Message { return result(nil) })
+	o := do(t, setup+"\n", "add-code", "github.com")
+	if o.code != 1 || !strings.Contains(o.errOut, "terminal") || strings.Contains(o.out+o.errOut, setup) || len(d.requests()) > 0 {
+		t.Errorf("%+v", o)
+	}
+}
+
+func TestAddCode(t *testing.T) {
+	home(t)
+	d := startDaemon(t, func(_ proto.Hello, f proto.Frame) proto.Message {
+		q := f.Message.(proto.AddCode)
+		switch {
+		case q.URL == "two.example" && q.Account == "":
+			e := proto.NewError(proto.AmbiguousAccount)
+			e.Accounts = []proto.Account{{ID: "bitwarden:01", Account: "mo", Name: "One", Vault: "bitwarden"}, {ID: "bitwarden:02", Account: "mo", Name: "Two", Vault: "bitwarden"}}
+			return e
+		case q.URL == "keepass.example":
+			e := proto.NewError(proto.ManualStep)
+			e.Vault, e.Name = "keepassxc", "GitHub"
+			return e
+		case q.URL == "onepassword.example":
+			e := proto.NewError(proto.ManualStep)
+			e.Vault, e.Name = "1password", "GitHub"
+			return e
+		}
+		return result(nil)
+	})
+	enter := func(site, text string) *person {
+		p := atTerminal(t, "add-code", site)
+		p.waitFor("not shown")
+		if !strings.Contains(p.screen(), "whoever opens it has both") {
+			t.Error("the note about the second factor is missing")
+		}
+		time.Sleep(50 * time.Millisecond)
+		p.types(text + "\n")
+		return p
+	}
+	last := func() proto.AddCode { r := d.requests(); return r[len(r)-1].Message.(proto.AddCode) }
+
+	p := enter("github.com", "jbsw y3dp ehpk 3pxp")
+	if p.end() != 0 || !strings.Contains(p.screen(), "is stored") || strings.Contains(strings.ToUpper(p.screen()), "JBSW") {
+		t.Error(p.screen())
+	}
+	if got := string(last().OTPAuth.Reveal()); got != "otpauth://totp/account?secret="+setup {
+		t.Error(got)
+	}
+
+	p = enter("two.example", setup)
+	p.waitFor("Which one?")
+	p.types("5\n")
+	p.waitFor("one of the numbers")
+	p.types("2\n")
+	if p.end() != 0 || last().Account != "bitwarden:02" {
+		t.Error(p.screen(), last().Account)
+	}
+
+	p = enter("keepass.example", "otpauth://totp/x?secret="+setup+"&digits=8&algorithm=SHA256")
+	p.waitFor("Press Enter")
+	s := p.screen()
+	open, close := strings.Index(s, "\x1b[?1049h"), strings.LastIndex(s, setup)
+	if open < 0 || close < open || !strings.Contains(s, "SHA-256") || !strings.Contains(s, "8 digits") {
+		t.Errorf("%q", s)
+	}
+	p.types("\n")
+	if p.end() != 0 {
+		t.Error(p.screen())
+	}
+	after := p.screen()[close+len(setup):]
+	if !strings.Contains(after, "\x1b[2J") || !strings.Contains(after, "\x1b[?1049l") || strings.Contains(after, setup) {
+		t.Errorf("%q", after)
+	}
+
+	// Ctrl+C on that page wipes it too.
+	p = enter("keepass.example", setup)
+	p.waitFor("Press Enter")
+	p.types("\x03")
+	if p.end() != 130 || !strings.HasSuffix(strings.TrimSpace(p.screen()), "\x1b[?1049l") {
+		t.Errorf("%q", p.screen())
+	}
+
+	p = enter("onepassword.example", setup)
+	if p.end() != 0 || !strings.Contains(p.screen(), "One-Time Password") || strings.Contains(p.screen(), setup) {
+		t.Error(p.screen())
+	}
+
+	n := len(d.requests())
+	p = enter("github.com", "otpauth://hotp/x?secret="+setup)
+	if p.end() != 1 || !strings.Contains(p.screen(), "counter") || len(d.requests()) != n {
+		t.Error(p.screen())
+	}
+}
+
+func TestInstallRefusesATemporaryFolder(t *testing.T) {
+	dir := home(t)
+	os.MkdirAll(filepath.Join(dir, ".mozilla", "firefox"), 0o700)
+	for _, args := range [][]string{{"install"}, {"install", "--dry-run"}, {"install", "--browser", "firefox", "--agent", "none"}} {
+		if o := do(t, "", args...); o.code != 1 || !strings.Contains(o.errOut, "temporary folder") {
+			t.Errorf("%+v", o)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".mozilla", "native-messaging-hosts")); err == nil {
+		t.Error("it wrote something")
+	}
+}
+
+func TestWords(t *testing.T) {
+	home(t)
+	if o := do(t, ""); o.code != 0 || !strings.Contains(o.out, "ygg install") {
+		t.Errorf("%+v", o)
+	}
+	if o := do(t, "", "frobnicate"); o.code != 2 || !strings.Contains(o.errOut, "ygg help") {
+		t.Errorf("%+v", o)
+	}
+	for _, name := range []string{"install", "uninstall", "status", "pair", "unlock", "add-code", "run", "rules", "history", "stop", "version"} {
+		a, b := do(t, "", "help", name), do(t, "", name, "--help")
+		if name != "version" && (a.code != 0 || a != b || !strings.HasPrefix(a.out, "ygg "+name)) {
+			t.Errorf("%s: %+v %+v", name, a, b)
+		}
+	}
+}

@@ -281,10 +281,13 @@ func historyLine(b []byte) string {
 		if who == "" {
 			who = "you"
 		}
-		what = u.Use + " " + u.Site
+		what = u.Use + " " + u.Vault // pair and unlock
 	}
-	if u.Entry != "" || u.Account != "" {
-		what += " as " + u.Account + " (" + u.Entry + ")"
+	if u.Account != "" {
+		what += " as " + u.Account
+	}
+	if u.Entry != "" {
+		what += " (" + u.Entry + ")"
 	}
 	if u.Browser != "" {
 		what += " in " + u.Browser
