@@ -252,7 +252,7 @@
     return to.away || (to.get && guard.secret) ? ['error', 'no_submit'] : null;
   }
   function onSubmit(event) {
-    if (!guard) return;
+    if (!guard || (guard.form && event.target !== guard.form) || sent?.wiped) return; // a form of the site's own, later
     guard.event = event;
     const t = event.currentTarget, last = t.nodeType === 9 ? t.defaultView : t;
     last.addEventListener('submit', e => { // registered this late, it runs after the page's own handlers
@@ -298,7 +298,7 @@
     if (v.code !== undefined && (!found.code || !found.fits(v.code))) return refuse('needs_user', 'unknown');
     if (v.password === undefined && v.code === undefined && v.username === undefined) return refuse('needs_user', 'unknown');
 
-    guard = { action: m.action, event: null, data: false, blocked: null, secret: v.password !== undefined || v.code !== undefined, codeOnly: m.needs.length === 1 && m.needs[0] === 'code' };
+    guard = { form: found.form, action: m.action, event: null, data: false, blocked: null, secret: v.password !== undefined || v.code !== undefined, codeOnly: m.needs.length === 1 && m.needs[0] === 'code' };
     sent = null;
     shown = [];
     listen(found.main);

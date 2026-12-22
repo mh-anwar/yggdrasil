@@ -40,7 +40,7 @@ const MUTATIONS = [
   ['text of other frames', '^frame of another site', ['background.js', 'frameIds: [0]', 'allFrames: true'], ['background.js', 's.frameId !== 0 || ', ''], ['background.js', 'if (op.step === 0 && s.origin !== op.origin)', 'if (false)']],
   ['no tab is activated', '^(normal form|no tab was)', ['background.js', "  op.phase = 'ask';", "  op.phase = 'ask'; api.tabs.update(op.tabId, { active: true });"]],
   ['no focus', '^a required box', ['page.js', '!HTMLFormElement.prototype.checkValidity.call(form)', 'false']],
-  ['nothing in the console', '^normal form$', ['page.js', "guard = { action", "console.log(m.values.password); guard = { action"]],
+  ['nothing in the console', '^normal form$', ['page.js', "guard = { form", "console.log(m.values.password); guard = { form"]],
   ['no text of the page in messages', '^normal form$', ['background.js', "send({ type: 'form',", "send({ type: 'form', title: 'Login',"]],
   ['codes are not remembered by the browser', '^Steam', ['page.js', "el.setAttribute('autocomplete', 'off')", '0']],
   ['popup: names are text', '^popup: names', ['popup.js', "const name = s => make('bdi', null, s);", "const name = s => { const e = make('bdi'); e.innerHTML = s; return e; };"]],

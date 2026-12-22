@@ -118,7 +118,6 @@ function open() {
       $('trouble').textContent = m.connected ? '' : TROUBLE[m.trouble] ?? 'Connecting…';
       $('trouble').hidden = m.connected;
       if (m.connected && $('rules-box').open && !$('rules').childElementCount) askRules();
-      for (const id of m.unsaved) answered.delete(id); // if it is still open, it has to be answered again
       $('notice').textContent = m.notice ?? '';
       $('notice').hidden = !m.notice;
       show(latest = m.approvals);

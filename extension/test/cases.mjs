@@ -426,6 +426,12 @@ test('single page: password after 3 s behind a spinner, code after 4 s of nothin
   assert.equal(await b.eval(r.tab, 'document.body.textContent.includes("Welcome in")'), true);
   await clean(b, r.tab);
 });
+test('single page that goes on through a form to another site: not held up', async b => {
+  const other = b.mount({ 'POST /sso': WELCOME });
+  const r = await run(b, { '/': scripted(`app.innerHTML = '<form method=post action="${b.otherHttp}/${other}/sso"><input type=hidden name=ticket value=1></form>'; document.forms[0].requestSubmit();`), 'POST /in': 'ok' });
+  ended(r, 'signed_in');
+  assert.deepEqual(b.posts(other).map(p => p.params), [{ ticket: '1' }]);
+});
 test('slow server and a chain of redirects', async b => {
   const r = await run(b, { '/': form(), 'POST /in': async () => { await sleep(3000); return '<title>x</title><p>Redirecting…<script>setTimeout(() => { location = "hop"; }, 1500)</script>'; }, '/hop': { redirect: 'home' }, '/home': WELCOME });
   ended(r, 'signed_in');

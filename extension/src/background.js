@@ -57,7 +57,6 @@ function failed(m) {
   if (!welcome) { trouble = m.code; return tellPopups(); }
   // It names a question: the rule of an "Always allow" or "Never" was not saved.
   notice = `Your answer counts this once, but it could not be saved as a rule. ${m.message}`;
-  if (m.id) unsaved.add(m.id);
   tellPopups();
   if (!popups.size) notify('problem', notice);
 }
@@ -276,7 +275,6 @@ api.tabs.onUpdated.addListener((id, change) => { if (change.status) for (const o
 
 let approvals = [];
 let notice = null; // shown until the next answer
-const unsaved = new Set(); // questions whose answer did not work
 const popups = new Set(), asked = new Map(); // request id -> the popup that sent it
 let requests = 0;
 
@@ -302,7 +300,7 @@ api.notifications.onClicked.addListener(id => {
   api.windows.create({ url: api.runtime.getURL('popup.html?window'), type: 'popup', width: 420, height: 560 }).catch(() => {});
 });
 
-const state = () => ({ t: 'state', connected: welcome, trouble, approvals, notice, unsaved: [...unsaved] });
+const state = () => ({ t: 'state', connected: welcome, trouble, approvals, notice });
 function tellPopups() { for (const p of popups) { try { p.postMessage(state()); } catch { popups.delete(p); } } }
 function answerPopup(m) {
   const p = asked.get(m.id);
@@ -315,7 +313,7 @@ function popupConnected(port) {
   port.onDisconnect.addListener(() => popups.delete(port));
   port.onMessage.addListener(m => {
     if (m.t === 'answer') {
-      notice = null; unsaved.delete(m.id);
+      notice = null;
       send({ type: 'answer', id: m.id, decision: m.decision, ...(m.account_id ? { account_id: m.account_id } : {}) });
     } else if (['get_rules', 'put_rule', 'delete_rule'].includes(m.t)) {
       if (!welcome) return;
