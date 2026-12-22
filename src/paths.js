@@ -10,7 +10,7 @@ const STATE = env.AGENT_KEYS_STATE || path.join(env.XDG_STATE_HOME || path.join(
 
 module.exports = {
   ROOT, RUNTIME, STATE,
-  VULPINE: path.join(ROOT, 'vendor/vulpine'),
+  VULPINE: path.join(ROOT, 'third_party/vulpine'),
   ADDON_ID: '{b856c6db-0943-4813-b2c0-b8f6f853b8d9}',
   NATIVE_HOST: 'firefox_claude_bridge', // the name the Vulpine add-on asks Firefox for
   CONTROL: path.join(RUNTIME, 'control.sock'),
