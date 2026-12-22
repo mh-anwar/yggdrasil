@@ -59,8 +59,13 @@ test('what a page waits for', () => {
 
 test('buttons', () => {
   for (const t of ['Sign in', 'Log In', 'Login', 'Next', 'Continue', 'Verify', 'Submit', 'Anmelden', 'Einloggen', 'Weiter', 'Se connecter', 'Suivant', 'Iniciar sesión', 'Siguiente', 'Sign in to GitHub', 'Bestätigen']) assert.equal(W.rateButton(t), 2, t);
-  for (const t of ['Sign in with Google', 'Continue with Apple', 'Mit Google anmelden', 'Forgot password?', 'Sign up', 'Create account', 'Show', 'Cancel', 'Resend code', 'Use a passkey instead', 'Passwort vergessen?', 'Accept all cookies', 'Send me a code']) assert.equal(W.rateButton(t), 0, t);
+  for (const t of ['Sign in with Google', 'Continue with Apple', 'Mit Google anmelden', 'Forgot password?', 'Sign up', 'Create account', 'Show', 'Cancel', 'Resend code', 'Use a passkey instead', 'Passwort vergessen?', 'Accept all cookies', 'Send me a code', 'Continue with phone', 'Mit Handy anmelden', 'Continuer avec téléphone', 'Continuar con teléfono']) assert.equal(W.rateButton(t), 0, t);
   assert.equal(W.rateButton(''), 1);
+});
+
+test('failure words', () => {
+  for (const t of ['Incorrect username or password.', 'Invalid credentials', "That password isn't right. Try again", 'Wrong code', 'Your login attempt was not successful', 'The code you entered is incorrect', 'Login failed', "We couldn’t sign you in", 'The email or password didn’t match', 'Benutzername oder Passwort falsch', 'Anmeldung fehlgeschlagen', 'Der Code ist ungültig', 'Identifiants incorrects', 'Échec de la connexion', 'Le code est invalide', 'Contraseña incorrecta', 'El código no es válido', 'Error al iniciar sesión']) assert.ok(W.saysFailed(t), t);
+  for (const t of ['Welcome back', 'Forgot password?', 'Enter your password', '2 failed login attempts since your last login', 'Letzte fehlgeschlagene Anmeldung: gestern', 'Your password was changed', 'Passwort ändern', 'Codes are valid for 30 seconds', '', 'Sign in']) assert.ok(!W.saysFailed(t), t);
 });
 
 test('busy pages', () => {
@@ -69,7 +74,7 @@ test('busy pages', () => {
 });
 
 test('captcha addresses', () => {
-  for (const u of ['https://www.google.com/recaptcha/api2/anchor?k=1', 'https://www.recaptcha.net/recaptcha/enterprise/bframe?x', 'https://newassets.hcaptcha.com/captcha/v1/x', 'https://challenges.cloudflare.com/cdn-cgi/x', 'https://client-api.arkoselabs.com/fc/']) assert.ok(W.isCaptchaAddress(u), u);
+  for (const u of ['https://www.google.com/recaptcha/api2/anchor?k=1', 'https://www.recaptcha.net/recaptcha/enterprise/bframe?x', 'https://newassets.hcaptcha.com/captcha/v1/x', 'https://challenges.cloudflare.com/cdn-cgi/x', 'https://client-api.arkoselabs.com/fc/', 'https://geo.captcha-delivery.com/captcha/?x=1']) assert.ok(W.isCaptchaAddress(u), u);
   for (const u of ['https://www.google.com/recaptcha/api2/anchor?k=1&size=invisible', 'https://example.com/hcaptcha.com/', 'https://evilhcaptcha.com/', '']) assert.ok(!W.isCaptchaAddress(u), u);
 });
 
@@ -98,6 +103,11 @@ test('field choice', () => {
   assert.deepEqual(pick(text('user'), pw({ hint: 'online passcode' })), [0, 1, null]);
   assert.deepEqual(pick(text('zip code')), [null, null, null]);
   assert.deepEqual(pick(text('promo code'), text('user'), pw()), [1, 2, null]);
+  assert.deepEqual(pick(text('email'), pw({ ac: 'new-password', signIn: true })), [0, 1, null]);
+  assert.deepEqual(pick(text('email'), pw({ ac: 'new-password', signIn: true }), pw({ ac: 'new-password', signIn: true })), 'ambiguous_form');
+  assert.deepEqual(pick(text('password email', { own: 'email' }), pw()), [0, 1, null]);
+  assert.deepEqual(pick(text('code email', { own: 'email' })), [0, null, null]);
+  assert.deepEqual(pick(...Array(6).fill(input('text', { tiny: true }))), [null, null, [0, 1, 2, 3, 4, 5]]);
   const box = more => input('text', { max: 1, ...more });
   assert.deepEqual(pick(...Array(6).fill(box())), [null, null, [0, 1, 2, 3, 4, 5]]);
   assert.deepEqual(pick(...Array(6).fill(input('text', { digit: true }))), [null, null, [0, 1, 2, 3, 4, 5]]);
@@ -148,6 +158,18 @@ test('verdicts', () => {
     [{}, {}, null],
     [{}, { given: ['username'], changed: true }, null],
     [{ waitsFor: 'push' }, { changed: true }, user('push')],
+    [{ failed: 'short' }, { changed: true }, rejected],
+    [{ failed: 'long' }, { changed: true }, { outcome: 'failed', reason: 'unclear' }],
+    [{ failed: 'short' }, { changed: true, sameSite: false }, { outcome: 'failed', reason: 'unclear' }],
+    [{ failed: 'short', gone: true }, {}, rejected],
+    [{ unseen: ['password'] }, { changed: true }, { outcome: 'signed_in' }],
+    [{ unseen: ['password'] }, { given: ['username'], changed: true }, { outcome: 'error', reason: 'tab_hidden' }],
+    [{ codeish: true }, { changed: true }, user('unknown')],
+    [{ unseen: ['code'] }, { changed: true }, { outcome: 'error', reason: 'tab_hidden' }],
+    [{ needs: ['code'], stale: true }, { given: ['code'], age: 1000 }, null],
+    [{ needs: ['code'], stale: true }, { given: ['code'], age: 6000 }, { form: true, rejected: true }],
+    [{ needs: both, stale: true }, { age: 6000 }, null],
+    [{ gone: true, busy: true, spinner: true }, {}, { weak: { outcome: 'signed_in' }, soon: true }],
     [{ problem: 'ambiguous_form' }, { changed: true }, user('unknown')],
   ]) assert.deepEqual(judge(seen(s), op(o)), want, JSON.stringify([s, o]));
 });

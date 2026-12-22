@@ -5,7 +5,7 @@ import { judge } from './judge.js';
 
 const api = globalThis.browser ?? globalThis.chrome;
 const HOST = 'yggdrasil_host', PROTOCOL = 1;
-const CHECK = 250, PROBE = 5000, REACT = 15000, REACT_AT_MOST = 30000, SETTLE = 1000, PAGE_SILENT = 7000;
+const QUIET = 5000, CHECK = 250, PROBE = 5000, REACT = 15000, REACT_AT_MOST = 30000, SETTLE = 1000, PAGE_SILENT = 7000;
 const FILES = ['words.js', 'fields.js', 'page.js'];
 
 // --- connection
@@ -96,7 +96,7 @@ async function start(m) {
   const op = {
     id: m.id, tabId: m.tab_id, origin: m.origin, step: 0, phase: 'probe', since: Date.now(), port: null, doc: 0, docOrigin: null, filledDoc: -1,
     given: new Set(), sending: [], settling: false, needs: [], action: null, submitAt: 0, moved: Date.now(), route: 0, gone: false, loading: false,
-    streak: { key: '', n: 0 }, injecting: 0, blocked: false, weak: null, waiter: null,
+    streak: { key: '', n: 0 }, injecting: 0, blocked: false, weak: null, waiter: null, unseen: false,
   };
   const busy = [...ops.values()].some(o => o.tabId === op.tabId);
   ops.set(op.id, op);
@@ -120,7 +120,7 @@ function tick(op) {
   if (op.phase === 'ask') return; // nothing is in the page; the daemon ends this when its time is up
   if (op.port) { try { op.port.postMessage({ t: 'check' }); } catch { /* onDisconnect follows */ } } else inject(op);
   if (op.phase === 'probe' && now - op.since > PROBE) {
-    return op.given.size ? finish(op, 'failed', 'page_closed') : finish(op, 'error', op.blocked ? 'no_site_access' : 'no_form');
+    return op.given.size ? finish(op, 'failed', 'page_closed') : finish(op, 'error', op.blocked ? 'no_site_access' : op.unseen ? 'tab_hidden' : 'no_form');
   }
   if (op.phase === 'filling' && now - op.since > PAGE_SILENT) return finish(op, 'failed', 'unclear');
   if (op.phase === 'watch' && (now - Math.max(op.submitAt, op.moved) > REACT || now - op.submitAt > REACT_AT_MOST)) {
@@ -180,6 +180,7 @@ function twice(op, key) {
 }
 
 function offered(op, m) {
+  op.unseen = m.unseen.length > 0; // browsers stop animations in hidden tabs, so some forms never appear there
   const ready = m.ready === 'complete' || Date.now() - op.moved > 2500;
   const settled = twice(op, JSON.stringify([m.needs, m.action, m.problem, m.codeBy, m.waitsFor, !!m.captcha]));
   if (!ready || !settled) return;
@@ -189,9 +190,9 @@ function offered(op, m) {
     return ask(op, { form: m });
   }
   // Called again while the site still waits for the user: saying "no form" would read as success.
-  if (Date.now() - op.moved > 1500 && !m.busy) {
+  if (Date.now() - op.moved > 1500) {
     if (m.captcha) return finish(op, 'needs_user', 'captcha');
-    if (m.waitsFor) return finish(op, 'needs_user', m.waitsFor);
+    if (m.waitsFor && !m.busy) return finish(op, 'needs_user', m.waitsFor);
   }
 }
 
@@ -203,6 +204,7 @@ function watched(op, m) {
   });
   op.weak = v?.weak ?? null;
   const settled = twice(op, JSON.stringify(v));
+  if (v?.soon && settled && !op.loading && Date.now() - Math.max(op.moved, op.submitAt) > QUIET) return finish(op, v.weak.outcome, v.weak.reason);
   if (!v || v.weak || !settled) return;
   if (Date.now() - op.moved < SETTLE && (changed || !v.form)) return;
   if (v.form) return ask(op, { form: m, rejected: v.rejected });
@@ -292,7 +294,8 @@ function setApprovals(items) {
   api.action.setBadgeBackgroundColor({ color: '#b3261e' }).catch(() => {});
   for (const a of items) {
     if (known.has(a.id)) continue;
-    const message = a.use === 'command' ? `${a.agent} wants to use a key for ${a.site} in a command` : `${a.agent} wants to sign in to ${a.site}`;
+    const agent = a.through ? `${a.agent} through ${a.through}` : a.agent;
+    const message = a.use === 'command' ? `${agent} wants to use a key for ${a.site} in a command` : `${agent} wants to sign in to ${a.site}`;
     notify(a.id, `${message}. To answer, ${closed ? 'run "ygg approve" in a terminal' : 'click the Yggdrasil button in the toolbar, or run "ygg approve"'}.`);
   }
   tellPopups();

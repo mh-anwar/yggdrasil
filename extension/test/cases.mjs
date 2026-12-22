@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { FIXTURES, fixture, sleep, until } from './harness.mjs';
 
 export const USER = 'mo@example.com', PW = 'test-Passw0rd "é" <&>+%', CODE = '492039', CODE2 = '118204', STEAM = 'R7K2M';
+export { form, WELCOME, clean, ended };
 export const SECRETS = [PW, CODE, CODE2, STEAM, '48210377'];
 const login = { username: USER, password: PW };
 
@@ -305,8 +306,8 @@ for (const [name, page, reason] of [
   ['newsletter', '<form method=post action=in><p>Newsletter</p><input name=e type=email placeholder="Your email"><button>Subscribe</button></form>', 'no_form'],
   ['no form at all', '<h1>Hello</h1>', 'no_form'],
   ['password shown as plain text', '<form method=post action=in><input name=password type=text autocomplete=current-password><button>Sign in</button></form>', 'no_form'],
-  ['hidden password field', '<form method=post action=in><input name=p type=password style="position:absolute;left:-9999px"><button>Sign in</button></form>', 'no_form'],
-  ['transparent password field', '<div style="opacity:0"><form method=post action=in><input name=p type=password><button>Sign in</button></form></div>', 'no_form'],
+  ['hidden password field', '<form method=post action=in><input name=p type=password style="position:absolute;left:-9999px"><button>Sign in</button></form>', 'tab_hidden'],
+  ['transparent password field', '<div style="opacity:0"><form method=post action=in><input name=p type=password><button>Sign in</button></form></div>', 'tab_hidden'],
   ['form that opens a new window', '<form method=post action=in target=_blank><input name=u><input name=p type=password><button>Sign in</button></form>', 'no_submit'],
   ['form that sends to an address without encryption', '<form method=post action="http://plain.test/in"><input name=u><input name=p type=password><button>Sign in</button></form>', 'cross_site_form'],
 ]) {
@@ -526,6 +527,140 @@ test('a page that writes the password back for ever: says it is not cleared', as
   const r = await run(b, { '/': scripted(`const p = f.p.value || '${'x'.repeat(9)}'; f.insertAdjacentHTML('beforeend', '<p role=alert>No</p>'); const c = new MessageChannel(); c.port1.onmessage = () => { if (window.stopped) return; f.p.value = p; setTimeout(() => {}); c.port2.postMessage(0); }; c.port2.postMessage(0);`), 'POST /in': 'no' });
   assert.deepEqual(r.done, { type: 'done', id: r.done.id, outcome: 'failed', reason: 'rejected', cleared: false });
   await b.eval(r.tab, 'window.stopped = true, f.p.value = ""');
+});
+
+// --- patterns seen on real sites
+
+const WRONG = { en: 'The password you entered is incorrect.', de: 'Benutzername oder Passwort ist falsch.', fr: 'Votre mot de passe est incorrect.', es: 'La contraseña no es válida.' };
+for (const [lang, text] of Object.entries(WRONG)) {
+  test(`failure in plain words, ${lang}: on a page without a form`, async b => {
+    const r = await run(b, { '/': form(), 'POST /in': `<title>x</title><p>${text}</p><a href=./>Back</a>` });
+    ended(r, 'failed', 'rejected');
+    assert.equal(r.posts.length, 1);
+  });
+  test(`failure in plain words, ${lang}: beside the form`, async b => {
+    const r = await run(b, { '/': scripted(`f.insertAdjacentHTML('beforeend', '<span>${text}</span>');`), 'POST /in': 'no' });
+    ended(r, 'failed', 'rejected');
+  });
+}
+test('failure words that were there before mean nothing', async b => {
+  const r = await run(b, { '/': `<p>Three wrong passwords lock your account: an incorrect password counts even if ${WRONG.en}</p>` + scripted(`setTimeout(() => { app.innerHTML = '<h1>Welcome in</h1><p>Your things'; }, 2500);`), 'POST /in': 'ok' });
+  ended(r, 'signed_in');
+});
+test('news of old failures on the page behind the sign-in', async b => {
+  const r = await run(b, { '/': form(), 'POST /in': '<title>Home</title><h1>Welcome in</h1><p>There were 2 failed login attempts since your last login.</p><a href=x>Your things</a>' });
+  ended(r, 'signed_in');
+});
+test('failure words on a long page without a form: unclear, not signed in', async b => {
+  const r = await run(b, { '/': form(), 'POST /in': `<title>x</title><p>${WRONG.en}</p>${'<p>Lorem ipsum dolor sit amet, consectetur adipiscing elit.</p>'.repeat(40)}` });
+  ended(r, 'failed', 'unclear');
+});
+for (const [how, show] of [['the same words again', `note.textContent = '';`], ['words that never leave', ``]]) {
+  test(`second wrong code, ${how}`, async b => {
+    const r = await run(b, {
+      '/': `<title>App</title><div id=app><form><p>Authentication code</p><input name=code inputmode=numeric><button>Verify</button><div id=note></div></form></div><script>${SENDER}
+        const f = document.forms[0]; f.onsubmit = async e => { e.preventDefault(); ${show} await send('code', { code: f.code.value }); note.textContent = 'That code is wrong.'; };</script>`, 'POST /code': 'no',
+    }, { codes: [CODE, CODE2] });
+    ended(r, 'ended'); // the daemon stops after the second
+    assert.deepEqual(needs(r), ['code', 'code!', 'code!']);
+  });
+}
+
+const PRIME = '<div style="display:flex">' + '<input type=text inputmode=numeric style="width:40px;height:40px" class=box>'.repeat(6) + '</div>';
+test('six boxes without maxlength and without labels', async b => {
+  const r = await run(b, {
+    '/': form(), 'POST /in': `<title>x</title><h1>Verification</h1><p>Enter the code from your authenticator app</p><div id=app>${PRIME}<button id=go>Verify</button></div><script>${SENDER} go.onclick = async () => { await send('code', { code: [...document.querySelectorAll('.box')].map(i => i.value).join('') }); app.innerHTML = 'Welcome in'; }</script>`, 'POST /code': 'ok',
+  }, { codes: [CODE] });
+  ended(r, 'signed_in');
+  assert.deepEqual(needs(r), ['username+password', 'code']);
+  assert.equal(r.posts[1].params.code, CODE);
+  await clean(b, r.tab);
+});
+test('something about a code and short empty fields we do not understand: never signed in', async b => {
+  const r = await run(b, { '/': form(), 'POST /in': '<title>x</title><h1>Verification</h1><p>Enter your code</p><input type=text style="width:50px"> <input type=text style="width:50px"><button>Verify</button>' });
+  ended(r, 'needs_user', 'unknown');
+});
+
+test('form that only shows once the tab is shown: says so', async b => {
+  const page = `<title>x</title><div id=box style="opacity:0">${form()}</div><script>const show = () => { if (!document.hidden) document.getElementById('box').style.opacity = 1; else requestAnimationFrame(() => {}); }; document.addEventListener('visibilitychange', show); show(); window.touched = []; addEventListener('input', e => touched.push(e.target.name), true)</script>`;
+  const r = await run(b, { '/': page, 'POST /in': WELCOME });
+  ended(r, 'error', 'tab_hidden');
+  assert.deepEqual(await b.eval(r.tab, 'touched'), []);
+  assert.equal(r.posts.length, 0);
+});
+test('next step that only shows once the tab is shown: not signed in', async b => {
+  const r = await run(b, { '/': form(), 'POST /in': '<title>x</title><p>Hello</p><form style="opacity:0"><input name=code autocomplete=one-time-code><button>Verify</button></form>' });
+  ended(r, 'error', 'tab_hidden');
+});
+
+test('fields in shadow roots of their own inside one form', async b => {
+  const r = await run(b, { '/': `<title>x</title><div id=h></div><script>${SENDER} const root = h.attachShadow({ mode: 'open' }); window.roots = [root];
+    root.innerHTML = '<form><div class=f></div><div class=f></div><div class=b></div></form>'; const inner = (el, html) => { const s = el.attachShadow({ mode: 'open' }); s.innerHTML = html; roots.push(s); return s.firstChild; };
+    const [u, p] = [...root.querySelectorAll('.f')].map((el, i) => inner(el, i ? '<input type=password name=password>' : '<input name=username autocomplete=username>')); const go = inner(root.querySelector('.b'), '<button>Log In</button>');
+    go.onclick = async () => { await send('in', { u: u.value, p: p.value }); h.replaceWith('Welcome in'); }; root.querySelector('form').onsubmit = e => { e.preventDefault(); };</script>`, 'POST /in': 'ok' });
+  ended(r, 'signed_in');
+  assert.deepEqual(needs(r), ['username+password']);
+  assert.deepEqual(r.posts.map(p => p.params), [{ u: USER, p: PW }]);
+  await clean(b, r.tab);
+});
+test('sign-in form with a "sign up" button beside it', async b => {
+  const r = await run(b, { '/': form('in', '<button type=button>Sign up</button>'), 'POST /in': WELCOME });
+  ended(r, 'signed_in');
+});
+for (const [name, title, body] of [
+  ['title', 'Sign up | Site', ''], ['heading', 'Site', '<h1>Create your account</h1>'],
+]) {
+  test(`sign-up page with a neutral button, told by its ${name}: not filled`, async b => {
+    const r = await run(b, { '/': `<title>${title}</title>${body}<form method=post action=in><input name=email type=email><input name=password type=password><button>Continue</button></form>` });
+    ended(r, 'error', 'ambiguous_form');
+    const one = await run(b, { '/': `<title>${title}</title>${body}<form method=post action=in><input name=email type=email><button>Continue</button></form>` });
+    ended(one, 'error', 'no_form');
+  });
+}
+test('a lone "new password" field with a sign-in button', async b => {
+  const r = await run(b, { '/': '<title>Sign in</title><form method=post action=in><input name=u autocomplete=username><input name=p type=password autocomplete=new-password><button>Sign in</button></form>', 'POST /in': WELCOME });
+  ended(r, 'signed_in');
+  assert.deepEqual(r.posts[0].params, { u: USER, p: PW });
+});
+test('a user name field with a wrong label', async b => {
+  const r = await run(b, { '/': '<title>x</title><form method=post action=in><label for=email>Password</label><input id=email name=email><input name=p type=password><button>Sign in</button></form>', 'POST /in': WELCOME });
+  ended(r, 'signed_in');
+  assert.deepEqual(r.posts[0].params, { email: USER, p: PW });
+});
+test('"Continue with phone" is not the button', async b => {
+  const r = await run(b, { '/': `<title>x</title><div id=app><form onsubmit="return false"><input name=u autocomplete=username><button type=button id=ph>Continue with phone</button><button type=button id=go>Continue</button></form></div><script>${SENDER} ph.onclick = () => send('phone', {}); go.onclick = async () => { await send('in', { u: document.forms[0].u.value }); app.innerHTML = '<form method=post action=in><input name=p type=password><button>Sign in</button></form>'; }</script>`, 'POST /in': WELCOME });
+  ended(r, 'signed_in');
+  assert.deepEqual(r.posts.map(p => p.path), ['/in', '/in']);
+});
+test('a spinner that never stops: signed in after some quiet seconds', async b => {
+  const t0 = Date.now(), r = await run(b, { '/': form(), 'POST /in': WELCOME + '<div class=spinner style="width:20px;height:20px">o</div>' });
+  ended(r, 'signed_in');
+  assert.ok(Date.now() - t0 > 5000 && Date.now() - t0 < 12000, String(Date.now() - t0));
+});
+test('a code page without a form and without a button that sends itself', async b => {
+  const r = await run(b, { '/': `<title>App</title><div id=app><p>Enter the code from your authenticator app</p><input id=c inputmode=numeric autocomplete=one-time-code maxlength=6></div><script>${SENDER} c.oninput = () => { if (c.value.length === 6) setTimeout(async () => { await send('code', { code: c.value }); app.innerHTML = '<h1>Welcome in</h1>'; }, 0); }</script>`, 'POST /code': 'ok' }, { codes: [CODE] });
+  ended(r, 'signed_in');
+  assert.deepEqual(r.posts.map(p => p.params.code), [CODE]);
+  await clean(b, r.tab);
+});
+test('a field that is checked when it loses the focus it was seen to get', async b => {
+  const r = await run(b, { '/': `<title>x</title><div id=app><form><input name=u autocomplete=username><input name=p type=password><button disabled>Sign in</button></form></div><script>${SENDER} const f = document.forms[0], ok = {};
+    for (const el of [f.u, f.p]) { let focused = false; el.addEventListener('focus', () => queueMicrotask(() => { focused = true; })); el.addEventListener('blur', () => { if (!focused) return; ok[el.name] = !!el.value; focused = false; queueMicrotask(() => { f.querySelector('button').disabled = !(ok.u && ok.p); }); }); }
+    f.onsubmit = async e => { e.preventDefault(); await send('in', { u: f.u.value, p: f.p.value }); app.innerHTML = 'Welcome in'; }</script>`, 'POST /in': 'ok' });
+  ended(r, 'signed_in');
+  assert.deepEqual(r.posts.map(p => p.params), [{ u: USER, p: PW }]);
+});
+for (const what of [`document.forms[0].p.type = 'text'`, `document.forms[0].action = 'http://127.0.0.1/x'`]) {
+  test(`page that changes the form when the password field gets the focus (${what.split('=')[0].split('.').pop().trim()}): nothing is typed`, async b => {
+    const r = await run(b, { '/': form() + `<script>window.seen = 0; document.forms[0].p.addEventListener('focus', () => queueMicrotask(() => { ${what}; })); document.forms[0].p.addEventListener('input', e => { if (e.target.value) seen++; });</script>`, 'POST /in': WELCOME });
+    assert.ok(['page_closed', 'cross_site_form'].includes(r.done.reason), r.done.reason);
+    assert.equal(await b.eval(r.tab, 'seen'), 0);
+    assert.equal(r.posts.length, 0);
+  });
+}
+test('captcha on a page that also seems busy', async b => {
+  const r = await run(b, { '/': `<title>x</title><div class=spinner style="width:20px;height:20px">o</div>${CAPTCHA}`, '/frame/recaptcha/api2/anchor': 'I am not a robot' });
+  ended(r, 'needs_user', 'captcha');
 });
 
 // --- slow single-page navigation

@@ -163,6 +163,31 @@ test('popup: the path of a program stands in a box of its own, and it says when 
   if (process.env.YGG_SHOTS) await p.shot(`${process.env.YGG_SHOTS}/${b.kind}-program.png`);
 }));
 
+test('popup: a program that browses by itself is named, and that it is handed the password', b => withPopup(b, async p => {
+  const d = b.daemon, q = fixture('messages/approvals-surface.json').message.items[0];
+  ask(b, question);
+  await shown(p, 1);
+  assert.doesNotMatch(await texts(p), /through|handed/);
+  ask(b, q);
+  await until('the other question', () => p.js(`!!document.querySelector('[data-id="${q.id}"]')`));
+  assert.equal(await p.js(`document.querySelector('article h2').textContent`), 'claude through agentsurf wants to sign in to github.com');
+  assert.match(await texts(p), /agentsurf is not one of your browsers\. It is handed the password and the code itself, so allow this only if you trust it as much as a browser\./);
+  assert.deepEqual(await p.js(`[...document.querySelectorAll('[data-decision]')].map(x => x.dataset.decision)`), ['allow_once', 'allow_always', 'refuse', 'never']);
+  // A rule keeps it when its action changes.
+  const rule = fixture('messages/put_rule-surface.json').message.rule;
+  let wait = d.next(m => m.type === 'get_rules', 8000);
+  await sleep(450);
+  await p.click('summary');
+  d.send({ type: 'rules', id: (await wait).id, default: 'ask', rules: [rule] });
+  await until('the rule', () => p.js(`document.querySelectorAll('#rules li').length === 1`));
+  assert.match(await p.js(`document.querySelector('#rules li').innerText`), /claude through agentsurf on github\.com/);
+  await sleep(450);
+  wait = d.next(m => m.type === 'put_rule', 8000);
+  await p.js(`document.querySelector('#rules select').focus()`);
+  if (b.kind === 'firefox') await p.key('\uE015'); else for (const type of ['keyDown', 'keyUp']) await p.cdp('Input.dispatchKeyEvent', { type, key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
+  assert.deepEqual((await wait).rule, { ...rule, action: 'ask' });
+}));
+
 test('popup: a second click on Remove does not reach the next rule', b => withPopup(b, async p => {
   const d = b.daemon, rules = ['a', 'b', 'c'].map(x => ({ agent: 'claude', site: x + '.test', use: 'sign_in', action: 'allow' }));
   const deleted = () => d.seen.filter(m => m.type === 'delete_rule').length, before = deleted();

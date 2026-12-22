@@ -5,7 +5,7 @@
 (() => {
   const api = globalThis.browser ?? globalThis.chrome;
   const W = globalThis.yggWords, F = globalThis.yggFields;
-  const HOLD = 5000, BUTTON = 2000, SETTLE = 1000, SETTLE_HIDDEN = 2000, LAST_RESORT = 20000, CODE_MARGIN = 2000, NEAR_TEXT = 800, PAGE_TEXT = 4000;
+  const HOLD = 5000, BUTTON = 2000, SETTLE = 1000, SETTLE_HIDDEN = 2000, LAST_RESORT = 20000, CODE_MARGIN = 2000, NEAR_TEXT = 800, PAGE_TEXT = 4000, SHORT_PAGE = 1000, BOX_WIDTH = 90;
   const port = api.runtime.connect({ name: 'page' });
 
   // A form lets its fields shadow its own properties (<input name=action>), and so does a document (<form name=body>).
@@ -14,8 +14,8 @@
   const method = (proto, name) => { const f = proto[name]; return (o, ...a) => f.apply(o, a); };
   const [N, E, D, F_] = [Node, Element, Document, DocumentFragment].map(C => C.prototype);
   const parentOf = getter(N, 'parentNode'), docOf = getter(N, 'ownerDocument'), kindOf = getter(N, 'nodeType'), childrenOf = getter(N, 'childNodes'), attached = getter(N, 'isConnected'), baseOf = getter(N, 'baseURI');
-  const rootOf = method(N, 'getRootNode'), holds = method(N, 'contains'), tag = getter(E, 'localName');
-  const viewOf = getter(D, 'defaultView'), addressOf = getter(D, 'URL'), bodyOf = getter(D, 'body'), htmlOf = getter(D, 'documentElement'), readyOf = getter(D, 'readyState'), hiddenOf = getter(D, 'hidden');
+  const rootOf = method(N, 'getRootNode'), tag = getter(E, 'localName');
+  const viewOf = getter(D, 'defaultView'), addressOf = getter(D, 'URL'), bodyOf = getter(D, 'body'), htmlOf = getter(D, 'documentElement'), readyOf = getter(D, 'readyState'), hiddenOf = getter(D, 'hidden'), titleOf = getter(D, 'title');
   const boxOf = method(E, 'getBoundingClientRect'), fitsSelector = method(E, 'matches'), checkVisible = method(E, 'checkVisibility');
   const rawAttr = method(E, 'getAttribute'), attr = (el, name) => rawAttr(el, name) ?? '', has = method(E, 'hasAttribute'), setAttr = method(E, 'setAttribute');
   const on = method(EventTarget.prototype, 'addEventListener'), off = method(EventTarget.prototype, 'removeEventListener'), send = method(EventTarget.prototype, 'dispatchEvent');
@@ -85,11 +85,17 @@
     return isElement(root) ? '' : ids.split(/\s+/).map(id => { const named = id && proto.getElementById.call(root, id); return named ? textOf(named, 200, true) : ''; }).join(' ');
   };
   const labelOf = el => [attr(el, 'aria-label'), byIds(el, attr(el, 'aria-labelledby')), ...[...(el.labels ?? [])].map(l => l.textContent)].join(' ');
-  const formOf = el => (tag(el) === 'form' ? null : el.form ?? null);
+  /** The form a field or button belongs to, also when it sits in a web component inside that form. */
+  const formOf = el => {
+    if (tag(el) === 'form') return null;
+    if (el.form) return el.form;
+    for (let n = up(el); n; n = up(n)) if (isElement(n) && tag(n) === 'form') return n;
+    return null;
+  };
 
   function describe(el) {
     return {
-      type: el.type, ac: attr(el, 'autocomplete').toLowerCase().trim().replace(/\s+/g, ' '), max: el.maxLength, form: formOf(el) ?? rootOf(el),
+      type: el.type, ac: attr(el, 'autocomplete').toLowerCase().trim().replace(/\s+/g, ' '), max: el.maxLength, form: formOf(el) ?? docOf(el), own: W.hint(attr(el, 'name') + ' ' + attr(el, 'id')),
       hint: W.hint([attr(el, 'name'), attr(el, 'id'), attr(el, 'placeholder'), labelOf(el)].join(' ')),
       digit: /^\W*(please enter )?(\w+ )?(digit|character|ziffer|zeichen|chiffre|digito|caracter)\b/.test(W.plain(attr(el, 'aria-label'))) && /\d/.test(attr(el, 'aria-label')),
     };
@@ -109,7 +115,7 @@
     };
     const buttons = all.filter(el => isButton(el) && visible(el) && !concealed(el));
     if (form) {
-      const mine = buttons.filter(b => formOf(b) === form || (!formOf(b) && attr(b, 'role') === 'button' && holds(form, b)));
+      const mine = buttons.filter(b => formOf(b) === form);
       const submits = mine.filter(isSubmit);
       return best(submits.filter(b => rate(b) === 2)) ?? (submits.some(b => rate(b) > 0) ? best(submits) : mine.find(b => rate(b) === 2) ?? null);
     }
@@ -148,10 +154,27 @@
     return text;
   }
 
+  const pageText = limit => textOf(bodyOf(document) ?? htmlOf(document), limit, false);
+  /** Does the page call itself a sign-up? Asked only when its button does not say what it does. */
+  function isSignUpPage(all) {
+    const title = titleOf(document), heading = ['h1', 'h2'].map(h => all.find(el => tag(el) === h && visible(el))).find(Boolean);
+    return !W.isLogin(title) && (W.isSignUp(title) || (!!heading && W.isSignUp(textOf(heading, 200, true))));
+  }
+  const isText = el => ['text', 'email', 'tel', 'number', 'url'].includes(el.type);
+  /** Empty or with one character, hardly wider than one, and without a word about what it is for. */
+  const isTiny = el => isText(el) && el.value.length <= 1 && el.maxLength < 0 && boxOf(el).width <= BOX_WIDTH && attr(el, 'placeholder').length <= 1 && !labelOf(el).trim();
+
   /** The sign-in form shown now. */
   function findForm(all) {
     const inputs = all.filter(el => tag(el) === 'input' && !fitsSelector(el, ':disabled') && !el.readOnly && visible(el) && !concealed(el));
-    const list = inputs.map(describe), found = F.choose(list);
+    const list = inputs.map(describe);
+    if (inputs.filter(isTiny).length >= 4 && W.asksForCode(pageText(PAGE_TEXT))) inputs.forEach((el, i) => { list[i].tiny = isTiny(el); });
+    list.forEach((d, i) => {
+      if (!d.ac.includes('new-password')) return;
+      const button = pickButton(inputs[i], formOf(inputs[i]), all);
+      d.signIn = !!button && W.isLogin(buttonText(button)) && !W.isSignUp(titleOf(document));
+    });
+    const found = F.choose(list);
     const none = { needs: [], problem: found.problem };
     if (found.problem) return none;
     const at = i => (i === null ? null : inputs[i]);
@@ -160,12 +183,13 @@
     const main = password ?? code?.[0] ?? username;
     if (!main) return none;
     const form = formOf(main), button = pickButton(main, form, all);
-    const about = () => [form ? buttonsText(form, all) : button ? buttonText(button) : ''].join(' ');
-    if (password && list[found.password].ac !== 'current-password' && W.isSignUp(about())) return { needs: [], problem: 'ambiguous_form' };
+    const says = button ? buttonText(button) : form ? buttonsText(form, all) : '';
+    const signsUp = () => W.isSignUp(says) || (!W.isLogin(says) && isSignUpPage(all));
+    if (password && list[found.password].ac !== 'current-password' && signsUp()) return { needs: [], problem: 'ambiguous_form' };
     if (main === username) {
       const d = list[found.username];
       const words = (form ? textOf(form, NEAR_TEXT, true) : '') + ' ' + (button ? buttonText(button) : '');
-      if (W.isSignUp(about())) return none;
+      if (signsUp()) return none;
       if (!d.ac.split(' ').includes('username') && (W.isNewsletter(words) || !((button && W.rateButton(buttonText(button)) === 2) || W.isLogin(words)))) return none;
     }
     const needs = [username && 'username', password && 'password', code && 'code'].filter(Boolean);
@@ -188,6 +212,33 @@
     }
     return found;
   };
+  /** Texts that say the sign-in failed: Map of text node to text. On a long page only those near the form. */
+  function failuresIn(all, main) {
+    const found = new Map(), length = pageText(PAGE_TEXT).length, nearOnly = !!main && length > PAGE_TEXT;
+    let near = main;
+    if (nearOnly) for (let i = 0, p = up(near); i < 6 && p && isElement(p) && tag(p) !== 'body'; i++, p = up(near)) near = p;
+    const inside = el => { for (let p = el; p; p = up(p)) if (p === near) return true; return false; };
+    for (const el of length > PAGE_TEXT && !main ? all.slice(0, 1500) : all) {
+      const own = SKIP.has(tag(el)) ? null : [...childrenOf(el)].find(n => kindOf(n) === 3 && n.data.trim());
+      if (!own || (nearOnly && !inside(el))) continue;
+      const text = textOf(el, 300, false);
+      if (text.length <= 300 && W.saysFailed(text) && visible(el)) found.set(own, text);
+    }
+    found.long = length > SHORT_PAGE;
+    return found;
+  }
+  /** Sign-in fields that are there but cannot be seen. Browsers stop animations in a hidden tab, so some never appear there. */
+  const unseenIn = all => {
+    if (!hiddenOf(document)) return [];
+    const kinds = all.filter(el => tag(el) === 'input' && !fitsSelector(el, ':disabled') && !visible(el)).map(el => {
+      const ac = attr(el, 'autocomplete').toLowerCase();
+      return el.type === 'password' && !ac.includes('new-password') ? 'password' : ac.includes('one-time-code') ? 'code' : ac.includes('username') && el.type !== 'hidden' ? 'username' : null;
+    });
+    return [...new Set(kinds.filter(Boolean))];
+  };
+  /** Words about a code and short empty fields: whatever this is, it is not the end of a sign-in. */
+  const isCodeish = all => all.some(el => tag(el) === 'input' && isText(el) && !fitsSelector(el, ':disabled') && el.value === '' && (boxOf(el).width <= BOX_WIDTH || (el.maxLength > 0 && el.maxLength <= 10)) && visible(el) && !concealed(el) &&
+    !/\bzip|postal|promo|coupon|search/.test(describe(el).hint)) && W.asksForCode(pageText(PAGE_TEXT));
   const captchasIn = all => all.filter(el => tag(el) === 'iframe' && W.isCaptchaAddress(attr(el, 'src')) && visible(el) && !concealed(el) && boxOf(el).height > 40);
   const spinner = el => (attr(el, 'aria-busy') === 'true' || tag(el) === 'progress' || attr(el, 'role') === 'progressbar' ||
     /(^|[-_ ])(spinner|loading|loader)([-_ ]|$)/i.test(attr(el, 'class'))) && !['body', 'html'].includes(tag(el)) && visible(el);
@@ -210,15 +261,22 @@
     const Kind = type === 'input' ? V.InputEvent : /^key/.test(type) ? V.KeyboardEvent : /^(focus|blur)/.test(type) ? V.FocusEvent : V.Event;
     send(el, new Kind(type, { ...base, ...more }));
   }
+  /** Types a value. Returns what broken() says if the page changed the form while the field got the focus; then nothing was typed. */
   async function put(el, value, box) {
     // Announced, not done: real focus() could take the keyboard from the user.
     fire(el, 'focus'); fire(el, 'focusin');
+    await flush(); // a framework notes the focus only then, and looks at the field only if it had it
+    const bad = over ? null : broken(step);
+    if (bad || over) return bad;
     if (!box) fire(el, 'keydown', { key: 'Unidentified' });
     setNative(el, value);
     fire(el, 'input', { inputType: 'insertText', data: box ? value : null });
     if (!box) fire(el, 'keyup', { key: 'Unidentified' });
-    fire(el, 'change'); fire(el, 'blur'); fire(el, 'focusout');
+    fire(el, 'change');
     await flush();
+    fire(el, 'blur'); fire(el, 'focusout');
+    await flush();
+    return null;
   }
 
   /** Firefox takes the elements of a frame away when it loads another page: touching one throws. */
@@ -308,7 +366,7 @@
     found.button = pickButton(found.main, form, [...elements(document)]);
     found.target = targetOf(form, found.button);
     if (found.target.origin !== m.action) return ['error', 'cross_site_form'];
-    if (found.target.away || (!form && !found.button)) return ['error', 'no_submit'];
+    if (found.target.away || (!form && !found.button && !found.code)) return ['error', 'no_submit'];
     return null;
   }
   const late = m => m.values.code !== undefined && !(Date.now() < m.expires_at - CODE_MARGIN);
@@ -343,11 +401,12 @@
       const bad = broken(step); // the page's code ran since the last look
       if (bad) return refuse(...bad);
       if (kind !== 'username') { secrets.add(el); shown.push(el); guard.secret = true; }
-      guard.typed.add(kind);
       listen(found.main);
       // Browsers remember what was in plain text fields of a sent form and offer it again.
       if (kind === 'code' && attr(el, 'autocomplete') !== 'one-time-code') setAttr(el, 'autocomplete', 'off');
-      await put(el, value, box);
+      const changed = await put(el, value, box);
+      if (changed) return refuse(...changed);
+      guard.typed.add(kind);
       if (over) return wipe(false);
       if (guard.event) break;
     }
@@ -366,11 +425,12 @@
     say({ t: 'settling', filled: [...guard.typed] }); // it may still send itself without telling: watch for a second before pressing, or two in a hidden tab, whose timers run once a second
   }
 
-  const signs = () => { const all = [...elements(document)]; return { errors: errorsIn(all), captchas: new Set(captchasIn(all)), busy: all.filter(spinner).length }; };
+  const signs = () => { const all = [...elements(document)]; return { errors: errorsIn(all), failures: failuresIn(all, step?.found.main), captchas: new Set(captchasIn(all)), busy: all.filter(spinner).length }; };
   /** Did a code that was just filled in go on its way by itself? */
   function movedOn() {
     if (sentItself() || isClean() || shown.every(el => !visible(el))) return true;
     const now = signs(), { before, found, wasOff } = step;
+    if ([...now.failures].some(([n, t]) => before.failures.get(n) !== t)) return true;
     return (!wasOff && !!found.button && safely(() => isOff(found.button), true)) || shown.some(el => el.readOnly) || now.busy > before.busy || [...now.errors].some(([el, text]) => before.errors.get(el) !== text);
   }
 
@@ -384,11 +444,11 @@
       if (performance.now() - step.since < BUTTON) return;
       return captchasIn([...elements(document)]).length ? refuse('needs_user', 'captcha') : refuse('error', 'no_submit');
     }
-    const form = found.form, native = form && (!found.button || isSubmit(found.button));
+    const form = found.form, native = form && (!found.button || (isSubmit(found.button) && found.button.form === form));
     // An invalid form would not be sent; the browser would move the focus into it and show a bubble.
     if (native && !has(form, 'novalidate') && !(found.button && has(found.button, 'formnovalidate')) && !HTMLFormElement.prototype.checkValidity.call(form)) return refuse('error', 'no_submit');
-    const all = [...elements(document)];
-    sent = { errors: errorsIn(all), captchas: new Set(captchasIn(all)) };
+    sent = signs();
+    if (!form && !found.button) return pressed(); // a code field alone: it sends itself, or not at all
     listen(found.main); // the page may have written itself anew in between
     const went = found.button ? click(found.button) && native : (HTMLFormElement.prototype.requestSubmit.call(form), true);
     if (form && !guard.blocked && live(form)) lastLook(form, found.button, went);
@@ -405,7 +465,7 @@
   /** In the same turn as the click: if the browser itself sends the form, its body is fixed by now. */
   function pressed() {
     const script = !guard.event || guard.event.defaultPrevented;
-    sent = { errors: new Map(), captchas: new Set(), ...step.before, ...sent, at: performance.now(), script, wiped: !script, needs: [...guard.typed] };
+    sent = { errors: new Map(), failures: new Map(), captchas: new Set(), ...step.before, ...sent, at: performance.now(), script, wiped: !script, needs: [...guard.typed] };
     if (!script) wipe(false);
     step = null;
     say({ t: 'pressed', filled: sent.needs });
@@ -428,10 +488,14 @@
     adopt(all);
     const errors = sent ? errorsIn(all) : new Map();
     const captchas = captchasIn(all);
+    const failures = failuresIn(all, f.main), fresh = [...failures].filter(([n, t]) => sent?.failures.get(n) !== t);
+    if (sent) for (const n of sent.failures.keys()) if (!failures.has(n)) sent.failures.delete(n); // gone: if it comes back, it is news
     const seen = {
       t: 'seen', ready: readyOf(document), route, needs: f.needs, problem: f.problem, codeBy: f.codeBy ?? null,
-      action: f.target?.origin ?? null, sendable: !!f.target && !f.target.away && !!(f.form || f.button),
-      error: !!sent && [...errors].some(([el, text]) => sent.errors.get(el) !== text),
+      action: f.target?.origin ?? null, sendable: !!f.target && !f.target.away && !!(f.form || f.button || f.code),
+      failed: fresh.length ? (failures.long ? 'long' : 'short') : null, stale: !!sent && (sent.failures.size > 0 || [...errors.keys()].some(el => sent.errors.has(el))),
+      unseen: unseenIn(all), codeish: false, spinner: false,
+      error: !!sent && fresh.length > 0 || !!sent && [...errors].some(([el, text]) => sent.errors.get(el) !== text),
       captcha: !captchas.length ? null : sent && captchas.every(c => sent.captchas.has(c)) ? 'old' : 'new',
       gone: !!sent && shown.length > 0 && shown.every(el => !visible(el)),
       emptied: !!sent && !!sent.emptied, // by the page
@@ -439,9 +503,12 @@
       waitsFor: null, busy: all.some(spinner),
     };
     if (!f.needs.length) {
-      const text = textOf(bodyOf(document) ?? htmlOf(document), PAGE_TEXT, false);
+      const text = pageText(PAGE_TEXT);
       if (text.length <= PAGE_TEXT) seen.waitsFor = W.waitsFor(text);
-      seen.busy ||= readyOf(document) !== 'complete' || W.isBusy(textOf(bodyOf(document) ?? htmlOf(document), 200, true));
+      const waiting = readyOf(document) !== 'complete' || W.isBusy(textOf(bodyOf(document) ?? htmlOf(document), 200, true));
+      seen.spinner = seen.busy && !waiting;
+      seen.busy ||= waiting;
+      seen.codeish = isCodeish(all);
     }
     if (sent) {
       if (!sent.wiped) {

@@ -2,7 +2,7 @@
 // Word lists: English, German, French, Spanish. All matching is done on text without accents, in lower case.
 // Runs in the page's isolated world, before fields.js and page.js.
 globalThis.yggWords = (() => {
-  const plain = s => String(s ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const plain = s => String(s ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[\u2018\u2019\u00b4`]/g, "'").replace(/\s+/g, ' ').trim();
   // For names and ids: "userOtp_code" becomes "user otp code".
   const hint = s => plain(String(s ?? '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_\-.:[\]]+/g, ' '));
 
@@ -15,6 +15,17 @@ globalThis.yggWords = (() => {
   const HARDWARE_KEY = /(insert|touch|tap|plug in|connect|use) (your|the) (usb )?(security|hardware) key|(use|verify with|confirm with|continue with) your passkey|verify(ing)? (your )?(with )?(a )?(passkey|security key)|passkey verification|sicherheitsschlussel (ein|beruhr|verwend|anschl)|(beruhre|verwende|stecke)\w* .{0,20}sicherheitsschlussel|cle de securite|(llave|clave) de seguridad/;
   const BUSY = /^\W*(loading|please wait|one moment|just a moment|signing (you )?in|logging (you )?in|verifying|redirecting|checking|wird geladen|bitte warten|einen moment|anmeldung lauft|weiterleitung|chargement|veuillez patienter|connexion en cours|redirection|cargando|espere|espera|iniciando sesion|redirigiendo)/;
 
+  const FAILED = new RegExp([
+    '(log|sign).?(in|on) (attempt )?(failed|failure|error|unsuccessful|was (not|un))', "(couldn't|could not|unable to|cannot|can't) (log|sign) (you )?in", '(incorrect|invalid|wrong|bad) .{0,30}(password|credentials?|user ?name|e-?mail|login|code|passcode)',
+    "(password|credentials?|user ?name|e-?mail|login|code|passcode)\\b.{0,40}(incorrect|invalid|is wrong|isn't right|do(es)?(n't| not) (match|exist|work)|did(n't| not) (match|work)|not (valid|recogni[sz]ed|correct)|already (been )?used|expired)",
+    '(passwort|kennwort|code|benutzername|zugangsdaten|anmeldedaten)\\b.{0,50}(falsch|ungultig|nicht korrekt|nicht richtig|stimm\\w* nicht|abgelaufen)', '(falsche|ungultige)\\w* .{0,30}(passwort|kennwort|code|zugangsdaten|anmeldedaten)', '(anmeldung|anmelden|login) (ist )?fehlgeschlagen',
+    '(mot de passe|identifiants?|code)\\b.{0,50}(incorrect|invalide|errone|expire)', 'echec de (la |l.)?(connexion|authentification)', 'connexion .{0,20}echoue',
+    '(contrasena|credenciales|codigo|usuario)\\b.{0,50}(incorrect|no (es |son )?valid|invalid|erron|no coincid|caducad)', 'error (al|de) (iniciar|inicio de) sesion',
+  ].join('|'));
+  // A page behind the sign-in may tell of older failures.
+  const HISTORY = /\b(last|previous|since|attempts?.{0,20}(ago|on)|letzte|vorherige|seit|dernier|derniere|precedent|depuis|ultim|anterior|desde|history|if you|falls)\b|\b(letzte|fruhere)/;
+  const ASKS_CODE = /(verification|security|authenticat\w*|one.time|login|access|confirmation|\d.digit)[ -]?code|(enter|type|use) (the|your|a|this) .{0,20}code|\bcode\b.{0,40}(sent|authenticator|sms|text message)|bestatigungscode|sicherheitscode|code (eingeben|ein\b)|code de (verification|securite)|(saisi|entr)\w* .{0,20}code|codigo de (verificacion|seguridad)|(introduce|introduzca|ingresa|ingrese|escribe) .{0,20}codigo/;
+
   const USER = /user|e-?mail|log.?(in|on)\b|sign.?in|account|identifier|phone|benutzer|nutzer|anmelde|konto|kennung|utilisateur|identifiant|compte|usuario|cuenta|correo/;
   const NOT_USER = /search|newsletter|subscri|such(e|en)\b|abonnier|recherche|buscar|captcha|pass.?word|passwort|kennwort|mot de passe|contrasena|coupon|promo/;
   const LOGIN = /(sign|log).?(in|on)\b|\blogin|anmeld|einlogg|connexion|connecter|identifi|iniciar sesion|acceder|ingresar/;
@@ -26,7 +37,7 @@ globalThis.yggWords = (() => {
   const NOT_CODE = /\bzip|postal|post ?code|promo|coupon|country|area code|discount|gift|referral|invit|sort code|\bplz\b|postleitzahl/;
 
   const GOOD = /(sign|log).?(in|on)\b|continue|\bnext\b|submit|verify|confirm|\benter\b|proceed|unlock|\bgo\b|\bok\b|anmelden|einloggen|weiter|bestatigen|prufen|absenden|connecter|connexion|continuer|suivant|valider|verifier|confirmer|iniciar|entrar|acceder|ingresar|continuar|siguiente|verificar|confirmar|enviar/;
-  const BAD = /forgot|vergessen|oublie|olvid|sign.?up|\bregister\b|registrier|create|erstellen|inscri|creer|registrar|crear|cancel|abbrechen|annuler|\bback\b|zuruck|retour|volver|atras|\bshow\b|\bhide\b|reveal|anzeigen|einblenden|afficher|masquer|mostrar|ocultar|resend|erneut|renvoyer|reenviar|send .{0,20}(code|link)|(with|via|using|mit|uber|avec|con) (a |your |einem |deinem |une |votre |tu |una )?(google|apple|facebook|github|gitlab|microsoft|twitter|linkedin|x\b|okta|sso|saml|passkey|security key|qr|magic link)|^(google|apple|facebook|github|microsoft|sso|passkey)$|instead|another way|help|hilfe|\baide\b|ayuda|search|\bclose\b|schliessen|fermer|cerrar|subscri|\btrial\b|accept|cookie/;
+  const BAD = /forgot|vergessen|oublie|olvid|sign.?up|\bregister\b|registrier|create|erstellen|inscri|creer|registrar|crear|cancel|abbrechen|annuler|\bback\b|zuruck|retour|volver|atras|\bshow\b|\bhide\b|reveal|anzeigen|einblenden|afficher|masquer|mostrar|ocultar|resend|erneut|renvoyer|reenviar|send .{0,20}(code|link)|(with|via|using|mit|uber|avec|con) (a |your |einem |deinem |une |votre |tu |una |my )?(google|apple|facebook|github|gitlab|microsoft|twitter|linkedin|x\b|okta|sso|saml|passkey|security key|qr|magic link|phone|mobile|telefon|handy|telephone|movil)|^(google|apple|facebook|github|microsoft|sso|passkey)$|instead|another way|help|hilfe|\baide\b|ayuda|search|\bclose\b|schliessen|fermer|cerrar|subscri|\btrial\b|accept|cookie/;
 
   return {
     plain, hint,
@@ -41,6 +52,8 @@ globalThis.yggWords = (() => {
       const t = plain(text);
       return PUSH.test(t) ? 'push' : HARDWARE_KEY.test(t) ? 'hardware_key' : TEXTED.test(t) ? 'text_message' : EMAILED.test(t) ? 'email_code' : null;
     },
+    saysFailed: text => { const t = plain(text); return FAILED.test(t) && !HISTORY.test(t); },
+    asksForCode: text => ASKS_CODE.test(plain(text)),
     isBusy(text) { const t = plain(text); return !t || (t.length < 200 && BUSY.test(t)); },
     isUser: h => USER.test(h) && !NOT_USER.test(h),
     notUser: h => NOT_USER.test(h),
@@ -50,6 +63,6 @@ globalThis.yggWords = (() => {
     isCode: (h, passwordType) => (passwordType ? CODE_STRICT : CODE).test(h) && !NOT_CODE.test(h),
     /** 2: says "sign in" or the like, 1: says nothing telling, 0: something else. */
     rateButton(text) { const t = plain(text); return BAD.test(t) ? 0 : GOOD.test(t) ? 2 : 1; },
-    isCaptchaAddress: src => /\/recaptcha\/(api2|enterprise)\/(anchor|bframe)|^[a-z]+:\/\/([a-z0-9-]+\.)*(hcaptcha\.com|challenges\.cloudflare\.com|arkoselabs\.com|funcaptcha\.com)\//.test(src) && !/[?&#]size=invisible/.test(src),
+    isCaptchaAddress: src => /\/recaptcha\/(api2|enterprise)\/(anchor|bframe)|^[a-z]+:\/\/([a-z0-9-]+\.)*(hcaptcha\.com|captcha-delivery\.com|challenges\.cloudflare\.com|arkoselabs\.com|funcaptcha\.com)\//.test(src) && !/[?&#]size=invisible/.test(src),
   };
 })();

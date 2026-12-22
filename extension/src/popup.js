@@ -35,13 +35,15 @@ function press(el, type, act) {
 }
 
 // --- questions
+/** An agent may come through a program that browses by itself. */
+const who = x => [name(x.agent === '*' ? 'any agent' : x.agent), ...(x.through ? [' through ', name(x.through)] : [])];
 const cards = new Map(), answered = new Set();
 let latest = [], closed = null; // the last list from the daemon; why no answers are taken from here
 
 function card(q) {
   const command = q.use === 'command', several = q.accounts.length > 1, one = q.accounts[0];
   let account = several ? null : one?.id;
-  const title = command ? ['', name(q.agent), ' wants to use a key for ', name(q.site)] : ['', name(q.agent), ' wants to sign in to ', name(q.site)];
+  const title = [...who(q), command ? ' wants to use a key for ' : ' wants to sign in to ', name(q.site)];
   const label = a => [name(a.account || a.name || 'no user name'), a.account && a.name ? make('span', { class: 'quiet' }, ' (', name(a.name), ')') : ''];
   const always = q.always !== false;
   const allow = [['allow_once', 'Allow once', 'main'], ...(always ? [['allow_always', command ? make('span', null, 'Always allow for ', make('code', null, q.program)) : 'Always allow', '']] : [])];
@@ -72,8 +74,9 @@ function card(q) {
     ...(q.replaceable ? ['Other programs, the agent included, can put something else in its place, so it cannot be allowed for good.'] : []),
   ];
   if (!always && !why.length) why.push('Another rule asks every time, or this address is shared by many owners, so it cannot be allowed for good.');
+  const surface = q.through ? [make('p', null, name(q.through), ' is not one of your browsers. It is handed the password and the code itself, so allow this only if you trust it as much as a browser.')] : [];
   const h = make('h2', { id: 'title-' + q.id }, ...title);
-  return { q, el: make('article', { 'aria-labelledby': h.id, 'data-id': q.id }, h, accounts, ...program, ...why.map(t => make('p', { class: 'quiet' }, t)), closed ? '' : make('div', { class: 'answers' }, ...buttons)) };
+  return { q, el: make('article', { 'aria-labelledby': h.id, 'data-id': q.id }, h, accounts, ...surface, ...program, ...why.map(t => make('p', { class: 'quiet' }, t)), closed ? '' : make('div', { class: 'answers' }, ...buttons)) };
 }
 
 function show(list) {
@@ -101,11 +104,11 @@ function showRules({ rules, default: other }) {
   movedAt = performance.now();
   $('rules-note').textContent = `Everything without a rule: ${other === 'never' ? 'never' : 'ask'}.`;
   $('rules').replaceChildren(...rules.map(r => {
-    const use = USES[r.use] ?? r.use, what = `${r.agent}, ${r.site}, ${use}${r.program ? ', ' + r.program : ''}`;
+    const use = USES[r.use] ?? r.use, what = `${r.agent}${r.through ? ' through ' + r.through : ''}, ${r.site}, ${use}${r.program ? ', ' + r.program : ''}`;
     const select = make('select', { 'aria-label': 'Answer for ' + what }, ...actionsFor(r).map(a => make('option', { value: a, selected: a === r.action }, a)));
     press(select, 'change', () => put({ ...r, action: select.value }));
     const remove = press(make('button', { 'aria-label': 'Remove the rule for ' + what }, 'Remove'), 'click', () => port.postMessage({ t: 'delete_rule', rule: r }));
-    return make('li', null, make('span', null, name(r.agent === '*' ? 'any agent' : r.agent), ' on ', name(r.site === '*' ? 'any site' : r.site), make('span', { class: 'quiet' }, use), r.program ? path(r.program) : ''), ...(closed ? [make('span', null, r.action)] : [select, remove]));
+    return make('li', null, make('span', null, ...who(r), ' on ', name(r.site === '*' ? 'any site' : r.site), make('span', { class: 'quiet' }, use), r.program ? path(r.program) : ''), ...(closed ? [make('span', null, r.action)] : [select, remove]));
   }));
 }
 $('rules-box').addEventListener('toggle', () => { if ($('rules-box').open) askRules(); });

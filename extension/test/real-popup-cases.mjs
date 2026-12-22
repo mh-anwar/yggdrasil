@@ -1,5 +1,6 @@
 // Who may use the popup, checked with the extension as it is packaged. Runs last: these cases open tabs and windows.
 import assert from 'node:assert/strict';
+import { ended, form, PW, USER, WELCOME, clean } from './cases.mjs';
 import { fixture, sleep, until } from './harness.mjs';
 
 const cases = [];
@@ -71,6 +72,20 @@ test('the popup in a hidden page of the developer tools, which is in no tab eith
   await sleep(1500);
   assert.equal(sent(b), before);
   await real.close(); await p.close(); ask(b);
+});
+
+test('a form that waits for the tab to be shown: works after somebody showed it; invisible fields are not filled there either', async b => {
+  const page = `<title>x</title><div id=box style="opacity:0">${form()}</div><script>const show = () => { if (!document.hidden) document.getElementById('box').style.opacity = 1; }; document.addEventListener('visibilitychange', show); show();</script>`;
+  const mount = b.mount({ '/': page, '/never': form().replace('<form', '<form style="opacity:0"'), 'POST /in': WELCOME }), values = { username: USER, password: PW };
+  const tab = await b.open(`${b.http}/${mount}/`);
+  ended(await b.signIn(tab, { values }), 'error', 'tab_hidden');
+  await b.help('tabs', 'update', tab, { active: true }); // what the agent does with its own tool
+  ended(await b.signIn(tab, { values }), 'signed_in');
+  assert.equal(b.posts(mount)[0].params.p, PW);
+  await clean(b, tab);
+  const never = await b.open(`${b.http}/${mount}/never`);
+  await b.help('tabs', 'update', never, { active: true });
+  ended(await b.signIn(never, { values }), 'error', 'no_form');
 });
 
 test('an update waits for open questions', async b => {
