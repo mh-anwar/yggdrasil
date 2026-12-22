@@ -49,10 +49,21 @@ func Origin(address string) (string, error) {
 	return s.Origin(), nil
 }
 
-// HostOf returns the host of the address of a vault entry, in normal form.
+// HostOf returns the host of the address of a vault entry, in normal form,
+// whatever its scheme is.
 func HostOf(address string) (string, error) {
-	s, err := parse(withScheme(strings.TrimSpace(address)))
-	return s.host, err
+	u, err := url.Parse(withScheme(strings.TrimSpace(address)))
+	if err != nil {
+		return "", ErrInvalid
+	}
+	return normalHost(strings.TrimSuffix(bracketed(u), "."))
+}
+
+func bracketed(u *url.URL) string {
+	if name := u.Hostname(); strings.Contains(name, ":") {
+		return "[" + name + "]"
+	}
+	return u.Hostname()
 }
 
 func (s Site) Origin() string {
@@ -101,11 +112,16 @@ func Covers(rule, host string) bool {
 	return rule != "" && (rule == host || !isIP(host) && strings.HasSuffix(host, "."+rule))
 }
 
-// ValidRuleHost reports whether s is a host in normal form that is not a
-// public suffix, so that a rule for it covers one owner only.
-func ValidRuleHost(s string) bool {
+// IsHost reports whether s is a host in normal form.
+func IsHost(s string) bool {
 	h, err := normalHost(s)
-	return err == nil && h == s && !isPublicSuffix(s)
+	return err == nil && h == s
+}
+
+// IsPublicSuffix reports whether anybody can own a host below s.
+func IsPublicSuffix(s string) bool {
+	suffix, listed := publicSuffix(s)
+	return listed && suffix == s
 }
 
 func withScheme(s string) string {
@@ -126,11 +142,7 @@ func parse(address string) (Site, error) {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return Site{}, ErrNotHTTPS
 	}
-	name := u.Hostname()
-	if strings.Contains(name, ":") {
-		name = "[" + name + "]"
-	}
-	host, err := normalHost(name)
+	host, err := normalHost(bracketed(u))
 	if err != nil {
 		return Site{}, err
 	}

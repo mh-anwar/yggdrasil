@@ -139,8 +139,11 @@ func Check(r proto.Rule) error {
 	if r.Agent != Any && !proto.ValidAgent(r.Agent) {
 		return errors.New(`"agent" must be a name or "*"`)
 	}
-	if r.Site != Any && !site.ValidRuleHost(r.Site) {
-		return errors.New(`"site" must be a host such as github.com, in lower case, or "*"; no address, port or public suffix`)
+	if r.Site != Any && !site.IsHost(r.Site) {
+		return errors.New(`"site" must be a host such as github.com, in lower case, or "*"; no address or port`)
+	}
+	if r.Site != Any && r.Action != string(Never) && site.IsPublicSuffix(r.Site) {
+		return fmt.Errorf(`anybody can own a site below %s, so a rule for it can only be "never"`, r.Site)
 	}
 	switch r.Use {
 	case SignIn, Command, Any:
@@ -166,8 +169,7 @@ func (s *Set) Decide(agent, use, host string) Action {
 	}
 	found := map[Action]bool{}
 	for _, r := range s.Rules {
-		if (r.Agent == Any || r.Agent == agent) && (r.Use == Any || r.Use == use) &&
-			(r.Site == Any || site.Covers(r.Site, host)) {
+		if concerns(r, agent, use) && covers(r, host) {
 			found[Action(r.Action)] = true
 		}
 	}
@@ -182,6 +184,32 @@ func (s *Set) Decide(agent, use, host string) Action {
 		return Allow
 	}
 	return Action(s.Default)
+}
+
+func concerns(r proto.Rule, agent, use string) bool {
+	return (r.Agent == Any || r.Agent == agent) && (r.Use == Any || r.Use == use)
+}
+
+func covers(r proto.Rule, host string) bool { return r.Site == Any || site.Covers(r.Site, host) }
+
+// AsksFor reports whether an ask rule covers host that does not cover allowed,
+// the host for which the user was asked already, if any.
+func (s *Set) AsksFor(agent, use, host, allowed string) bool {
+	return slices.ContainsFunc(s.Rules, func(r proto.Rule) bool {
+		return r.Action == string(Ask) && concerns(r, agent, use) && covers(r, host) && (allowed == "" || !covers(r, allowed))
+	})
+}
+
+// HasNever reports whether any never rule concerns this agent and use.
+func (s *Set) HasNever(agent, use string) bool {
+	return slices.ContainsFunc(s.Rules, func(r proto.Rule) bool { return r.Action == string(Never) && concerns(r, agent, use) })
+}
+
+// CanAllow reports whether a rule for exactly this agent, use and host would
+// lead to allow. It does not if a wider rule is stricter.
+func (s *Set) CanAllow(agent, use, host string) bool {
+	n, err := s.With(proto.Rule{Agent: agent, Site: host, Use: use, Action: string(Allow)})
+	return err == nil && n.Decide(agent, use, host) == Allow
 }
 
 func same(a, b proto.Rule) bool { return a.Agent == b.Agent && a.Site == b.Site && a.Use == b.Use }

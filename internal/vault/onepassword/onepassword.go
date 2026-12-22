@@ -6,6 +6,7 @@ package onepassword
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 
@@ -55,6 +56,13 @@ func (p *Provider) Unlock(ctx context.Context, secret vault.Secret) error {
 	if strings.ContainsAny(token, "\x00\r\n") {
 		return vault.ErrRefused
 	}
+	v, err := p.op(ctx, token, "--version")
+	if err != nil {
+		return err
+	}
+	if tooOld(string(v)) {
+		return vault.ErrTooOld
+	}
 	if _, err := p.op(ctx, token, "vault", "list", "--format", "json"); err != nil {
 		return err
 	}
@@ -62,6 +70,13 @@ func (p *Provider) Unlock(ctx context.Context, secret vault.Secret) error {
 	p.token = token
 	p.mu.Unlock()
 	return nil
+}
+
+// tooOld reports whether op is older than 2.30, which brought --reveal.
+func tooOld(version string) bool {
+	var major, minor int
+	n, _ := fmt.Sscanf(version, "%d.%d", &major, &minor)
+	return n == 2 && (major < 2 || major == 2 && minor < 30)
 }
 
 func (p *Provider) State(ctx context.Context) vault.State {

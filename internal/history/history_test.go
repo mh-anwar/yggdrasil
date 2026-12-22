@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -96,5 +97,25 @@ func TestCheckFails(t *testing.T) {
 	os.Mkdir(filepath.Join(home, "history.jsonl"), 0o700)
 	if Check() == nil {
 		t.Error("a folder is no history file")
+	}
+}
+
+func TestRotationWithManyWriters(t *testing.T) {
+	for range 20 {
+		home := t.TempDir()
+		t.Setenv("YGG_HOME", home)
+		os.WriteFile(filepath.Join(home, "history.jsonl"), []byte("first\n"+strings.Repeat("x", MaxBytes)+"\n"), 0o600)
+		var wg sync.WaitGroup
+		for range 16 {
+			wg.Go(func() {
+				if err := Append(Entry{Use: "sign_in", Outcome: "x"}); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+		if got := lines(t); len(got) != 18 || got[0] != "first" {
+			t.Fatalf("%d lines are left", len(got))
+		}
 	}
 }

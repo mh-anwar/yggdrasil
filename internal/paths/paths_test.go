@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -49,5 +50,34 @@ func TestWriteFile(t *testing.T) {
 	d, _ := os.Stat(filepath.Dir(name))
 	if f.Mode().Perm() != 0o600 || d.Mode().Perm() != 0o700 {
 		t.Error(f.Mode(), d.Mode())
+	}
+}
+
+func TestWriteThroughLinks(t *testing.T) {
+	dir, elsewhere := t.TempDir(), t.TempDir()
+	link, real := filepath.Join(dir, "rules.json"), filepath.Join(elsewhere, "mine.json")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip(err)
+	}
+	for _, s := range []string{"one", "two"} { // at first the link leads to nothing
+		if err := WriteFile(link, []byte(s)); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(real); string(b) != s {
+			t.Errorf("%q", b)
+		}
+	}
+	if to, err := os.Readlink(link); err != nil || to != real {
+		t.Error("the link was replaced")
+	}
+}
+
+func TestEnvironment(t *testing.T) {
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "x")
+	t.Setenv("OP_CONNECT_TOKEN", "x")
+	t.Setenv("LC_ALL", "C")
+	got := strings.Join(Environment(), "\n")
+	if strings.Contains(got, "AWS") || strings.Contains(got, "CONNECT") || !strings.Contains(got, "LC_ALL=C") || !strings.Contains(got, "PATH=") {
+		t.Error(got)
 	}
 }

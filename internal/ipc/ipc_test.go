@@ -139,7 +139,7 @@ func TestOtherUser(t *testing.T) {
 func TestDialKeePassXC(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_RUNTIME_DIR", dir)
-	if _, err := DialKeePassXC(); err == nil {
+	if _, err := DialKeePassXC(""); err == nil {
 		t.Fatal("connected to nothing")
 	}
 	for _, rel := range []string{"", "app/org.keepassxc.KeePassXC"} {
@@ -148,11 +148,124 @@ func TestDialKeePassXC(t *testing.T) {
 		if err != nil {
 			t.Skip(err) // the path of the temporary folder is too long
 		}
-		c, err := DialKeePassXC()
+		c, err := DialKeePassXC("")
 		if err != nil {
 			t.Fatal(rel, err)
 		}
 		c.Close()
 		l.Close()
+	}
+}
+
+// serve says hi to everybody until the listener fails.
+func serve(l net.Listener) (over chan struct{}) {
+	over = make(chan struct{})
+	go func() {
+		defer close(over)
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			WriteLine(c, []byte("hi"))
+			c.Close()
+		}
+	}()
+	return over
+}
+
+func answers() bool {
+	c, err := Dial()
+	if err != nil {
+		return false
+	}
+	defer c.Close()
+	got, _ := ReadLine(bufio.NewReader(c))
+	return string(got) == "hi"
+}
+
+func eventually(t *testing.T, what string, f func() bool) {
+	t.Helper()
+	for range 200 {
+		if f() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error(what)
+}
+
+// xdg sets up a home without YGG_HOME, which would decide everything.
+func xdg(t *testing.T) (state, runtime string) {
+	state, runtime = t.TempDir(), t.TempDir()
+	t.Setenv("YGG_HOME", "")
+	t.Setenv("XDG_STATE_HOME", state)
+	t.Setenv("XDG_RUNTIME_DIR", runtime)
+	return state, runtime
+}
+
+func TestOtherVariables(t *testing.T) {
+	_, run := xdg(t)
+	for name, c := range map[string][2]string{"daemon of the desktop": {run, ""}, "daemon of cron": {"", run}, "two folders": {run, t.TempDir()}} {
+		t.Setenv("XDG_RUNTIME_DIR", c[0])
+		l, err := Listen()
+		if err != nil {
+			t.Skip(err)
+		}
+		over := serve(l)
+		t.Setenv("XDG_RUNTIME_DIR", c[1])
+		if !answers() {
+			t.Error(name + " was not found")
+		}
+		if _, err := Listen(); err != ErrInUse {
+			t.Error(name, err)
+		}
+		l.Close()
+		<-over
+		if answers() {
+			t.Error("still there")
+		}
+	}
+}
+
+func TestSocketDisappears(t *testing.T) {
+	defer func(d time.Duration) { checkTime = d }(checkTime)
+	checkTime = 20 * time.Millisecond
+	state, run := xdg(t)
+	l, err := Listen()
+	if err != nil {
+		t.Skip(err)
+	}
+	over := serve(l)
+	os.RemoveAll(filepath.Join(run, "yggdrasil"))
+	eventually(t, "no new socket", answers)
+	os.Remove(filepath.Join(run, "yggdrasil", "ygg.sock"))
+	os.WriteFile(filepath.Join(run, "yggdrasil", "ygg.sock"), nil, 0o600)
+	eventually(t, "no socket in place of another file", answers)
+	// As at logout: the folder is gone and cannot be made again.
+	os.RemoveAll(run)
+	os.WriteFile(run, nil, 0o600)
+	eventually(t, "no socket in the state folder", answers)
+
+	// Without its lock file it has to go.
+	os.Remove(filepath.Join(state, "yggdrasil", "daemon.lock"))
+	select {
+	case <-over:
+	case <-time.After(5 * time.Second):
+		t.Error("goes on without the lock")
+	}
+	l.Close()
+}
+
+func TestCloseLeavesTheSocketOfAnother(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("YGG_HOME", home)
+	l := listen(t)
+	sock := filepath.Join(home, "run", "ygg.sock")
+	os.Remove(sock)
+	os.WriteFile(sock, []byte("another"), 0o600)
+	l.Close()
+	if _, err := os.Stat(sock); err != nil {
+		t.Error(err)
 	}
 }

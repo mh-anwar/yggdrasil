@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/mh-anwar/yggdrasil/internal/paths"
@@ -42,6 +43,11 @@ type Entry struct {
 	Rule     *proto.Rule `json:"rule,omitempty"`
 }
 
+// one makes looking at the size, moving the file and writing one step.
+// Otherwise two writers could both move it, and the second would replace the
+// old history with an almost empty one.
+var one sync.Mutex
+
 func files() (old, current string) {
 	dir := paths.State()
 	return filepath.Join(dir, "history.old.jsonl"), filepath.Join(dir, "history.jsonl")
@@ -63,6 +69,8 @@ func open() (*os.File, error) {
 // Check makes sure that a line can be written. It is called before a secret
 // is fetched: no use without a record.
 func Check() error {
+	one.Lock()
+	defer one.Unlock()
 	f, err := open()
 	if err != nil {
 		return err
@@ -80,6 +88,8 @@ func Append(e Entry) error {
 	if err := enc.Encode(e); err != nil {
 		return err
 	}
+	one.Lock()
+	defer one.Unlock()
 	f, err := open()
 	if err != nil {
 		return err

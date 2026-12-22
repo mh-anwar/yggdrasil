@@ -14,6 +14,8 @@ import (
 
 const token = "ops_test-token"
 
+var version = "2.30.3"
+
 func start(t *testing.T, body string) (*fakeprogram.Program, *Provider) {
 	t.Setenv("OP_CONNECT_HOST", "http://wrong")
 	t.Setenv("OP_CONNECT_TOKEN", "wrong")
@@ -21,10 +23,12 @@ func start(t *testing.T, body string) (*fakeprogram.Program, *Provider) {
 	fix, _ := filepath.Abs("../../../testdata/protocol/vault")
 	op := fakeprogram.New(t, "op", "F='"+fix+"'\n"+`
 echo "secret error text $OP_SERVICE_ACCOUNT_TOKEN" >&2
+V=`+version+`
 [ "$OP_SERVICE_ACCOUNT_TOKEN" = `+token+` ] || exit 1
 case "$*" in
 `+body+`
 "vault list --format json") echo '[]';;
+"--version") echo ${V:-2.30.3};;
 "item list --vault Agents --categories Login,API Credential --format json") cat "$F/op-item-list.json";;
 "item get opitem0000000000000000001 --vault opvault000000000000000001 --format json --reveal") cat "$F/op-item-get.json";;
 "item get opitem0000000000000000001 --vault opvault000000000000000001 --format json") cat "$F/op-item-get.json";;
@@ -109,5 +113,19 @@ func TestOnePasswordCodeNotTriedForReal(t *testing.T) {
 	check(t, op)
 	if _, err := New("/no/such/op", []string{"A"}).op(t.Context(), token, "x"); err != vault.ErrNotRunning {
 		t.Error(err)
+	}
+}
+
+func TestOldOnePasswordNotTriedForReal(t *testing.T) {
+	defer func(v string) { version = v }(version)
+	version = "2.29.1"
+	_, p := start(t, "")
+	if err := p.Unlock(t.Context(), vault.NewSecret([]byte(token))); err != vault.ErrTooOld || p.HoldsKey() {
+		t.Error(err)
+	}
+	for v, want := range map[string]bool{"2.30.0": false, "2.31.0-beta.01": false, "3.0": false, "2.9.9": true, "1.12.0": true, "": false} {
+		if tooOld(v) != want {
+			t.Error(v)
+		}
 	}
 }

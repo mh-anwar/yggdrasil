@@ -61,11 +61,6 @@ func publicSuffix(host string) (suffix string, listed bool) {
 	}
 }
 
-func isPublicSuffix(host string) bool {
-	s, listed := publicSuffix(host)
-	return listed && s == host
-}
-
 func domain(host string) string {
 	if host == "" || isIP(host) {
 		return host

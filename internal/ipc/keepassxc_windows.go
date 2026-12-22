@@ -10,7 +10,7 @@ import (
 )
 
 // DialKeePassXC connects to the browser integration of the user's KeePassXC.
-func DialKeePassXC() (net.Conn, error) {
+func DialKeePassXC(string) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	return winio.DialPipeContext(ctx, `\\.\pipe\org.keepassxc.KeePassXC.BrowserServer_`+os.Getenv("USERNAME"))

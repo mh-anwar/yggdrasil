@@ -70,6 +70,7 @@ var (
 	ErrLocked     = errors.New("vault: locked")
 	ErrNoField    = errors.New("vault: no such field")
 	ErrRefused    = errors.New("vault: refused")
+	ErrTooOld     = errors.New("vault: the program is too old")
 	ErrCodeExists = errors.New("vault: the entry has a code")
 )
 

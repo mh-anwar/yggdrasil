@@ -8,36 +8,26 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"os"
 	"os/exec"
-	"strings"
 	"time"
 
+	"github.com/mh-anwar/yggdrasil/internal/paths"
 	"github.com/mh-anwar/yggdrasil/internal/vault"
 )
 
-// kept are the variables a child gets from our own environment.
-var kept = []string{
-	"HOME", "PATH", "USER", "LANG", "LANGUAGE", "TMPDIR", "TMP", "TEMP", "XDG_CONFIG_HOME",
-	"OP_CONFIG_DIR", "BITWARDENCLI_APPDATA_DIR",
-	// Windows programs do not start without these.
-	"SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "USERNAME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
-	"APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
-}
+// maxOutput is far more than a real vault holds.
+const maxOutput = 64 << 20
 
-func environment(extra []string) []string {
-	var env []string
-	for _, kv := range os.Environ() {
-		name, _, _ := strings.Cut(kv, "=")
-		name = strings.ToUpper(name)
-		for _, k := range kept {
-			if name == k || strings.HasPrefix(name, "LC_") {
-				env = append(env, kv)
-				break
-			}
-		}
+// output collects what a program prints, up to maxOutput.
+type output struct{ b bytes.Buffer } // not embedded: io.Copy would use its ReadFrom
+
+var errTooMuch = errors.New("child: too much output")
+
+func (o *output) Write(p []byte) (int, error) {
+	if o.b.Len()+len(p) > maxOutput {
+		return 0, errTooMuch
 	}
-	return append(env, extra...)
+	return o.b.Write(p)
 }
 
 // Run returns the output. env holds NAME=value pairs on top of the small
@@ -45,15 +35,19 @@ func environment(extra []string) []string {
 // the error of ctx, or vault.ErrRefused.
 func Run(ctx context.Context, program string, args, env []string, stdin []byte) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, program, args...)
-	cmd.Env = environment(env)
+	cmd.Env = append(paths.Environment(), env...)
 	cmd.WaitDelay = time.Second
 	cmd.Stdin = bytes.NewReader(stdin)
 	prepare(cmd)
-	out, err := cmd.Output()
+	var printed output
+	cmd.Stdout = &printed // the error text goes to the null device
+	err := cmd.Run()
 	cmd.Env = nil
+	out := printed.b.Bytes()
 	var exit *exec.ExitError
 	switch {
-	case err == nil:
+	case err == nil, errors.Is(err, exec.ErrWaitDelay):
+		// In the second case it went well, but left a process behind.
 		return out, nil
 	case ctx.Err() != nil:
 		clear(out)

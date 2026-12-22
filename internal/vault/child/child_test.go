@@ -34,3 +34,21 @@ func TestErrors(t *testing.T) {
 		t.Error(out, err)
 	}
 }
+
+func TestLeavesAProcessBehind(t *testing.T) {
+	p := fakeprogram.New(t, "bw", "sleep 20 & echo out")
+	if out, err := Run(t.Context(), p.Path, nil, nil, nil); err != nil || string(out) != "out\n" {
+		t.Errorf("%q %v", out, err)
+	}
+}
+
+func TestTooMuchOutput(t *testing.T) {
+	p := fakeprogram.New(t, "bw", "head -c 70000000 /dev/zero")
+	if out, err := Run(t.Context(), p.Path, nil, nil, nil); err != vault.ErrRefused || out != nil {
+		t.Error(len(out), err)
+	}
+	p = fakeprogram.New(t, "bw", "head -c 60000000 /dev/zero")
+	if out, err := Run(t.Context(), p.Path, nil, nil, nil); err != nil || len(out) != 60000000 {
+		t.Error(len(out), err)
+	}
+}

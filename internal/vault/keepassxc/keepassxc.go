@@ -35,7 +35,7 @@ type Provider struct {
 
 func New() *Provider {
 	return &Provider{
-		dial: func() (io.ReadWriteCloser, error) { return ipc.DialKeePassXC() },
+		dial: func() (io.ReadWriteCloser, error) { return ipc.DialKeePassXC(socketFolder()) },
 		file: filepath.Join(paths.State(), "keepassxc.json"),
 	}
 }

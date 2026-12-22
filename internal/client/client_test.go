@@ -24,9 +24,9 @@ import (
 // The test program is also the daemon that it starts.
 func TestMain(m *testing.M) {
 	if len(os.Args) == 2 && os.Args[1] == "daemon" {
-		if d := os.Getenv("YGG_TEST_PIDS"); d != "" {
-			os.WriteFile(filepath.Join(d, strconv.Itoa(os.Getpid())), nil, 0o600)
-		}
+		// Beside its home, since it gets no variables of the test.
+		env := strings.Join(os.Environ(), "\n")
+		os.WriteFile(filepath.Join(os.Getenv("YGG_HOME")+".pids", strconv.Itoa(os.Getpid())), []byte(env), 0o600)
 		if err := daemon.Run(context.Background(), "0.1.0"); err != nil {
 			os.Exit(3)
 		}
@@ -64,8 +64,10 @@ func waitGone(t *testing.T) {
 
 func TestRealDaemon(t *testing.T) {
 	dir := home(t)
-	pids := t.TempDir()
-	t.Setenv("YGG_TEST_PIDS", pids)
+	pids := dir + ".pids"
+	os.Mkdir(pids, 0o700)
+	defer os.RemoveAll(pids)
+	t.Setenv("SOME_API_KEY", "test-value-0123456789")
 	_, err := Dial(t.Context(), Options{Role: proto.RoleUser, NoStart: true})
 	fails(t, err, proto.DaemonUnavailable)
 	if es, _ := os.ReadDir(pids); len(es) > 0 {
@@ -106,6 +108,9 @@ func TestRealDaemon(t *testing.T) {
 	es, _ := os.ReadDir(pids)
 	for _, e := range es {
 		other, _ := strconv.Atoi(e.Name())
+		if b, _ := os.ReadFile(filepath.Join(pids, e.Name())); len(b) == 0 || strings.Contains(string(b), "SOME_API_KEY") {
+			t.Errorf("the daemon got %q", b)
+		}
 		for i := 0; other != pid && syscall.Kill(other, 0) == nil; i++ {
 			if i > 100 {
 				t.Fatal("a second daemon stayed")

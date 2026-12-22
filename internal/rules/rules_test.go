@@ -134,3 +134,43 @@ func TestWithAndMissingFile(t *testing.T) {
 		t.Error("invalid rule accepted")
 	}
 }
+
+func TestPublicSuffix(t *testing.T) {
+	r := proto.Rule{Agent: "a", Site: "netlify.app", Use: SignIn}
+	for action, ok := range map[Action]bool{Never: true, Ask: false, Allow: false} {
+		if r.Action = string(action); (Check(r) == nil) != ok {
+			t.Error(action, Check(r))
+		}
+	}
+	s := &Set{Version: 1, Default: "ask"}
+	r.Action = "never"
+	n, err := s.With(r)
+	if err != nil || n.Decide("a", SignIn, "netlify.app") != Never || n.Decide("a", SignIn, "x.netlify.app") != Never {
+		t.Error(err, n)
+	}
+	if s.CanAllow("a", SignIn, "netlify.app") || !s.CanAllow("a", SignIn, "x.netlify.app") {
+		t.Error("CanAllow")
+	}
+}
+
+func TestQuestionsAboutRules(t *testing.T) {
+	r := func(agent, site, use, action string) proto.Rule {
+		return proto.Rule{Agent: agent, Site: site, Use: use, Action: action}
+	}
+	s := &Set{Version: 1, Default: "ask", Rules: []proto.Rule{
+		r("a", "x.test", SignIn, "ask"), r("*", "auth.x.test", Any, "ask"), r("*", "z.test", Command, "never"),
+	}}
+	if !s.CanAllow("a", SignIn, "x.test") { // it would replace the ask
+		t.Error("the same rule is in its own way")
+	}
+	if s.CanAllow("a", SignIn, "auth.x.test") || s.CanAllow("a", SignIn, "www.x.test") || !s.CanAllow("b", SignIn, "x.test") {
+		t.Error("CanAllow")
+	}
+	if s.AsksFor("a", SignIn, "www.x.test", "x.test") || !s.AsksFor("a", SignIn, "auth.x.test", "x.test") ||
+		!s.AsksFor("a", SignIn, "www.x.test", "") || s.AsksFor("a", SignIn, "other.test", "") {
+		t.Error("AsksFor")
+	}
+	if !s.HasNever("a", Command) || s.HasNever("a", SignIn) {
+		t.Error("HasNever")
+	}
+}

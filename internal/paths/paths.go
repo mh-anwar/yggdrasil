@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 )
 
 // Config is the folder of rules.json and config.json.
@@ -77,8 +79,24 @@ func MakePrivate(dir string) error {
 	return nil
 }
 
+// target follows links by hand, since the last one may lead to nothing yet.
+func target(name string) string {
+	for range 10 {
+		to, err := os.Readlink(name)
+		if err != nil {
+			return name
+		}
+		if !filepath.IsAbs(to) {
+			to = filepath.Join(filepath.Dir(name), to)
+		}
+		name = to
+	}
+	return name
+}
+
 // WriteFile replaces a file of the user's own as a whole: a reader sees the
-// old or the new content. The folder is created if needed.
+// old or the new content. The folder is created if needed. If name is a link, as
+// people have who keep their settings elsewhere, its target is replaced.
 func WriteFile(name string, data []byte) error {
 	dir := filepath.Dir(name)
 	if name == "" {
@@ -87,7 +105,8 @@ func WriteFile(name string, data []byte) error {
 	if err := MakePrivate(dir); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".tmp-*") // mode 0600
+	name = target(name)
+	f, err := os.CreateTemp(filepath.Dir(name), ".tmp-*") // mode 0600
 	if err != nil {
 		return err
 	}
@@ -105,4 +124,29 @@ func WriteFile(name string, data []byte) error {
 		os.Remove(f.Name())
 	}
 	return err
+}
+
+// environment is what our own background programs need. The caller may be an
+// agent or a shell with secrets in its variables, which are none of their
+// business.
+var environment = []string{
+	"HOME", "PATH", "USER", "LOGNAME", "LANG", "LANGUAGE", "TMPDIR", "TMP", "TEMP",
+	"XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "YGG_HOME",
+	"OP_CONFIG_DIR", "BITWARDENCLI_APPDATA_DIR",
+	// Windows programs do not start without these.
+	"SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "USERNAME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
+	"APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
+}
+
+// Environment returns the few variables that a background program gets.
+func Environment() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		name = strings.ToUpper(name)
+		if slices.Contains(environment, name) || strings.HasPrefix(name, "LC_") {
+			env = append(env, kv)
+		}
+	}
+	return env
 }

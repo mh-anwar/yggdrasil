@@ -122,3 +122,19 @@ func TestHosts(t *testing.T) {
 		t.Error("Covers")
 	}
 }
+
+func TestHostOf(t *testing.T) {
+	for in, want := range map[string]string{
+		"example.com": "example.com", " https://Example.com./x ": "example.com", "ssh://git@hidden.test:22/x": "hidden.test",
+		"androidapp://com.example": "com.example", "https://[::1]:8": "[::1]", "http://bücher.example": "xn--bcher-kva.example",
+	} {
+		if got, err := HostOf(in); got != want || err != nil {
+			t.Errorf("%s: %s %v", in, got, err)
+		}
+	}
+	for _, in := range []string{"", `^https://.*\.test`, "https://*.hidden.test", "about:blank", "https://{host}/"} {
+		if got, err := HostOf(in); err == nil {
+			t.Errorf("%s: %s", in, got)
+		}
+	}
+}
