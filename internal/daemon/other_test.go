@@ -378,6 +378,7 @@ func TestAskForSecrets(t *testing.T) {
 		o := h.agent("last")
 		o.send("x", command(one))
 		o.failsWith("x", proto.NoAnswer)
+		b.quiet()
 	})
 }
 
@@ -512,9 +513,15 @@ func TestAnswersWithRules(t *testing.T) {
 		if q = h.askSignIn(a, b, "4", gh, 2); q.Always {
 			t.Error("offers a rule that would not help")
 		}
-		b.send(q.ID, proto.Answer{Decision: "refuse"})
+		b.send(q.ID, proto.Answer{Decision: "allow_always"})
 		want[proto.Approvals](b)
-		a.failsWith("4", proto.RefusedByUser)
+		b.failsWith(q.ID, proto.BadRequest)
+		op, _ = want[proto.Start](b)
+		b.send(op, done("signed_in", ""))
+		a.result("4", "signed_in", "")
+		if set, err := h.s.rules(); err != nil || len(set.Rules) != 2 {
+			t.Error("wrote a rule that does nothing", err)
+		}
 		if q = h.askSignIn(a, b, "5", "https://example.com", 2); !q.Always { // it would replace its own ask
 			t.Error("does not offer a rule that helps")
 		}

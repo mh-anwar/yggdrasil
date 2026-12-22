@@ -538,10 +538,29 @@ func TestResume(t *testing.T) {
 			x.send("3", proto.SignIn{URL: gh, Account: "nobody"})
 			b.tabs("exact", at(42, gh))
 			x.failsWith("3", proto.NoEntry)
+			op := h.askedFirst(x, b, "5") // gets as far as the page
+			b.send(op, done("error", proto.NoForm))
+			x.failsWith("5", proto.NoForm)
 			// The first one can still go on.
-			op := h.begin(a, b, "4")
+			op = h.begin(a, b, "4")
 			b.send(op, done("signed_in", ""))
 			a.result("4", "signed_in", "")
+		},
+		"allowed anew, then locked": func(h *harness, a, b *peer) {
+			h.v.fail("password", vault.ErrLocked)
+			op := h.begin(a, b, "2")
+			b.send(op, form(1, "password"))
+			_, m := want[proto.Approvals](b)
+			b.allowed(m)
+			want[proto.End](b)
+			b.send(op, done("ended", ""))
+			a.failsWith("2", proto.VaultLocked)
+			h.v.fail("password", nil)
+			op = h.begin(a, b, "3")
+			b.send(op, form(1, "password"))
+			want[proto.Fill](b)
+			b.send(op, done("signed_in", ""))
+			a.result("3", "signed_in", "")
 		},
 		"another account": func(h *harness, a, b *peer) {
 			a.send("2", proto.SignIn{URL: gh, Account: "someone"})
@@ -635,6 +654,7 @@ func TestLaterHost(t *testing.T) {
 				op := h.askedFirst(a, b, "1")
 				b.send(op, form(1, "username"))
 				want[proto.Fill](b)
+				time.Sleep(30 * time.Second)
 				b.send(op, step)
 				if c.code != "" {
 					want[proto.End](b)
@@ -655,9 +675,16 @@ func TestLaterHost(t *testing.T) {
 				if _, f := want[proto.Fill](b); values(f) != password {
 					t.Error(values(f))
 				}
-				time.Sleep(110 * time.Second)
-				b.send(op, done("signed_in", ""))
-				a.result("1", "signed_in", "")
+				from := start
+				if c.asks {
+					from = from.Add(100 * time.Second)
+				}
+				want[proto.End](b)
+				if d := time.Since(from); d != 120*time.Second {
+					t.Error("ended after", d)
+				}
+				b.send(op, done("ended", ""))
+				a.result("1", "failed", "timeout")
 			})
 		})
 	}
@@ -716,6 +743,26 @@ func TestRuleChangesBeforeTheFill(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A code fetched before the user was asked is too old afterwards.
+func TestFreshCodeAfterTheQuestion(t *testing.T) {
+	bubble(t, func(h *harness) {
+		a, b := h.agent("claude"), h.browser("firefox")
+		h.v.delay["code"] = 2 * time.Second
+		op := h.begin(a, b, "1")
+		b.send(op, form(1, "code"))
+		time.Sleep(time.Second)
+		h.setRules(`{"version":1,"default":"ask"}`)
+		_, m := want[proto.Approvals](b)
+		time.Sleep(40 * time.Second)
+		b.allowed(m)
+		if _, f := want[proto.Fill](b); values(f) != code2 || f.ExpiresAt != start.Add(time.Minute).UnixMilli() {
+			t.Error(values(f), f.ExpiresAt)
+		}
+		b.send(op, done("signed_in", ""))
+		a.result("1", "signed_in", "")
+	})
 }
 
 // The use is on record before the page gets anything, in case we are killed.

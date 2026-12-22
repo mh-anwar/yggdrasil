@@ -248,7 +248,9 @@ func TestSocketDisappears(t *testing.T) {
 	eventually(t, "no socket in the state folder", answers)
 
 	// Without its lock file it has to go.
-	os.Remove(filepath.Join(state, "yggdrasil", "daemon.lock"))
+	lock := filepath.Join(state, "yggdrasil", "daemon.lock")
+	os.Rename(lock, lock+".old")
+	os.WriteFile(lock, nil, 0o600) // as another daemon would
 	select {
 	case <-over:
 	case <-time.After(5 * time.Second):

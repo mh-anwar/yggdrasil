@@ -102,9 +102,9 @@ var checkTime = time.Minute
 
 type listener struct {
 	net.Listener // the first one, for Addr
-	lock    *os.File
-	stop    chan struct{}
-	watcher sync.WaitGroup
+	lock         *os.File
+	stop         chan struct{}
+	watcher      sync.WaitGroup
 
 	mu     sync.Mutex
 	l      *net.UnixListener
