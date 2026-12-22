@@ -1,0 +1,32 @@
+:root { color-scheme: light dark; --line: light-dark(#c9ccd1, #4a4d52); --quiet: light-dark(#5a5f66, #a9aeb5); --main: light-dark(#1f5c40, #8fd0b0); --on-main: light-dark(#fff, #10241a); --bad: light-dark(#a3241b, #ffb4ab); }
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.45 system-ui, sans-serif; background: Canvas; color: CanvasText; }
+main { width: 380px; max-width: 100%; padding: 14px 16px; }
+h1 { font-size: 15px; margin: 0 0 6px; }
+h2 { font-size: 15px; font-weight: 600; margin: 0 0 6px; }
+p { margin: 0 0 8px; }
+.quiet, #none { color: var(--quiet); }
+bdi { overflow-wrap: anywhere; }
+h2 bdi { font-weight: 700; }
+article { border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 10px; }
+article label { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; }
+article fieldset { border: 0; padding: 0; margin: 0 0 8px; }
+article legend { padding: 0; }
+.answers { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+button, select, input:not([type]) { font: inherit; color: inherit; background: Canvas; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; min-height: 34px; }
+button { cursor: pointer; }
+button:hover:enabled { border-color: currentColor; }
+button:disabled { opacity: .5; cursor: default; }
+button.main { background: var(--main); color: var(--on-main); border-color: transparent; font-weight: 600; }
+button.never { color: var(--bad); }
+:focus-visible { outline: 2px solid var(--main); outline-offset: 2px; }
+#trouble, #notice, .password { color: var(--bad); }
+.keys { margin: 0 0 8px; padding-left: 20px; overflow-wrap: anywhere; }
+#access { border-bottom: 1px solid var(--line); padding-bottom: 12px; margin-bottom: 12px; }
+summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+#rules { list-style: none; margin: 0; padding: 0; }
+#rules li { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+#rules .quiet { display: block; font-size: 12.5px; }
+#add { border: 1px solid var(--line); border-radius: 8px; margin: 10px 0; display: grid; gap: 6px; }
+#add label { display: grid; grid-template-columns: 64px 1fr; gap: 8px; align-items: center; }
+#add input, #add select { width: 100%; min-width: 0; }

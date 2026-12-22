@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "Yggdrasil",
+  "version": "0.1.0",
+  "permissions": ["nativeMessaging", "scripting", "alarms", "notifications"],
+  "host_permissions": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*", "http://[::1]/*"],
+  "action": { "default_popup": "popup.html" },
+  "content_security_policy": { "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'" }
+}

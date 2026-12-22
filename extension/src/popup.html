@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Yggdrasil</title>
+<link rel="stylesheet" href="popup.css">
+<main>
+  <p id="trouble" role="status" hidden></p>
+  <p id="notice" role="alert" hidden></p>
+  <section id="access" hidden>
+    <p>The extension may not work on all sites. Without that it cannot sign in there.</p>
+    <button id="grant">Allow on all sites</button>
+  </section>
+  <section aria-labelledby="questions-title">
+    <h1 id="questions-title">Questions</h1>
+    <p id="none">Nothing is waiting for you.</p>
+    <div id="questions"></div>
+  </section>
+  <details id="rules-box">
+    <summary>Rules</summary>
+    <p id="rules-note" role="status"></p>
+    <ul id="rules"></ul>
+    <fieldset id="add">
+      <legend>Add a rule</legend>
+      <label>Agent <input id="new-agent" placeholder="claude" autocomplete="off" spellcheck="false"></label>
+      <label>Site <input id="new-site" placeholder="github.com" autocomplete="off" spellcheck="false"></label>
+      <label>For <select id="new-use"><option value="sign_in">signing in</option><option value="command">keys for commands</option><option value="code">authenticator codes</option><option value="*">everything</option></select></label>
+      <label>Answer <select id="new-action"><option value="allow">allow</option><option value="ask">ask</option><option value="never">never</option></select></label>
+      <button id="new-save">Add</button>
+    </fieldset>
+    <p class="quiet">When several rules fit, the strictest one counts. * means any.</p>
+  </details>
+</main>
+<script type="module" src="popup.js"></script>
+</html>

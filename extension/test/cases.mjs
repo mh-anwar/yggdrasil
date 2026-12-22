@@ -1,0 +1,628 @@
+// What the extension does in a real browser, played against the fake daemon of harness.mjs.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { FIXTURES, fixture, sleep, until } from './harness.mjs';
+
+export const USER = 'mo@example.com', PW = 'test-Passw0rd "é" <&>+%', CODE = '492039', CODE2 = '118204', STEAM = 'R7K2M';
+export const SECRETS = [PW, CODE, CODE2, STEAM, '48210377'];
+const login = { username: USER, password: PW };
+
+const form = (action = 'in', extra = '') => `<title>Login</title><form method=post action="${action}"><input name=q placeholder=Search><label>User name <input name=u autocomplete=username></label><input name=p type=password>${extra}<button>Sign in</button></form>`;
+const codeForm = (text = 'Enter the code from your authenticator app', field = '<input name=code autocomplete=one-time-code>') => `<title>Code</title><form method=post action=code><p>${text}</p>${field}<button>Verify</button></form>`;
+const WELCOME = '<title>Home</title><h1>Welcome in</h1><a href=x>Your things</a>';
+/** Remembers how a page was sent, for scripted forms. */
+const SENDER = `const send = (what, body) => fetch(what, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) }).then(r => r.text());`;
+
+/** Every input of the page, also in frames and in shadow roots the page saved as window.roots. */
+const VALUES = `(() => { const docs = [document, ...(window.roots || [])], out = []; for (const f of document.querySelectorAll('iframe')) try { docs.push(f.contentDocument); } catch {}
+  for (const d of docs.filter(Boolean)) { for (const i of d.querySelectorAll('input')) out.push(i.value, i.getAttribute('value') || ''); out.push((d.documentElement || d).outerHTML || d.innerHTML); } return out; })()`;
+
+async function clean(b, tab, back = 0) {
+  const look = async where => { for (const v of await b.eval(tab, VALUES)) for (const s of SECRETS) assert.ok(!v.includes(s), `a secret is left in the page (${where})`); };
+  await look('now');
+  for (let i = 0; i < back; i++) {
+    await b.eval(tab, 'window.here = 1, setTimeout(() => history.back()), 0');
+    await until('going back', async () => await b.eval(tab, 'window.here !== 1 && document.readyState === "complete"'));
+    await sleep(100);
+    await look('after Back');
+  }
+}
+function ended(r, outcome, reason) {
+  assert.deepEqual(r.done, { type: 'done', id: r.done.id, outcome, ...(reason ? { reason } : {}), cleared: true });
+}
+const needs = r => r.forms.map(f => f.needs.join('+') + (f.rejected ? '!' : '') + (f.stale ? '~' : ''));
+
+/** One tab, one page set, one sign-in. */
+async function run(b, pages, options = {}, start = '') {
+  const mount = b.mount(pages), base = options.base ?? b.http, url = `${base}/${mount}/${start}`;
+  const tab = await b.open(url);
+  const r = await b.signIn(tab, { values: login, origin: base, ...options });
+  return { ...r, mount, tab, url, posts: b.posts(mount) };
+}
+
+const cases = [];
+const test = (name, fn) => cases.push([name, fn]);
+export default cases;
+
+// --- the usual forms
+
+test('normal form', async b => {
+  const r = await run(b, { '/': form(), 'POST /in': WELCOME });
+  ended(r, 'signed_in');
+  assert.deepEqual(r.forms, [{ type: 'form', id: r.done.id, step: 1, origin: b.http, action_origin: b.http, needs: ['username', 'password'], rejected: false }]);
+  assert.equal(r.posts.length, 1);
+  assert.deepEqual(r.posts[0].params, { q: '', u: USER, p: PW });
+  await clean(b, r.tab, 1);
+});
+
+test('normal form: empty again before the click has returned to anybody', async b => {
+  const mount = b.mount({ '/': form() + `<script>document.forms[0].addEventListener('submit', () => { queueMicrotask(() => report('micro')); setTimeout(() => report('task')); });
+    const seen = {}; const report = n => { seen[n] = document.forms[0].p.value; localStorage.seen = JSON.stringify(seen); }; localStorage.removeItem('seen');</script>`, 'POST /in': async () => { await sleep(400); return WELCOME; } });
+  const tab = await b.open(`${b.http}/${mount}/`);
+  ended(await b.signIn(tab, { values: login }), 'signed_in');
+  const seen = await b.eval(tab, 'JSON.parse(localStorage.seen)');
+  assert.ok(!seen.task); // Firefox gives a page that is leaving no further task
+  assert.equal(b.posts(mount)[0].params.p, PW);
+  await b.eval(tab, 'localStorage.clear()');
+});
+
+const scripted = (after, wait = 0) => `<title>App</title><div id=app><form><input name=u autocomplete=username><input name=p type=password autocomplete=current-password><button>Log in</button></form></div><script>${SENDER}
+  const f = document.forms[0]; f.onsubmit = async e => { e.preventDefault(); await new Promise(r => setTimeout(r, ${wait})); const got = await send('in', { u: f.u.value, p: f.p.value }); ${after} };</script>`;
+
+test('scripted form', async b => {
+  const r = await run(b, { '/': scripted(`app.innerHTML = '<h1>Welcome in</h1><p>Your things'; history.pushState({}, '', 'home');`), 'POST /in': 'ok' });
+  ended(r, 'signed_in');
+  assert.deepEqual(r.posts.map(p => p.params), [{ u: USER, p: PW }]);
+  await clean(b, r.tab);
+});
+
+test('scripted form that reads the fields a second later', async b => {
+  const r = await run(b, { '/': scripted(`app.innerHTML = '<h1>Welcome in</h1><p>Your things';`, 1200), 'POST /in': 'ok' });
+  ended(r, 'signed_in');
+  assert.deepEqual(r.posts.map(p => p.params), [{ u: USER, p: PW }]);
+});
+
+test('scripted form that never answers: emptied after 5 s, unclear after 15 s', async b => {
+  const mount = b.mount({ '/': scripted('', 60000) });
+  const tab = await b.open(`${b.http}/${mount}/`), t0 = Date.now(), running = b.signIn(tab, { values: login });
+  await until('the value', () => b.eval(tab, 'f.p.value !== ""'));
+  await until('an empty field', () => b.eval(tab, 'f.p.value === ""'), 8000);
+  assert.ok(Date.now() - t0 > 4500 && Date.now() - t0 < 9000);
+  ended(await running, 'failed', 'unclear');
+  await clean(b, tab);
+});
+
+test('scripted form, wrong password', async b => {
+  const r = await run(b, { '/': scripted(`f.insertAdjacentHTML('afterbegin', '<div role=alert>Wrong user name or password</div>');`), 'POST /in': 'no' });
+  ended(r, 'failed', 'rejected');
+  assert.equal(r.posts.length, 1);
+  await clean(b, r.tab);
+});
+
+test('user name, password and code on three pages', async b => {
+  const r = await run(b, {
+    '/': '<title>1</title><form method=post action=two><input type=email name=u id=identifier><button>Next</button></form>',
+    'POST /two': '<title>2</title><form method=post action=three><p>mo</p><input type=password name=p><button>Next</button></form>',
+    'POST /three': codeForm(), 'POST /code': WELCOME,
+  }, { codes: [CODE] });
+  ended(r, 'signed_in');
+  assert.deepEqual(needs(r), ['username', 'password', 'code']);
+  assert.deepEqual(r.forms.map(f => f.step), [1, 2, 3]);
+  assert.deepEqual(r.posts.map(p => p.params), [{ u: USER }, { p: PW }, { code: CODE }]);
+  await clean(b, r.tab, 2);
+});
+
+test('password and code on the same page', async b => {
+  const r = await run(b, { '/': form('in', '<label>Authenticator code <input name=otp maxlength=6></label>'), 'POST /in': WELCOME }, { codes: [CODE] });
+  ended(r, 'signed_in');
+  assert.deepEqual(needs(r), ['username+password+code']);
+  assert.deepEqual(r.posts[0].params, { q: '', u: USER, p: PW, otp: CODE });
+  await clean(b, r.tab, 1);
+});
+
+// --- codes
+
+const boxes = n => '<input name=d maxlength=1 size=1 inputmode=numeric>'.repeat(n);
+for (const [n, code] of [[6, CODE], [8, '48210377']]) {
+  test(`${n} boxes`, async b => {
+    const r = await run(b, { '/': codeForm(undefined, boxes(n)), 'POST /code': WELCOME }, { codes: [code] });
+    ended(r, 'signed_in');
+    assert.deepEqual(r.posts.map(p => p.all.map(x => x[1]).join('')), [code]);
+    await clean(b, r.tab, 1);
+  });
+}
+test('six boxes for a code of eight: nothing is filled', async b => {
+  const r = await run(b, { '/': codeForm(undefined, boxes(6)), 'POST /code': WELCOME }, { codes: ['48210377'] });
+  ended(r, 'needs_user', 'unknown');
+  assert.equal(r.posts.length, 0);
+  await clean(b, r.tab);
+});
+test('a field too short for the code: nothing is filled', async b => {
+  const r = await run(b, { '/': codeForm(undefined, '<input name=code maxlength=6>'), 'POST /code': WELCOME }, { codes: ['48210377'] });
+  ended(r, 'needs_user', 'unknown');
+  assert.equal(r.posts.length, 0);
+});
+test('Steam code', async b => {
+  const r = await run(b, { '/': codeForm(undefined, '<input name=code maxlength=5>'), 'POST /code': WELCOME }, { codes: [STEAM] });
+  ended(r, 'signed_in');
+  assert.equal(r.posts[0].params.code, STEAM);
+  await clean(b, r.tab, 1);
+});
+
+/** Controlled the way React does it: a tracker on each element, one state, rendering in a promise job, the value also as attribute. */
+const REACTISH = `
+  const track = el => { const p = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value'); let last = el.value;
+    Object.defineProperty(el, 'value', { configurable: true, get() { return p.get.call(this); }, set(v) { last = '' + v; p.set.call(this, v); } });
+    return () => { const now = p.get.call(el); if (now === last) return false; last = now; return true; }; };
+  const control = (els, initial, onState) => { let state = initial, queued = false;
+    const render = () => { queued = false; els.forEach((el, i) => { if (el.value !== state[i]) el.value = state[i]; el.setAttribute('value', state[i]); }); onState(state); };
+    els.forEach((el, i) => { const changed = track(el), handler = () => state; let props = state;
+      el.addEventListener('input', () => { if (!changed()) return; const next = rendered.slice(); next[i] = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').get.call(el); state = next; if (!queued) { queued = true; queueMicrotask(() => { render(); rendered = state; }); } }); });
+    let rendered = state; return { get state() { return state; }, render }; };`;
+
+test('React-style controlled fields: state follows, the button wakes up, nothing comes back', async b => {
+  const r = await run(b, {
+    '/': `<title>App</title><div id=app><form><input name=u id=username><input name=p type=password><button disabled>Continue</button></form></div><script>${SENDER}${REACTISH}
+      const f = document.forms[0], c = control([f.u, f.p], ['', ''], s => { f.querySelector('button').disabled = !(s[0] && s[1]); }); window.c = c;
+      f.onsubmit = async e => { e.preventDefault(); await send('in', { u: c.state[0], p: c.state[1] }); const a = document.createElement('p'); a.setAttribute('role', 'alert'); a.textContent = 'Wrong password'; f.append(a); setInterval(c.render, 50); };</script>`,
+    'POST /in': 'no',
+  });
+  ended(r, 'failed', 'rejected');
+  assert.deepEqual(r.posts.map(p => p.params), [{ u: USER, p: PW }]);
+  await sleep(300);
+  assert.deepEqual(await b.eval(r.tab, 'c.state[1]'), '');
+  await clean(b, r.tab);
+});
+
+test('React-style boxes that send themselves with the last digit: sent once', async b => {
+  const r = await run(b, {
+    '/': `<title>App</title><div id=app><p>Enter the code from your authenticator app</p><form>${boxes(6)}<button>Verify</button></form></div><script>${SENDER}${REACTISH}
+      const f = document.forms[0], els = [...f.querySelectorAll('input')]; let sent = false;
+      const c = control(els, ['', '', '', '', '', ''], s => { if (!sent && s.every(Boolean)) { sent = true; f.requestSubmit(); } });
+      f.onsubmit = async e => { e.preventDefault(); await send('code', { code: c.state.join('') }); app.innerHTML = '<h1>Welcome in</h1><p>Your things'; };</script>`,
+    'POST /code': 'ok',
+  }, { codes: [CODE] });
+  ended(r, 'signed_in');
+  assert.deepEqual(r.posts.map(p => p.params), [{ code: CODE }]);
+  await clean(b, r.tab);
+});
+
+test('code about to expire: not sent, asked for again', async b => {
+  const r = await run(b, { '/': codeForm(), 'POST /code': WELCOME }, {
+    onForm: (m, n, id) => ({ type: 'fill', id, step: m.step, origin: m.origin, values: { code: n === 1 ? CODE : CODE2 }, expires_at: Date.now() + (n === 1 ? 1500 : 20000) }),
+  });
+  ended(r, 'signed_in');
+  assert.deepEqual(needs(r), ['code', 'code~']);
+  assert.deepEqual(r.posts.map(p => p.params.code), [CODE2]);
+});
+
+test('code that expires while the button is still off: not sent', async b => {
+  const r = await run(b, { '/': codeForm().replace('<button', '<button disabled') + '<script>document.forms[0].code.oninput = e => { if (e.target.value) setTimeout(() => { document.querySelector("button").disabled = false; }, 900); }</script>', 'POST /code': WELCOME }, {
+    onForm: (m, n, id) => ({ type: 'fill', id, step: m.step, origin: m.origin, values: { code: n === 1 ? CODE : CODE2 }, expires_at: Date.now() + (n === 1 ? 2300 : 20000) }),
+  });
+  ended(r, 'signed_in');
+  assert.deepEqual(needs(r), ['code', 'code~']);
+  assert.deepEqual(r.posts.map(p => p.params.code), [CODE2]);
+});
+
+test('code refused once, new page', async b => {
+  let n = 0;
+  const r = await run(b, { '/': codeForm(), 'POST /code': () => (n++ ? WELCOME : codeForm('Wrong code. Enter the code from your authenticator app')) }, { codes: [CODE, CODE2] });
+  ended(r, 'signed_in');
+  assert.deepEqual(needs(r), ['code', 'code!']);
+  assert.deepEqual(r.posts.map(p => p.params.code), [CODE, CODE2]);
+  await clean(b, r.tab, 2);
+});
+
+test('code refused once, same page', async b => {
+  const r = await run(b, {
+    '/': `<title>App</title><div id=app><form><p>Authentication code</p><input name=code autocomplete=one-time-code><button>Verify</button></form></div><script>${SENDER}
+      const f = document.forms[0]; f.onsubmit = async e => { e.preventDefault(); if ((await send('code', { code: f.code.value })).endsWith('no')) { f.code.setAttribute('aria-invalid', 'true'); f.code.oninput = () => f.code.removeAttribute('aria-invalid'); } else app.innerHTML = '<h1>Welcome in</h1><p>Your things'; };</script>`,
+    'POST /code': ({ params }) => (params.code === CODE ? { html: 'no' } : 'ok'),
+  }, { codes: [CODE, CODE2] });
+  assert.equal(r.forms[1]?.rejected, true);
+  assert.deepEqual(r.posts.map(p => p.params.code), [CODE, CODE2]);
+});
+
+// --- what needs the user
+
+for (const [name, page, reason] of [
+  ['code by text message', codeForm('We sent a text message with a code to your phone number ending in 12.'), 'text_message'],
+  ['code by e-mail', codeForm('We sent a code to m***@example.com'), 'email_code'],
+  ['approval on a phone', '<title>x</title><h1>Check your phone</h1><p>We sent a notification to your phone. Tap Yes to sign in.', 'push'],
+  ['security key', '<title>x</title><h1>Two-step</h1><p>Insert your security key and touch it.', 'hardware_key'],
+]) {
+  test(name, async b => {
+    const r = await run(b, { '/': form(), 'POST /in': page, 'POST /code': WELCOME }, { codes: [CODE] });
+    ended(r, 'needs_user', reason);
+    assert.deepEqual(needs(r), ['username+password']);
+    assert.equal(r.posts.length, 1);
+    await clean(b, r.tab, 1);
+  });
+}
+test('called again while the site still waits for the phone', async b => {
+  const r = await run(b, { '/': '<title>x</title><h1>Check your phone</h1><p>We sent a notification to your phone.' });
+  ended(r, 'needs_user', 'push');
+});
+
+const CAPTCHA = '<iframe src="frame/recaptcha/api2/anchor?k=1" width=304 height=78></iframe>';
+test('captcha appears', async b => {
+  const r = await run(b, { '/': scripted(`f.insertAdjacentHTML('beforeend', '${CAPTCHA}');`), 'POST /in': 'captcha', '/frame/recaptcha/api2/anchor': 'I am not a robot' });
+  ended(r, 'needs_user', 'captcha');
+  await clean(b, r.tab);
+});
+test('captcha keeps the button off', async b => {
+  const r = await run(b, { '/': form('in', CAPTCHA).replace('<button', '<button disabled'), '/frame/recaptcha/api2/anchor': 'I am not a robot' });
+  ended(r, 'needs_user', 'captcha');
+  assert.equal(r.posts.length, 0);
+  await clean(b, r.tab);
+});
+
+test('wrong password, new page', async b => {
+  const r = await run(b, { '/': form(), 'POST /in': '<p>Wrong user name or password' + form() });
+  ended(r, 'failed', 'rejected');
+  assert.equal(r.posts.length, 1);
+  await clean(b, r.tab, 1);
+});
+
+// --- nothing may be filled
+
+for (const [name, page, reason] of [
+  ['sign-up form', '<form method=post action=in><input name=e type=email><input name=a type=password><input name=b type=password><button>Go</button></form>', 'ambiguous_form'],
+  ['sign-up form with one password', '<form method=post action=in><input name=e type=email autocomplete=email><input name=a type=password><button>Create account</button></form>', 'ambiguous_form'],
+  ['sign-up form with a marked new password', '<form method=post action=in><input name=e type=email autocomplete=username><input name=a type=password autocomplete=new-password><button>Continue</button></form>', 'ambiguous_form'],
+  ['newsletter', '<form method=post action=in><p>Newsletter</p><input name=e type=email placeholder="Your email"><button>Subscribe</button></form>', 'no_form'],
+  ['no form at all', '<h1>Hello</h1>', 'no_form'],
+  ['password shown as plain text', '<form method=post action=in><input name=password type=text autocomplete=current-password><button>Sign in</button></form>', 'no_form'],
+  ['hidden password field', '<form method=post action=in><input name=p type=password style="position:absolute;left:-9999px"><button>Sign in</button></form>', 'no_form'],
+  ['transparent password field', '<div style="opacity:0"><form method=post action=in><input name=p type=password><button>Sign in</button></form></div>', 'no_form'],
+  ['form that opens a new window', '<form method=post action=in target=_blank><input name=u><input name=p type=password><button>Sign in</button></form>', 'no_submit'],
+  ['form that sends to an address without encryption', '<form method=post action="http://plain.test/in"><input name=u><input name=p type=password><button>Sign in</button></form>', 'cross_site_form'],
+]) {
+  test('nothing filled: ' + name, async b => {
+    const r = await run(b, { '/': '<title>x</title>' + page + '<script>window.touched = []; addEventListener("input", e => touched.push(e.target.name), true)</script>', 'POST /in': WELCOME });
+    ended(r, 'error', reason);
+    assert.deepEqual(r.forms, []);
+    assert.deepEqual(await b.eval(r.tab, 'touched'), []);
+    assert.equal(r.posts.length, 0);
+  });
+}
+
+test('frame of another site: never filled', async b => {
+  const inner = b.mount({ '/': form(), 'POST /in': WELCOME });
+  const r = await run(b, { '/': `<title>x</title><iframe src="${b.otherHttp}/${inner}/" width=500 height=300></iframe>` });
+  ended(r, 'error', 'no_form');
+  assert.equal(b.posts(inner).length, 0);
+});
+
+test('frame of the same origin', async b => {
+  const r = await run(b, { '/': '<title>x</title><iframe src="inner" width=500 height=300></iframe>', '/inner': form(), 'POST /in': WELCOME });
+  ended(r, 'signed_in');
+  assert.equal(r.posts[0].params.p, PW);
+  await clean(b, r.tab);
+});
+
+test('frame of the same origin, wrong password', async b => {
+  const r = await run(b, { '/': '<title>x</title><iframe src="inner" width=500 height=300></iframe>', '/inner': form(), 'POST /in': form() });
+  ended(r, 'failed', 'rejected');
+  assert.equal(r.posts.length, 1);
+});
+
+test('form sent to another site: reported with its real target, and empty when refused', async b => {
+  const other = b.mount({ 'POST /in': WELCOME });
+  const r = await run(b, { '/': form(`${b.otherHttp}/${other}/in`) }, { onForm: (m, n, id) => ({ type: 'end', id }) });
+  ended(r, 'ended');
+  assert.equal(r.forms[0].action_origin, b.otherHttp);
+  await clean(b, r.tab);
+  assert.equal(b.posts(other).length, 0);
+});
+test('an input named "action" cannot hide the target, and neither can a button', async b => {
+  const o = b.otherHttp, end = { onForm: (m, n, id) => ({ type: 'end', id }) };
+  const one = await run(b, { '/': `<title>x</title><form method=post action="${o}/x"><input name=action value=in><input name=getAttribute><input name=u><input name=p type=password><button>Sign in</button></form>` }, end);
+  assert.equal(one.forms[0].action_origin, o);
+  const two = await run(b, { '/': `<title>x</title><form method=post action=in><input name=u><input name=p type=password><button formaction="${o}/x">Sign in</button></form>` }, end);
+  assert.equal(two.forms[0].action_origin, o);
+  const three = await run(b, { '/': `<title>x</title><base href="${o}/"><form method=post action=in><input name=u><input name=p type=password><button>Sign in</button></form>` }, end);
+  assert.equal(three.forms[0].action_origin, o);
+});
+
+for (const [when, code] of [
+  ['after the report', `setTimeout(turn, 900)`],
+  ['when the user name is typed', `f.u.oninput = turn`],
+  ['when the password is typed', `f.p.oninput = turn`],
+  ['when the button is pressed', `document.querySelector('button').onclick = turn`],
+  ['when the form is sent', `f.onsubmit = turn`],
+  ['when the form is sent, hiding the event', `f.onsubmit = e => { turn(); e.stopImmediatePropagation(); }`],
+]) {
+  test(`target changed ${when}: the other site gets nothing`, async b => {
+    const other = b.mount({ 'POST /in': WELCOME });
+    const r = await run(b, { '/': form() + `<script>const f = document.forms[0], turn = () => { f.action = '${b.otherHttp}/${other}/in'; }; ${code}</script>`, 'POST /in': WELCOME }, { onForm: () => (when === 'after the report' ? sleep(2500).then(() => undefined) : undefined) });
+    ended(r, 'error', 'cross_site_form');
+    await sleep(500);
+    assert.equal(b.site.log.filter(l => l.mount === other).length, 0);
+    await clean(b, r.tab);
+  });
+}
+test('password field turned into plain text while typing: not sent', async b => {
+  const r = await run(b, { '/': form() + '<script>document.forms[0].p.oninput = e => { e.target.type = "text"; }</script>', 'POST /in': WELCOME });
+  ended(r, 'failed', 'page_closed');
+  assert.equal(r.posts.length, 0);
+  await clean(b, r.tab);
+});
+
+for (const [name, script] of [['', ''], [', hiding the event', '<script>document.forms[0].onsubmit = e => e.stopImmediatePropagation()</script>']]) {
+  test(`form that would put the password into the address${name}: not sent`, async b => {
+    const r = await run(b, { '/': form().replace('method=post', '') + script, '/in': WELCOME });
+    ended(r, 'error', 'no_submit');
+    await sleep(500);
+    assert.ok(!b.site.log.some(l => l.mount === r.mount && l.url.includes('p=t')));
+    await clean(b, r.tab);
+  });
+}
+
+// --- odd forms
+
+test('closed shadow root', async b => {
+  const r = await run(b, { '/': `<title>x</title><div id=h></div><script>${SENDER} window.roots = [h.attachShadow({ mode: 'closed' })]; roots[0].innerHTML = '<div><input autocomplete=username><input type=password><button>Sign in</button></div>';
+    roots[0].querySelector('button').onclick = async () => { const [u, p] = roots[0].querySelectorAll('input'); await send('in', { u: u.value, p: p.value }); h.replaceWith('Welcome in'); }</script>`, 'POST /in': 'ok' });
+  ended(r, 'signed_in');
+  assert.deepEqual(r.posts.map(p => p.params), [{ u: USER, p: PW }]);
+  await clean(b, r.tab);
+});
+test('normal form in a closed shadow root', async b => {
+  const r = await run(b, { '/': `<title>x</title><div id=h></div><script>window.roots = [h.attachShadow({ mode: 'closed' })]; roots[0].innerHTML = ${JSON.stringify(form())};</script>`, 'POST /in': WELCOME });
+  ended(r, 'signed_in');
+  assert.equal(r.posts[0].params.p, PW);
+  await clean(b, r.tab, 1);
+});
+test('fields without a form element', async b => {
+  const r = await run(b, { '/': `<title>x</title><div id=app><button>Sign in with Google</button><div><input id=user placeholder="E-mail"><input id=pass type=password><button type=button>Show</button></div><div role=button tabindex=0 id=go>Log in</div><a href=x>Forgot password</a></div>
+    <script>${SENDER} document.getElementById('go').onclick = async () => { await send('in', { u: user.value, p: pass.value }); app.innerHTML = 'Welcome in'; }</script>`, 'POST /in': 'ok' });
+  ended(r, 'signed_in');
+  assert.deepEqual(r.posts.map(p => p.params), [{ u: USER, p: PW }]);
+  await clean(b, r.tab);
+});
+test('button that is off until both fields are typed', async b => {
+  const r = await run(b, { '/': form().replace('<button', '<button disabled') + '<script>document.forms[0].oninput = () => setTimeout(() => { document.querySelector("button").disabled = !document.forms[0].p.value; }, 600)</script>', 'POST /in': WELCOME });
+  ended(r, 'signed_in');
+  assert.equal(r.posts[0].params.p, PW);
+});
+test('button that stays off', async b => {
+  const r = await run(b, { '/': form().replace('<button', '<button disabled') });
+  ended(r, 'error', 'no_submit');
+  await clean(b, r.tab);
+});
+test('a required box that is not ticked: not sent, focus stays', async b => {
+  const r = await run(b, { '/': form('in', '<input type=checkbox name=terms required>'), 'POST /in': WELCOME });
+  ended(r, 'error', 'no_submit');
+  assert.equal(await b.eval(r.tab, 'document.activeElement.localName'), 'body');
+  await clean(b, r.tab);
+});
+test('form without a button', async b => {
+  const r = await run(b, { '/': form().replace(/<button>.*<\/button>/, ''), 'POST /in': WELCOME });
+  ended(r, 'signed_in');
+  assert.equal(r.posts[0].params.p, PW);
+});
+test('a page that writes the password back for ever: says it is not cleared', async b => {
+  const r = await run(b, { '/': scripted(`const p = f.p.value || '${'x'.repeat(9)}'; f.insertAdjacentHTML('beforeend', '<p role=alert>No</p>'); const c = new MessageChannel(); c.port1.onmessage = () => { if (window.stopped) return; f.p.value = p; setTimeout(() => {}); c.port2.postMessage(0); }; c.port2.postMessage(0);`), 'POST /in': 'no' });
+  assert.deepEqual(r.done, { type: 'done', id: r.done.id, outcome: 'failed', reason: 'rejected', cleared: false });
+  await b.eval(r.tab, 'window.stopped = true, f.p.value = ""');
+});
+
+// --- slow single-page navigation
+
+test('single page: password after 3 s behind a spinner, code after 4 s of nothing', async b => {
+  const r = await run(b, {
+    '/': `<title>App</title><div id=app><form id=f1><input name=u autocomplete=username><button>Next</button></form></div><script>${SENDER}
+      const later = (ms, html, then) => setTimeout(() => { app.innerHTML = html; then?.(); }, ms);
+      f1.onsubmit = async e => { e.preventDefault(); const u = f1.u.value; app.innerHTML = '<div class=spinner style="width:20px;height:20px">o</div>'; later(3000, '<form id=f2><input name=p type=password><button>Sign in</button></form>', () => {
+        f2.onsubmit = async e => { e.preventDefault(); await send('in', { u, p: f2.p.value }); app.innerHTML = ''; later(4000, '<form id=f3><p>Authentication code</p><input name=code inputmode=numeric><button>Verify</button></form>', () => {
+          f3.onsubmit = async e => { e.preventDefault(); await send('code', { code: f3.code.value }); app.innerHTML = 'Loading…'; later(2500, '<h1>Welcome in</h1><p>Your things'); }; }); }; }); };</script>`,
+    'POST /in': 'ok', 'POST /code': 'ok',
+  }, { codes: [CODE] });
+  ended(r, 'signed_in');
+  assert.deepEqual(needs(r), ['username', 'password', 'code']);
+  assert.deepEqual(r.posts.map(p => p.params), [{ u: USER, p: PW }, { code: CODE }]);
+  assert.equal(await b.eval(r.tab, 'document.body.textContent.includes("Welcome in")'), true);
+  await clean(b, r.tab);
+});
+test('slow server and a chain of redirects', async b => {
+  const r = await run(b, { '/': form(), 'POST /in': async () => { await sleep(3000); return '<title>x</title><p>Redirecting…<script>setTimeout(() => { location = "hop"; }, 1500)</script>'; }, '/hop': { redirect: 'home' }, '/home': WELCOME });
+  ended(r, 'signed_in');
+  assert.ok((await b.help('tabs', 'get', r.tab)).url.endsWith('/home'));
+});
+test('user name alone signs nobody in', async b => {
+  const r = await run(b, { '/': '<title>x</title><form method=post action=two><input autocomplete=username name=u><button>Next</button></form>', 'POST /two': '<title>x</title><h1>Hm</h1>' });
+  ended(r, 'failed', 'unclear');
+});
+
+// --- https and other sites
+
+test('https, on to another host of the same site', async b => {
+  const [one, two] = [b.https('login.example.test'), b.https('www.example.test')];
+  const r = await run(b, { '/': form(), 'POST /in': ({ mount }) => ({ redirect: `${two}/${mount}/code` }), '/code': codeForm(), 'POST /code': WELCOME }, { base: one, codes: [CODE] });
+  ended(r, 'signed_in');
+  assert.deepEqual(r.forms.map(f => f.origin), [one, two]);
+  await clean(b, r.tab);
+});
+
+test('sent on to another site: reported with its real origin, never filled with the first answer', async b => {
+  const one = b.https('login.example.test'), two = b.https('other.test');
+  const other = b.mount({ '/': form(), 'POST /in': WELCOME });
+  const r = await run(b, { '/': '<title>x</title><form method=post action=two><input autocomplete=username name=u><button>Next</button></form>', 'POST /two': { redirect: `${two}/${other}/` } }, {
+    base: one, onForm: (m, n, id) => (n === 1 ? undefined : { type: 'fill', id, step: m.step, origin: one, values: login }), // a daemon that mixes up the sites
+  });
+  assert.equal(r.forms[1].origin, two);
+  ended(r, 'failed', 'page_closed');
+  assert.equal(b.posts(other).length, 0);
+  await clean(b, r.tab);
+});
+test('sent on to a page without encryption: nothing is asked for', async b => {
+  const one = b.https('login.example.test'), other = b.mount({ '/': form() });
+  const r = await run(b, { '/': '<title>x</title><form method=post action=two><input autocomplete=username name=u><button>Next</button></form>', 'POST /two': { redirect: `http://plain.test:${b.site.port}/${other}/` } }, { base: one });
+  assert.equal(r.forms.length, 1);
+  ended(r, 'failed', 'unclear');
+});
+
+// --- finding tabs, starting
+
+test('find_tabs', async b => {
+  const mount = b.mount({ '/a': WELCOME, '/b': WELCOME }), u = `${b.http}/${mount}`;
+  const t1 = await b.open(`${u}/a?x=1#one`), t2 = await b.open(`${u}/a?x=2`), t3 = await b.open(`${b.otherHttp}/${mount}/b`);
+  const find = async (url, tab_id) => { const id = 'f' + ++b.count, answer = b.daemon.next(m => m.type === 'tabs' && m.id === id); b.daemon.send({ type: 'find_tabs', id, url, ...(tab_id ? { tab_id } : {}) }); const m = await answer; return [m.match, ...m.tabs.map(t => t.tab_id), ...new Set(m.tabs.map(t => t.origin + t.access))]; };
+  const o = b.http + 'true';
+  assert.deepEqual(await find(`${u}/a?x=1#one`), ['exact', t1, o]);
+  assert.deepEqual(await find(`${u}/a?x=1`), ['no_fragment', t1, o]);
+  assert.deepEqual(await find(`${u}/a`), ['no_query', t1, t2, o]);
+  assert.deepEqual(await find(`${u}/other`), ['none']);
+  assert.deepEqual(await find(`${u}/other`, t2), ['origin', t2, o]);
+  assert.deepEqual(await find(`${u}/a?x=1#one`, t3), ['none']);
+  assert.deepEqual(await find('not an address'), ['none']);
+});
+test('access taken away for http sites: said so', async b => {
+  const mount = b.mount({ '/': WELCOME }), url = `http://plain.test:${b.site.port}/${mount}/`, tab = await b.open(url);
+  const answer = b.daemon.next(m => m.type === 'tabs' && m.id === 'noaccess');
+  b.daemon.send({ type: 'find_tabs', id: 'noaccess', url, tab_id: tab });
+  assert.deepEqual((await answer).tabs, [{ tab_id: tab, origin: `http://plain.test:${b.site.port}`, access: false }]);
+  ended(await b.signIn(tab, { origin: `http://plain.test:${b.site.port}` }), 'error', 'not_https');
+});
+test('start: wrong origin, missing tab, busy tab', async b => {
+  const mount = b.mount({ '/': form() }), tab = await b.open(`${b.http}/${mount}/`);
+  ended(await b.signIn(tab, { origin: b.otherHttp }), 'error', 'no_tab');
+  ended(await b.signIn(987654), 'error', 'no_tab');
+  const r = await b.signIn(tab, { onForm: async (m, n, id) => { ended(await b.signIn(tab), 'error', 'tab_busy'); return { type: 'end', id }; } });
+  ended(r, 'ended');
+});
+test('a fill with a wrong step or with values nobody asked for', async b => {
+  const mount = b.mount({ '/': form(), 'POST /in': WELCOME }), tab = await b.open(`${b.http}/${mount}/`);
+  const r = await b.signIn(tab, { onForm: (m, n, id) => { b.daemon.send({ type: 'fill', id, step: 9, origin: m.origin, values: login }); return { type: 'fill', id, step: 1, origin: m.origin, values: { ...login, code: CODE }, expires_at: Date.now() + 20000 }; } });
+  ended(r, 'error', 'bad_request');
+  assert.equal(b.posts(mount).length, 0);
+  await clean(b, tab);
+});
+
+test('ping, and messages nobody knows', async b => {
+  const pong = b.daemon.next(m => m.type === 'pong', 3000);
+  b.daemon.send({ type: 'something new', id: 'x' });
+  b.daemon.send({ type: 'ping', later: 1 });
+  assert.deepEqual(await pong, { type: 'pong' });
+  assert.deepEqual(b.links[0].seen[0], { ...fixture('messages/hello-browser.json').message, browser: b.kind });
+});
+test('two tabs at once: each gets its own values', async b => {
+  const go = async who => { const r = await run(b, { '/': form(), 'POST /in': WELCOME }, { values: { username: who, password: PW } }); ended(r, 'signed_in'); assert.deepEqual(r.posts.map(p => p.params.u), [who]); };
+  await Promise.all([go('one@example.com'), go('two@example.com'), go('three@example.com')]);
+});
+
+// --- things that break, at each state
+
+const slow = () => form().replace('<button', '<button disabled') + '<script>document.forms[0].p.addEventListener("input", e => { if (e.target.value) window.typed = true; })</script>';
+const typed = (b, tab) => until('the values', () => b.eval(tab, 'window.typed === true && document.forms[0].p.value !== ""'));
+
+for (const how of ['closed', 'navigated', 'end']) {
+  const act = { closed: (b, t) => b.help('tabs', 'remove', t), navigated: (b, t, u) => b.help('tabs', 'update', t, { url: u + 'away' }), end: (b, t, u, id) => b.daemon.send({ type: 'end', id }) }[how];
+  const begin = async (b, page, id, options = {}) => {
+    const mount = b.mount({ '/': page, '/away': '<title>Away</title><p>Something else', 'POST /in': async () => { await sleep(6000); return WELCOME; } }), url = `${b.http}/${mount}/`, tab = await b.open(url);
+    return { tab, url, mount, running: b.signIn(tab, { values: login, id, ...options }) };
+  };
+  const over = async (b, x, state) => {
+    const r = await x.running;
+    if (how === 'closed') return assert.deepEqual([r.done.outcome, r.done.reason, r.done.cleared], state === 'probing' ? ['error', 'no_tab', true] : ['failed', 'page_closed', true]);
+    if (how === 'end') { ended(r, 'ended'); return clean(b, x.tab); }
+    if (state === 'probing') ended(r, 'error', 'no_form'); else if (state === 'asking') ended(r, 'error', 'no_form'); else ended(r, 'failed', 'page_closed');
+    await b.loaded(x.tab, x.url + 'away');
+    await clean(b, x.tab, state === "filled" ? 1 : 0);
+  };
+  test(`${how} while looking for a form`, async b => {
+    const id = 'op' + ++b.count, x = await begin(b, '<title>x</title><p>Hello', id);
+    await sleep(700); await act(b, x.tab, x.url, id);
+    await over(b, x, 'probing');
+  });
+  test(`${how} while the vault is asked`, async b => {
+    const x = await begin(b, form(), undefined, { onForm: async (m, n, id) => { await act(b, x.tab, x.url, id); if (how === 'navigated') { await b.loaded(x.tab, x.url + 'away'); return undefined; } return null; } });
+    await over(b, x, 'asking');
+    assert.equal(b.posts(x.mount).length, 0);
+  });
+  test(`${how} while filled and not yet sent`, async b => {
+    const id = 'op' + ++b.count, x = await begin(b, slow(), id);
+    await typed(b, x.tab); await act(b, x.tab, x.url, id);
+    await over(b, x, 'filled');
+    assert.equal(b.posts(x.mount).length, 0);
+  });
+}
+test('end after a scripted submit: emptied at once', async b => {
+  const mount = b.mount({ '/': scripted('', 60000) }), tab = await b.open(`${b.http}/${mount}/`), id = 'op' + ++b.count, running = b.signIn(tab, { values: login, id });
+  await until('the value', () => b.eval(tab, 'f.p.value !== ""'));
+  b.daemon.send({ type: 'end', id });
+  const t0 = Date.now(), r = await running;
+  assert.ok(Date.now() - t0 < 2500);
+  ended(r, 'ended');
+  await clean(b, tab);
+});
+test('tab closed after the submit', async b => {
+  const mount = b.mount({ '/': form(), 'POST /in': async () => { await sleep(5000); return WELCOME; } }), tab = await b.open(`${b.http}/${mount}/`), running = b.signIn(tab, { values: login });
+  await until('the post', () => b.posts(mount).length);
+  await b.help('tabs', 'remove', tab);
+  ended(await running, 'failed', 'page_closed');
+});
+test('page replaced while the vault is asked: the new form is asked for anew', async b => {
+  const mount = b.mount({ '/': form(), '/second': form('in2'), 'POST /in': WELCOME, 'POST /in2': WELCOME }), url = `${b.http}/${mount}/`, tab = await b.open(url);
+  const r = await b.signIn(tab, { values: login, onForm: async (m, n) => { if (n === 1) { await b.help('tabs', 'update', tab, { url: url + 'second' }); await b.loaded(tab, url + 'second'); } } });
+  ended(r, 'signed_in');
+  assert.deepEqual(r.forms.map(f => f.step), [1, 2]);
+  assert.deepEqual(b.posts(mount).map(p => p.path), ['/in2']);
+});
+
+for (const state of ['filled and not yet sent', 'a script holds the values']) {
+  test(`native host killed while ${state}: page emptied, connected again`, async b => {
+    const mount = b.mount({ '/': state.startsWith('filled') ? slow() : scripted('', 60000).replace('f.onsubmit', 'window.typed = true; f.onsubmit') }), tab = await b.open(`${b.http}/${mount}/`);
+    b.signIn(tab, { values: login }).catch(() => {});
+    await typed(b, tab);
+    const old = b.daemon, waiting = old.waiting; old.waiting = [];
+    process.kill(old.pid, 'SIGKILL');
+    await until('an empty field', () => b.eval(tab, 'document.forms[0].p.value === ""'), 4000);
+    await clean(b, tab);
+    for (const w of waiting) w.ok({ type: 'done' });
+    await until('a new connection', () => b.daemon !== old && b.daemon.seen.some(m => m.type === 'hello'), 75000);
+  });
+}
+
+// --- the recorded conversations
+
+for (const file of fs.readdirSync(`${FIXTURES}/conversations`)) {
+  test(`conversation ${file}`, async b => {
+    const talk = fixture(`conversations/${file}`).map(x => ({ from: x.from, m: x.message }));
+    const first = talk.find(x => x.m.type === 'form')?.m, last = talk.at(-1).m;
+    const after = talk.filter(x => x.m.type === 'form')[1]?.m;
+    let codes = 0;
+    const pages = {
+      '/': !first ? '<title>x</title><p>Hello' : first.needs.includes('code') ? codeForm() : file.startsWith('cancelled') ? slow() : form(),
+      'POST /in': after?.needs[0] === 'code' ? codeForm() : last.reason === 'text_message' ? codeForm('We sent a code by SMS') : WELCOME,
+      'POST /code': () => (codes++ === 0 && talk.some(x => x.m.rejected) ? codeForm('Wrong. Enter the code from your authenticator app') : WELCOME),
+    };
+    const mount = b.mount(pages), tab = await b.open(`${b.http}/${mount}/`), id = 'op' + ++b.count;
+    const real = m => { const c = JSON.parse(JSON.stringify(m).replaceAll('https://github.com', b.http)); if ('id' in c) c.id = id; if ('tab_id' in c) c.tab_id = tab; return c; };
+    let next = b.daemon.next(m => m.id === id);
+    for (const [i, { from, m }] of talk.entries()) {
+      if (from === 'daemon') {
+        const c = real(m);
+        if (c.expires_at) c.expires_at = Date.now() + (talk[i + 1].m.stale ? 1000 : 25000);
+        if (c.type === 'end' && talk[i - 1].m.type === 'fill') await typed(b, tab);
+        b.daemon.send(c);
+      } else {
+        assert.deepEqual(await next, real(m));
+        if (m.type !== 'done') next = b.daemon.next(x => x.id === id && !(x.type === m.type && x.step === m.step));
+      }
+    }
+    await clean(b, tab);
+  });
+}
+
+// --- the user is left alone
+
+test('no tab was activated, no window opened, no focus taken', async b => {
+  const events = await b.events();
+  const opened = events.filter(e => e.startsWith('created')).length;
+  assert.ok(opened > 5);
+  assert.deepEqual(events.filter(e => !e.startsWith('created')), b.firstEvents ?? []);
+  assert.equal(opened, b.opened);
+});

@@ -1,0 +1,151 @@
+// The pure parts: address groups, word lists, field choice, verdicts.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { isSafeOrigin, looksSameSite, matchTabs } from '../src/address.js';
+import { judge } from '../src/judge.js';
+import '../src/words.js';
+import '../src/fields.js';
+
+const W = globalThis.yggWords, F = globalThis.yggFields;
+
+test('address groups', () => {
+  const tabs = [{ id: 1, url: 'https://a.test/x?q=1#f' }, { id: 2, url: 'https://a.test/x?q=2' }, { id: 3, url: 'https://b.test/x' }, { id: 4 }, { id: 5, url: 'about:blank' }, { id: 6, url: 'https://a.test:8443/x' }];
+  const ids = (...a) => { const r = matchTabs(...a); return [r.match, ...r.tabs.map(t => t.tab_id)]; };
+  assert.deepEqual(ids('https://a.test/x?q=1#f', tabs), ['exact', 1]);
+  assert.deepEqual(ids('https://a.test/x?q=1', tabs), ['no_fragment', 1]);
+  assert.deepEqual(ids('https://a.test/x?q=9', tabs), ['no_query', 1, 2]);
+  assert.deepEqual(ids('HTTPS://A.test:443/x?q=2', tabs), ['exact', 2]);
+  assert.deepEqual(ids('https://a.test/else', tabs), ['none']);
+  assert.deepEqual(ids('https://a.test/else', tabs, 2), ['origin', 2]);
+  assert.deepEqual(ids('https://a.test/x?q=2', tabs, 3), ['none']);
+  assert.deepEqual(ids('https://a.test/else', tabs, 6), ['none']);
+  assert.deepEqual(ids('https://a.test.evil.test/x', tabs), ['none']);
+  assert.deepEqual(ids('about:blank', tabs), ['none']);
+  assert.deepEqual(ids('', tabs), ['none']);
+  assert.equal(matchTabs('https://user:pw@a.test/x?q=2', [{ id: 1, url: 'https://a.test/x?q=2' }]).match, 'no_query');
+});
+
+test('safe origins', () => {
+  for (const o of ['https://a.test', 'https://a.test:8443', 'http://localhost', 'http://localhost:3000', 'http://127.0.0.1:1', 'http://[::1]:5']) assert.equal(isSafeOrigin(o), true, o);
+  for (const o of ['http://a.test', 'http://localhost.a.test', 'http://127.0.0.2', 'http://10.0.0.1', 'null', '', undefined, 'https://a.test/path', 'ftp://localhost', 'file://', 'javascript:1']) assert.equal(isSafeOrigin(o), false, String(o));
+});
+
+test('same site, roughly', () => {
+  assert.ok(looksSameSite('https://login.a.test', 'https://www.a.test'));
+  assert.ok(!looksSameSite('https://a.test', 'https://b.test'));
+  assert.ok(!looksSameSite('http://127.0.0.1', 'http://10.0.0.1'));
+  assert.ok(!looksSameSite('http://localhost', 'http://127.0.0.1'));
+});
+
+test('how a code arrives', () => {
+  const cases = {
+    text_message: ['We sent a text message to your phone', 'Enter the code we texted you', 'Code sent to •••• 1234', 'Wir haben eine SMS gesendet', 'Code an Ihre Handynummer gesendet', 'Un code a été envoyé par SMS', 'Numéro de téléphone', 'Te enviamos un mensaje de texto', 'We are calling you now, a phone call'],
+    email_code: ['We emailed a code. Check your email', 'Code sent to m***@example.com', 'Wir haben dir eine E-Mail geschickt', 'Consultez votre courriel', 'Revisa tu correo electrónico', 'Look in your inbox'],
+    null: ['Enter the 6-digit code', 'Enter the code from your authenticator app, or the one we sent by SMS', 'Authentication code', 'Two-factor authentication', 'Öffnen Sie Ihre Authentifizierungs-App', "Application d'authentification", 'Aplicación de autenticación', '', 'Code from your app, not from an email'],
+  };
+  for (const [want, texts] of Object.entries(cases)) for (const t of texts) assert.equal(String(W.codeBy(t)), want, t);
+});
+
+test('what a page waits for', () => {
+  const cases = {
+    push: ['Check your phone', 'We sent a notification to your iPhone. Tap Yes', 'Approve the sign-in request', 'Bestätige die Anmeldung auf deinem Handy', 'Approuvez la notification sur votre téléphone', 'Aprueba la notificación en tu teléfono'],
+    hardware_key: ['Insert your security key', 'Touch your security key', 'Verify with your passkey', 'Stecken Sie Ihren Sicherheitsschlüssel ein', 'Utilisez votre clé de sécurité', 'Usa tu llave de seguridad'],
+    email_code: ['We sent a link to mo@example.com', 'Check your inbox'],
+    text_message: ['We have sent an SMS'],
+    null: ['Welcome back', 'Your orders', 'Create a passkey for faster sign-in', 'Security', 'Contact us by email', ''],
+  };
+  for (const [want, texts] of Object.entries(cases)) for (const t of texts) assert.equal(String(W.waitsFor(t)), want, t);
+});
+
+test('buttons', () => {
+  for (const t of ['Sign in', 'Log In', 'Login', 'Next', 'Continue', 'Verify', 'Submit', 'Anmelden', 'Einloggen', 'Weiter', 'Se connecter', 'Suivant', 'Iniciar sesión', 'Siguiente', 'Sign in to GitHub', 'Bestätigen']) assert.equal(W.rateButton(t), 2, t);
+  for (const t of ['Sign in with Google', 'Continue with Apple', 'Mit Google anmelden', 'Forgot password?', 'Sign up', 'Create account', 'Show', 'Cancel', 'Resend code', 'Use a passkey instead', 'Passwort vergessen?', 'Accept all cookies', 'Send me a code']) assert.equal(W.rateButton(t), 0, t);
+  assert.equal(W.rateButton(''), 1);
+});
+
+test('busy pages', () => {
+  for (const t of ['', '  ', 'Loading…', 'Please wait while we sign you in', 'Redirecting...', 'Bitte warten', 'Chargement…']) assert.ok(W.isBusy(t), t);
+  for (const t of ['Welcome', 'Loading docks for sale '.repeat(20)]) assert.ok(!W.isBusy(t), t);
+});
+
+test('captcha addresses', () => {
+  for (const u of ['https://www.google.com/recaptcha/api2/anchor?k=1', 'https://www.recaptcha.net/recaptcha/enterprise/bframe?x', 'https://newassets.hcaptcha.com/captcha/v1/x', 'https://challenges.cloudflare.com/cdn-cgi/x', 'https://client-api.arkoselabs.com/fc/']) assert.ok(W.isCaptchaAddress(u), u);
+  for (const u of ['https://www.google.com/recaptcha/api2/anchor?k=1&size=invisible', 'https://example.com/hcaptcha.com/', 'https://evilhcaptcha.com/', '']) assert.ok(!W.isCaptchaAddress(u), u);
+});
+
+const input = (type, more = {}) => ({ type, ac: '', hint: '', max: -1, form: 1, digit: false, ...more });
+const pick = (...list) => { const r = F.choose(list); return r.problem ?? [r.username, r.password, r.code ?? r.boxes]; };
+
+test('field choice', () => {
+  const pw = more => input('password', more), text = (hint, more) => input('text', { hint, ...more });
+  assert.deepEqual(pick(text('q search'), text('u', { ac: 'username' }), pw()), [1, 2, null]);
+  assert.deepEqual(pick(text('email'), pw()), [0, 1, null]);
+  assert.deepEqual(pick(text('x'), text('y'), pw()), [1, 2, null]);
+  assert.deepEqual(pick(pw(), text('email', { form: 2 })), [null, 0, null]);
+  assert.deepEqual(pick(text('email')), [0, null, null]);
+  assert.deepEqual(pick(text('search users')), [null, null, null]);
+  assert.deepEqual(pick(pw(), pw()), 'ambiguous_form');
+  assert.deepEqual(pick(pw({ ac: 'new-password' }), pw({ ac: 'new-password' })), 'ambiguous_form');
+  assert.deepEqual(pick(text('email'), pw({ ac: 'new-password' })), 'ambiguous_form');
+  assert.deepEqual(pick(pw(), pw({ ac: 'new-password' })), 'ambiguous_form');
+  assert.deepEqual(pick(pw({ ac: 'current-password' }), pw({ ac: 'new-password' })), 'ambiguous_form', 'change of password');
+  assert.deepEqual(pick(text('login'), pw({ ac: 'current-password' }), text('email', { form: 2 }), pw({ form: 2 }), pw({ form: 2 })), [0, 1, null]);
+  assert.deepEqual(pick(text('email', { form: 2 }), pw({ form: 2, ac: 'new-password' }), text('login'), pw()), [2, 3, null]);
+  assert.deepEqual(pick(input('text', { ac: 'one-time-code' })), [null, null, 0]);
+  assert.deepEqual(pick(input('tel', { hint: 'verification code' })), [null, null, 0]);
+  assert.deepEqual(pick(pw({ hint: 'one time password' })), [null, null, 0]);
+  assert.deepEqual(pick(text('user'), pw({ hint: 'authentication password' })), [0, 1, null], 'a password is not taken for a code');
+  assert.deepEqual(pick(text('user'), pw({ hint: 'online passcode' })), [0, 1, null]);
+  assert.deepEqual(pick(text('zip code')), [null, null, null]);
+  assert.deepEqual(pick(text('promo code'), text('user'), pw()), [1, 2, null]);
+  const box = more => input('text', { max: 1, ...more });
+  assert.deepEqual(pick(...Array(6).fill(box())), [null, null, [0, 1, 2, 3, 4, 5]]);
+  assert.deepEqual(pick(...Array(6).fill(input('text', { digit: true }))), [null, null, [0, 1, 2, 3, 4, 5]]);
+  assert.deepEqual(pick(...Array(3).fill(box())), [null, null, null]);
+  assert.deepEqual(pick(...Array(11).fill(box())), [null, null, null]);
+  assert.deepEqual(pick(...Array(3).fill(box()), ...Array(3).fill(box({ form: 2 }))), [null, null, null]);
+});
+
+test('hints', () => {
+  assert.equal(W.hint('userOtp_code'), 'user otp code');
+  assert.ok(W.isCode(W.hint('user[otp_attempt]'), false));
+  assert.ok(W.isCode(W.hint('Bestätigungscode'), false));
+  assert.ok(!W.isCode(W.hint('postal_code'), false));
+});
+
+test('codes that fit', () => {
+  const list = [input('text', { max: 6 })], one = { code: 0, boxes: null };
+  assert.ok(F.fits('123456', one, list)); assert.ok(!F.fits('12345678', one, list)); assert.ok(F.fits('R7K2M', one, list));
+  assert.ok(F.fits('123456', { boxes: [0, 1, 2, 3, 4, 5] }, [])); assert.ok(!F.fits('12345', { boxes: [0, 1, 2, 3, 4, 5] }, []));
+});
+
+test('verdicts', () => {
+  const seen = more => ({ needs: [], problem: null, codeBy: null, error: false, captcha: null, gone: false, reset: false, waitsFor: null, busy: false, ...more });
+  const op = more => ({ given: ['username', 'password'], changed: false, sameSite: true, age: 1000, ...more });
+  const user = reason => ({ outcome: 'needs_user', reason }), rejected = { outcome: 'failed', reason: 'rejected' }, both = ['username', 'password'];
+  for (const [s, o, want] of [
+    [{ needs: both }, {}, null],
+    [{ needs: both, error: true }, {}, rejected],
+    [{ needs: both }, { changed: true }, rejected],
+    [{ needs: both }, { changed: true, sameSite: false }, { form: true, rejected: false }],
+    [{ needs: both, captcha: 'new' }, { changed: true }, user('captcha')],
+    [{ needs: both, captcha: 'old' }, {}, null],
+    [{ needs: both, captcha: 'old' }, { age: 6000 }, user('captcha')],
+    [{ needs: ['code'] }, { changed: true }, { form: true, rejected: false }],
+    [{ needs: ['code'], codeBy: 'email_code' }, { changed: true }, user('email_code')],
+    [{ needs: ['code'] }, { given: ['code'] }, null],
+    [{ needs: ['code'] }, { given: ['code'], changed: true }, { form: true, rejected: true }],
+    [{ needs: ['code'], error: true }, { given: ['code'] }, { form: true, rejected: true }],
+    [{ needs: ['code'], reset: true }, { given: ['code'] }, { form: true, rejected: true }],
+    [{ needs: [...both, 'code'] }, { given: [...both, 'code'], changed: true }, rejected],
+    [{ needs: ['username'] }, { given: ['username'], changed: true }, rejected],
+    [{ needs: ['username'], gone: true }, {}, { outcome: 'signed_in' }],
+    [{ gone: true }, {}, { outcome: 'signed_in' }],
+    [{ gone: true, busy: true }, {}, { weak: { outcome: 'signed_in' } }],
+    [{}, { changed: true }, { outcome: 'signed_in' }],
+    [{}, {}, null],
+    [{}, { given: ['username'], changed: true }, null],
+    [{ waitsFor: 'push' }, { changed: true }, user('push')],
+    [{ problem: 'ambiguous_form' }, { changed: true }, user('unknown')],
+  ]) assert.deepEqual(judge(seen(s), op(o)), want, JSON.stringify([s, o]));
+});
