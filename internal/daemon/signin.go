@@ -1,0 +1,534 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/mh-anwar/yggdrasil/internal/history"
+	"github.com/mh-anwar/yggdrasil/internal/proto"
+	"github.com/mh-anwar/yggdrasil/internal/rules"
+	"github.com/mh-anwar/yggdrasil/internal/site"
+	"github.com/mh-anwar/yggdrasil/internal/vault"
+)
+
+type tabKey struct {
+	browser *conn
+	tab     int
+}
+
+// paused is a sign-in that waits for the user. It holds no secret.
+type paused struct {
+	agent    string
+	page     site.Site
+	entry    entry
+	decision string
+	until    time.Time
+}
+
+var (
+	errBrowserGone = errors.New("daemon: the browser is gone")
+	errTimeIsUp    = errors.New("daemon: the sign-in took too long")
+)
+
+// signIn makes the checks in the order of section 3.2.
+func (s *server) signIn(ctx context.Context, agent string, req proto.SignIn) (res proto.SignInResult, err error) {
+	began := time.Now()
+	// 1. The tab. What it shows decides, not what the agent says.
+	b, tab, err := s.findTab(ctx, req)
+	if err != nil {
+		return res, err
+	}
+	page, err := site.Page(tab.Origin)
+	if err != nil {
+		return res, proto.NewError(proto.NotHTTPS)
+	}
+
+	h := history.Entry{Agent: agent, Use: rules.SignIn, Site: page.Host(), Browser: b.hello.Browser}
+	defer func() {
+		if recover() != nil {
+			res, err = proto.SignInResult{}, proto.NewError(proto.Internal)
+		}
+		h.Outcome, h.Reason = res.Status, res.Reason
+		if err != nil {
+			h.Outcome, h.Reason = asError(err).Code, ""
+		}
+		history.Append(h) // Check came before the first secret; the page has it by now
+		res.Site, res.Browser, res.TabID, res.Account = page.Host(), b.hello.Browser, tab.TabID, h.Account
+		if err != nil {
+			res = proto.SignInResult{}
+		}
+	}()
+
+	if !tab.Access {
+		return res, proto.NewError(proto.NoSiteAccess)
+	}
+	key := tabKey{b, tab.TabID}
+	s.mu.Lock()
+	if s.busy[key] {
+		s.mu.Unlock()
+		return res, proto.NewError(proto.TabBusy)
+	}
+	s.busy[key] = true
+	p, resumed := s.paused[key] // 2. An unfinished sign-in is used once
+	delete(s.paused, key)
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.busy, key)
+	}()
+
+	var asked time.Duration
+	if resumed && p.agent == agent && p.page.Same(page) && time.Now().Before(p.until) && p.entry.named(req.Account) {
+		h.Decision = p.decision
+	} else {
+		resumed = false
+		p = paused{agent: agent, page: page, decision: "rule"}
+		h.Decision = p.decision
+		// 3. The rule, before any password manager hears of this.
+		set, err := s.rules()
+		if err != nil {
+			return res, err
+		}
+		action := set.Decide(agent, rules.SignIn, page.Host())
+		if action == rules.Never {
+			return res, proto.NewError(proto.DeniedByRule)
+		}
+		// 4. The entry.
+		es, err := s.find(ctx, page, req.Account)
+		if err != nil {
+			return res, err
+		}
+		p.entry = es[0]
+		if action != rules.Allow { // 5.
+			p.decision, h.Decision = "asked", "asked"
+			start := time.Now()
+			got, err := s.ask(ctx, b.ctx.Done(), newQuestion(agent, rules.SignIn, page.Host(), "", es))
+			asked = time.Since(start)
+			if err == errBrowserGone {
+				return proto.NewSignInResult("failed", "browser_gone"), nil
+			}
+			if err != nil {
+				return res, err
+			}
+			p.entry = got[0]
+		} else if len(es) > 1 {
+			return res, ambiguous(es)
+		}
+	}
+	h.Vault, h.Entry, h.Account = p.entry.from.Name(), p.entry.Name, p.entry.label()
+
+	limited, stop := context.WithTimeoutCause(ctx, signInTime-time.Since(began)+asked, errTimeIsUp)
+	defer stop()
+	f := &filling{s: s, b: b, tab: tab.TabID, page: page, agent: agent, entry: p.entry, resumed: resumed, h: &h, checked: map[string]bool{}}
+	if !resumed {
+		f.checked[page.Host()] = true
+	}
+	v := f.run(limited)
+	if v.keep() {
+		p.until = time.Now().Add(resumeTime)
+		s.mu.Lock()
+		if slices.Contains(s.browsers, b) {
+			s.paused[key] = p
+		}
+		s.mu.Unlock()
+	}
+	return v.res, v.err
+}
+
+var ranks = map[string]int{"exact": 4, "no_fragment": 3, "no_query": 2, "origin": 1}
+
+// findTab asks the browsers for the tab that shows the address.
+func (s *server) findTab(ctx context.Context, req proto.SignIn) (*conn, proto.FoundTab, error) {
+	fail := func(code string) (*conn, proto.FoundTab, error) { return nil, proto.FoundTab{}, proto.NewError(code) }
+	want, err := site.Origin(req.URL)
+	if err == site.ErrNotHTTPS {
+		return fail(proto.NotHTTPS)
+	}
+	if err != nil {
+		return fail(proto.BadRequest)
+	}
+	s.mu.Lock()
+	browsers := slices.Clone(s.browsers)
+	s.mu.Unlock()
+	if len(browsers) == 0 {
+		return fail(proto.NoBrowser)
+	}
+	msg := proto.FindTabs{URL: req.URL, TabID: req.TabID}
+	if req.Choice != "" {
+		token, tab, _ := strings.Cut(req.Choice, "-")
+		n, err := strconv.Atoi(tab)
+		browsers = slices.DeleteFunc(browsers, func(b *conn) bool { return b.token != token })
+		if err != nil || len(browsers) == 0 {
+			return fail(proto.NoTab)
+		}
+		msg.TabID = &n
+	}
+
+	type hit struct {
+		b   *conn
+		tab proto.FoundTab
+	}
+	var hits []hit
+	best, gone := 1, 0
+	id := s.next("f")
+	replies := make([]<-chan proto.Message, len(browsers))
+	for i, b := range browsers {
+		ch, forget := b.expect(id)
+		defer forget()
+		replies[i] = ch
+		b.send(id, msg)
+	}
+	limited, stop := context.WithTimeout(ctx, findTime)
+	defer stop()
+	for i, b := range browsers {
+		var m proto.Message
+		select {
+		case m = <-replies[i]:
+		default:
+			select {
+			case m = <-replies[i]:
+			case <-b.ctx.Done():
+				gone++
+			case <-limited.Done():
+			}
+		}
+		tabs, _ := m.(proto.Tabs)
+		for _, t := range tabs.Tabs {
+			// Not trusted to have compared: the origin has to be that of url.
+			if o, err := site.Origin(t.Origin); err != nil || o != want || msg.TabID != nil && t.TabID != *msg.TabID {
+				continue
+			}
+			if r := ranks[tabs.Match]; r > best {
+				best, hits = r, nil
+			}
+			if ranks[tabs.Match] == best {
+				hits = append(hits, hit{b, t})
+			}
+		}
+	}
+	if ctx.Err() != nil {
+		return nil, proto.FoundTab{}, ctx.Err()
+	}
+	switch {
+	case len(hits) == 1:
+		return hits[0].b, hits[0].tab, nil
+	case len(hits) == 0 && gone == len(browsers):
+		return fail(proto.NoBrowser)
+	case len(hits) == 0:
+		return fail(proto.NoTab)
+	}
+	many := proto.NewError(proto.AmbiguousTab)
+	for _, h := range hits {
+		many.Tabs = append(many.Tabs, proto.Tab{
+			TabID: h.tab.TabID, Browser: h.b.hello.Browser, Choice: h.b.token + "-" + strconv.Itoa(h.tab.TabID),
+		})
+	}
+	return nil, proto.FoundTab{}, many
+}
+
+// verdict is how a sign-in ended: err, or res.
+type verdict struct {
+	res proto.SignInResult
+	err error
+	mid bool // err came after something was submitted
+}
+
+func result(status, reason string) *verdict {
+	return &verdict{res: proto.NewSignInResult(status, reason)}
+}
+
+// keep reports whether the tab waits for the user, or for another try after
+// the vault has been unlocked.
+func (v *verdict) keep() bool {
+	if v.err != nil {
+		code := asError(v.err).Code
+		return v.mid && (code == proto.VaultLocked || code == proto.VaultTimeout || code == proto.VaultNotRunning)
+	}
+	return v.res.Status == "needs_user" || v.res.Status == "needs_code"
+}
+
+// filling is one sign-in while the extension works in the page.
+type filling struct {
+	s       *server
+	b       *conn
+	tab     int
+	page    site.Site // of the first step
+	agent   string
+	entry   entry
+	resumed bool
+	h       *history.Entry
+	checked map[string]bool // hosts for which the entry was found
+
+	step         int
+	sent         bool // something was filled
+	sentPassword bool // never a second time
+	sentCode     bool // in the last fill
+	codeAlone    bool // and nothing but the user name with it
+	rejections   int
+	window       int64 // of the last code
+}
+
+func (f *filling) run(ctx context.Context) *verdict {
+	id := f.s.next("op")
+	replies, forget := f.b.expect(id)
+	defer forget()
+	over := false
+	defer func() {
+		if !over { // a panic
+			f.b.send(id, proto.End{})
+		}
+	}()
+	finish := func(v *verdict) *verdict {
+		over = true
+		if v.err != nil {
+			v.mid = f.sent
+		}
+		return v
+	}
+	// Waiting for the vault ends when the browser does.
+	ctx, leave := context.WithCancelCause(ctx)
+	defer leave(nil)
+	defer context.AfterFunc(f.b.ctx, func() { leave(errBrowserGone) })()
+
+	f.b.send(id, proto.Start{TabID: f.tab, Origin: f.page.Origin()})
+	var m proto.Message
+	for {
+		if m == nil {
+			select {
+			case m = <-replies:
+			case <-ctx.Done():
+				select {
+				case m = <-replies: // it answered just before
+				default:
+					return finish(f.end(ctx, id, replies, nil))
+				}
+			}
+		}
+		switch msg := m.(type) {
+		case proto.Done:
+			return finish(f.done(msg))
+		case proto.Form:
+			fill, v := f.form(ctx, msg)
+			if v != nil {
+				return finish(f.end(ctx, id, replies, v))
+			}
+			// The page may have changed while we asked the vault.
+			select {
+			case m = <-replies:
+				fill.wipe()
+				continue
+			default:
+			}
+			if ctx.Err() != nil {
+				fill.wipe()
+				return finish(f.end(ctx, id, replies, nil))
+			}
+			f.b.send(id, fill.Fill)
+			f.sent = true
+			f.sentPassword = f.sentPassword || fill.Values.Password != vault.Secret{}
+			f.sentCode = fill.Values.Code != vault.Secret{}
+			f.codeAlone = f.sentCode && fill.Values.Password == vault.Secret{}
+			f.h.CodeUsed = f.h.CodeUsed || f.sentCode
+			if f.sentCode {
+				f.window = fill.window
+			}
+			fill.wipe()
+			m = nil
+		default: // it sent something invalid
+			return finish(f.end(ctx, id, replies, result("failed", "unclear")))
+		}
+	}
+}
+
+// end makes the extension clear the page and returns v once it has. Without
+// v, the reason is why ctx ended.
+func (f *filling) end(ctx context.Context, id string, replies <-chan proto.Message, v *verdict) *verdict {
+	gone := func() *verdict {
+		if f.step == 0 {
+			return &verdict{err: proto.NewError(proto.NoBrowser)}
+		}
+		return result("failed", "browser_gone")
+	}
+	if ctx.Err() != nil {
+		switch context.Cause(ctx) {
+		case errBrowserGone:
+			return gone()
+		case errTimeIsUp:
+			v = result("failed", "timeout")
+		default:
+			v = &verdict{err: proto.NewError(proto.Cancelled)}
+		}
+	}
+	f.b.send(id, proto.End{})
+	late := time.NewTimer(endTime)
+	defer late.Stop()
+	for {
+		select {
+		case m := <-replies:
+			if d, ok := m.(proto.Done); ok {
+				if !d.Cleared {
+					return result("failed", "unclear")
+				}
+				return v
+			}
+		case <-f.b.ctx.Done():
+			return gone()
+		case <-late.C:
+			f.b.rw.Close() // the closed port clears the page
+			return gone()
+		}
+	}
+}
+
+// pageErrors are the codes the extension may give.
+var pageErrors = []string{
+	proto.NoForm, proto.AmbiguousForm, proto.CrossSiteForm, proto.NoSubmit, proto.NoSiteAccess, proto.NoTab, proto.NotHTTPS,
+}
+
+func (f *filling) done(d proto.Done) *verdict {
+	switch {
+	case !d.Cleared || d.Outcome == "ended":
+		return result("failed", "unclear")
+	case d.Outcome != "error":
+		return result(d.Outcome, d.Reason)
+	case d.Reason == proto.NoForm && f.resumed && f.step == 0:
+		return result("signed_in", "") // the user finished it
+	case slices.Contains(pageErrors, d.Reason):
+		return &verdict{err: proto.NewError(d.Reason)}
+	}
+	return &verdict{err: proto.NewError(proto.Internal)}
+}
+
+type fill struct {
+	proto.Fill
+	window int64
+}
+
+func (f *fill) wipe() {
+	f.Values.Password.Wipe()
+	f.Values.Code.Wipe()
+}
+
+// form is checks 6 and 7: may this page have the values, and which.
+func (f *filling) form(ctx context.Context, m proto.Form) (*fill, *verdict) {
+	fail := func(code string) (*fill, *verdict) { return nil, &verdict{err: proto.NewError(code)} }
+	pass := func(err error) (*fill, *verdict) { return nil, &verdict{err: err} }
+	if m.Step != f.step+1 || m.Step > proto.MaxSteps {
+		return nil, result("failed", "unclear")
+	}
+	f.step = m.Step
+	// elsewhere is a later step where nothing may be filled.
+	elsewhere := func(code string) (*fill, *verdict) {
+		if m.Step > 1 {
+			return nil, result("needs_user", "other_site")
+		}
+		return fail(code)
+	}
+	here, err := site.Page(m.Origin)
+	if err != nil {
+		return elsewhere(proto.NotHTTPS)
+	}
+	if !here.Same(f.page) {
+		return elsewhere(proto.NoTab)
+	}
+	set, err := f.s.rules()
+	if err != nil {
+		return pass(err)
+	}
+	if set.Decide(f.agent, rules.SignIn, here.Host()) == rules.Never {
+		return fail(proto.DeniedByRule)
+	}
+	if !f.checked[here.Host()] {
+		es, err := findIn(ctx, f.entry.from, here)
+		if err != nil {
+			return pass(err)
+		}
+		if !slices.ContainsFunc(es, func(e entry) bool { return e.ID == f.entry.ID }) {
+			return elsewhere(proto.NoEntry)
+		}
+		f.checked[here.Host()] = true
+	}
+	if to, err := site.Page(m.ActionOrigin); err != nil || !to.Same(here) {
+		return fail(proto.CrossSiteForm)
+	}
+
+	password, code := slices.Contains(m.Needs, "password"), slices.Contains(m.Needs, "code")
+	if m.Rejected && f.sentCode {
+		if f.rejections++; f.rejections > 1 || !f.codeAlone {
+			return nil, result("failed", "code_rejected")
+		}
+	}
+	if password && f.sentPassword {
+		if m.Stale { // not submitted, but we do not send it twice
+			return nil, result("needs_user", "unknown")
+		}
+		return nil, result("failed", "rejected")
+	}
+	if code && set.Decide(f.agent, rules.Code, here.Host()) == rules.Never {
+		return nil, result("needs_code", "forbidden_by_rule")
+	}
+
+	out := &fill{Fill: proto.Fill{Step: m.Step, Origin: here.Origin()}}
+	if slices.Contains(m.Needs, "username") {
+		out.Values.Username = f.entry.Username
+	}
+	if !password && !code && out.Values.Username == "" {
+		return nil, result("needs_user", "unknown")
+	}
+	if history.Check() != nil { // no use without a record
+		return fail(proto.Internal)
+	}
+	if password {
+		if out.Values.Password, err = f.entry.get(ctx, here, vault.Password); err != nil {
+			return pass(err)
+		}
+	}
+	if code {
+		if err := f.code(ctx, here, out); err != nil {
+			out.wipe()
+			if errors.Is(err, proto.NewError(proto.NoField)) {
+				return nil, result("needs_code", "none_in_vault")
+			}
+			return pass(err)
+		}
+	}
+	return out, nil
+}
+
+const windowSeconds = 30
+
+// code fetches a code that has at least codeMinLeft to live and that was not
+// sent before.
+func (f *filling) code(ctx context.Context, here site.Site, out *fill) error {
+	for range 3 {
+		now := time.Now()
+		window := now.Unix() / windowSeconds
+		end := time.Unix((window+1)*windowSeconds, 0)
+		if end.Sub(now) < codeMinLeft || window == f.window {
+			t := time.NewTimer(end.Sub(now))
+			select {
+			case <-t.C:
+			case <-ctx.Done():
+				t.Stop()
+				return ctx.Err()
+			}
+			window++
+			end = end.Add(windowSeconds * time.Second)
+		}
+		v, err := f.entry.get(ctx, here, vault.Code)
+		if err != nil {
+			return err
+		}
+		if time.Until(end) >= codeMinLeft {
+			out.Values.Code, out.ExpiresAt, out.window = v, end.UnixMilli(), window
+			return nil
+		}
+		v.Wipe()
+	}
+	return proto.NewError(proto.VaultTimeout)
+}

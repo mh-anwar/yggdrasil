@@ -49,6 +49,12 @@ func Origin(address string) (string, error) {
 	return s.Origin(), nil
 }
 
+// HostOf returns the host of the address of a vault entry, in normal form.
+func HostOf(address string) (string, error) {
+	s, err := parse(withScheme(strings.TrimSpace(address)))
+	return s.host, err
+}
+
 func (s Site) Origin() string {
 	if s.host == "" {
 		return ""

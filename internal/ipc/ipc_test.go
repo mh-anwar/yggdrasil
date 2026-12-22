@@ -135,3 +135,24 @@ func TestOtherUser(t *testing.T) {
 	l.Close()
 	<-done
 }
+
+func TestDialKeePassXC(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	if _, err := DialKeePassXC(); err == nil {
+		t.Fatal("connected to nothing")
+	}
+	for _, rel := range []string{"", "app/org.keepassxc.KeePassXC"} {
+		os.MkdirAll(filepath.Join(dir, rel), 0o700)
+		l, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(dir, rel, keepassxcName), Net: "unix"})
+		if err != nil {
+			t.Skip(err) // the path of the temporary folder is too long
+		}
+		c, err := DialKeePassXC()
+		if err != nil {
+			t.Fatal(rel, err)
+		}
+		c.Close()
+		l.Close()
+	}
+}

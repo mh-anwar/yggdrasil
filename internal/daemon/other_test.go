@@ -1,0 +1,522 @@
+package daemon
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/mh-anwar/yggdrasil/internal/proto"
+	"github.com/mh-anwar/yggdrasil/internal/vault"
+)
+
+const askAll = `{"version":1,"default":"ask"}`
+
+func TestConnection(t *testing.T) {
+	bubble(t, func(h *harness) {
+		closed := func(p *peer) {
+			h.Helper()
+			if f := p.next(); f.Type != "closed" {
+				h.Errorf("got %s", f.Type)
+			}
+		}
+		p := h.connect()
+		was := time.Now()
+		closed(p)
+		if d := time.Since(was); d != 5*time.Second {
+			h.Error("hello may take", d)
+		}
+		for in, code := range map[string]string{
+			`{"type":"hello","protocol":2,"role":"new"}`:     proto.VersionMismatch,
+			`{"type":"hello","protocol":1,"role":"root"}`:    proto.BadRequest,
+			`{"type":"status","id":"1"}`:                     proto.BadRequest,
+			`{nope`:                                          proto.BadRequest,
+			strings.Repeat("a", proto.MaxMessage+1):          proto.BadRequest,
+			`{"type":"hello","protocol":1,"role":"browser"}`: proto.BadRequest,
+		} {
+			p := h.connect()
+			go p.raw(in) // the daemon does not read a message that is too long to its end
+			_, e := want[*proto.Error](p)
+			if e.Code != code {
+				h.Errorf("%.50s: %v", in, e)
+			}
+			closed(p)
+		}
+
+		u := h.user()
+		u.raw(`{"type":"nope","id":"7"}`)
+		u.failsWith("7", proto.BadRequest)
+		u.raw(`{"type":"add_code","id":"8"}`)
+		u.failsWith("8", proto.BadRequest)
+		u.raw(`[]`)
+		u.failsWith("", proto.BadRequest)
+		closed(u)
+	})
+}
+
+// Every message of every role, from every other role.
+func TestRoles(t *testing.T) {
+	r := proto.Rule{Agent: "a", Site: "x.test", Use: "*", Action: "allow"}
+	otp := vault.NewSecret([]byte(seed))
+	msgs := map[string][]proto.Message{
+		proto.RoleAgent:   {signIn(gh), proto.SecretsRequest{Program: "x", Secrets: map[string]proto.SecretRef{"A": {URL: "x"}}}},
+		proto.RoleUser:    {proto.StatusRequest{}, proto.Pair{Provider: "x"}, proto.Unlock{Provider: "x", Secret: otp}, proto.AddCode{URL: "x", OTPAuth: otp}, proto.Stop{}},
+		proto.RoleBrowser: {proto.Tabs{Match: "none"}, form(1, "code"), done("signed_in", ""), proto.Answer{Decision: "refuse"}, proto.GetRules{}, proto.PutRule{Rule: r}, proto.DeleteRule{Rule: r}},
+	}
+	bubble(t, func(h *harness) {
+		peers := map[string]*peer{proto.RoleAgent: h.agent("a"), proto.RoleUser: h.user(), proto.RoleBrowser: h.browser("edge")}
+		for role, p := range peers {
+			for owner, ms := range msgs {
+				for _, m := range ms {
+					if owner != role {
+						p.send("9", m)
+						p.failsWith("9", proto.NotAllowed)
+					}
+				}
+			}
+			p.send("9", proto.Start{TabID: 1, Origin: gh})
+			p.failsWith("9", proto.NotAllowed)
+		}
+		if h.quit.Load() || h.v.called() != "" {
+			h.Error("something was done")
+		}
+	})
+}
+
+func TestOneReplyEach(t *testing.T) {
+	bubble(t, func(h *harness) {
+		h.v.delay["api-key"] = time.Second
+		a := h.agent("claude")
+		req := proto.SecretsRequest{Program: "gh", Secrets: map[string]proto.SecretRef{"K": {URL: "github.com", Field: "api-key"}}}
+		a.send("1", req)
+		a.send("2", req)
+		a.send("1", req) // the id is in use
+		a.failsWith("1", proto.BadRequest)
+		a.send("2", proto.Cancel{})
+		a.failsWith("2", proto.Cancelled)
+		a.send("99", proto.Cancel{})
+		if id, _ := want[proto.Result](a); id != "1" {
+			h.Error(id)
+		}
+		a.quiet()
+	})
+}
+
+func TestPing(t *testing.T) {
+	bubble(t, func(h *harness) {
+		p := h.connect()
+		p.send("", proto.Hello{Protocol: 1, Role: proto.RoleBrowser, Browser: "brave"})
+		want[proto.Welcome](p)
+		want[proto.Approvals](p)
+		time.Sleep(25 * time.Second)
+		p.send("", proto.Pong{})
+		if f := p.next(); f.Type != "closed" {
+			h.Error(f)
+		}
+		// The pings at 40 and 60 s had no pong, the one at 80 s finds that out.
+		if d := time.Since(start); d != 80*time.Second {
+			h.Error(d)
+		}
+		q := h.browser("firefox") // answers
+		time.Sleep(time.Hour)
+		q.quiet()
+	})
+}
+
+func TestSlowReaderHoldsNobodyUp(t *testing.T) {
+	bubble(t, func(h *harness) {
+		h.setRules(askAll)
+		b := h.browser("firefox")
+		stuck := h.connect()
+		stuck.send("", proto.Hello{Protocol: 1, Role: proto.RoleBrowser, Browser: "chrome"})
+		stuck.rw.r.CloseWithError(fmt.Errorf("x")) // as if it had crashed while we write
+		a := h.agent("claude")
+		a.send("1", proto.SecretsRequest{Program: "gh", Secrets: map[string]proto.SecretRef{"K": {URL: "github.com"}}})
+		_, m := want[proto.Approvals](b)
+		b.send(m.Items[0].ID, proto.Answer{Decision: "refuse"})
+		a.failsWith("1", proto.RefusedByUser)
+	})
+}
+
+func (h *harness) askSignIn(a, b *peer, id, url string, tab int) proto.Approval {
+	h.Helper()
+	a.send(id, signIn(url))
+	b.tabs("exact", at(tab, url))
+	_, m := want[proto.Approvals](b)
+	return m.Items[len(m.Items)-1]
+}
+
+func TestAsk(t *testing.T) {
+	bubble(t, func(h *harness) {
+		h.setRules(askAll)
+		a, b, other := h.agent("claude"), h.browser("firefox"), h.browser("chrome")
+		go func() { // the other browser has no such tab
+			for f := range other.in {
+				if f.Type == "find_tabs" {
+					other.send(f.ID, proto.Tabs{Match: "none"})
+				}
+			}
+		}()
+
+		// Several accounts: the user picks, the agent does not hear of them.
+		q := h.askSignIn(a, b, "1", "https://example.com", 1)
+		if q.Agent != "claude" || q.Use != "sign_in" || q.Site != "example.com" || q.Program != "" || len(q.Accounts) != 2 ||
+			q.Accounts[1] != (proto.Account{ID: "keepassxc:ex2", Account: "two", Name: "Example"}) || q.ExpiresAt != time.Now().Add(120*time.Second).UnixMilli() {
+			t.Errorf("%+v", q)
+		}
+		if h.v.called() != "find" {
+			t.Error("fetched before the answer: " + h.v.called())
+		}
+		b.send(q.ID, proto.Answer{Decision: "allow_once"})                              // which one?
+		b.send(q.ID, proto.Answer{Decision: "allow_once", AccountID: "keepassxc:gh"})   // not offered
+		b.send("a99", proto.Answer{Decision: "allow_once", AccountID: "keepassxc:ex2"}) // no such question
+		b.quiet()                                                                       // none of these counts
+		b.send(q.ID, proto.Answer{Decision: "allow_once", AccountID: "keepassxc:ex2"})  // this one does
+		b.send(q.ID, proto.Answer{Decision: "refuse"})                                  // too late
+		if _, m := want[proto.Approvals](b); len(m.Items) != 0 {
+			t.Error(m)
+		}
+		op, _ := want[proto.Start](b)
+		m := form(1, "username", "password")
+		m.Origin, m.ActionOrigin = "https://example.com", "https://example.com"
+		b.send(op, m)
+		if _, f := want[proto.Fill](b); values(f) != "two test-second-one" {
+			t.Error(values(f))
+		}
+		b.send(op, done("signed_in", ""))
+		a.result("1", "signed_in", "")
+		h.logged(`"account":"two","decision":"asked","outcome":"signed_in"`)
+
+		// Refused.
+		q = h.askSignIn(a, b, "2", gh, 2)
+		b.send(q.ID, proto.Answer{Decision: "refuse"})
+		want[proto.Approvals](b)
+		a.failsWith("2", proto.RefusedByUser)
+		h.logged(`"decision":"asked","outcome":"refused_by_user"`)
+
+		// Never writes a rule, which is used the next time.
+		q = h.askSignIn(a, b, "3", gh, 2)
+		b.send(q.ID, proto.Answer{Decision: "never"})
+		want[proto.Approvals](b)
+		a.failsWith("3", proto.RefusedByUser)
+		calls := h.v.called()
+		a.send("4", signIn(gh))
+		b.tabs("exact", at(2, gh))
+		a.failsWith("4", proto.DeniedByRule)
+		if h.v.called() != calls {
+			t.Error("never must not reach the vault")
+		}
+		b.send("r", proto.GetRules{})
+		if _, r := want[proto.Rules](b); len(r.Rules) != 1 || r.Rules[0] != (proto.Rule{Agent: "claude", Site: "github.com", Use: "sign_in", Action: "never"}) {
+			t.Error(r)
+		}
+
+		// Always.
+		q = h.askSignIn(a, b, "5", "https://pin.test", 3)
+		b.send(q.ID, proto.Answer{Decision: "allow_always"})
+		want[proto.Approvals](b)
+		op, _ = want[proto.Start](b)
+		b.send(op, done("signed_in", ""))
+		a.result("5", "signed_in", "")
+		a.send("6", signIn("https://pin.test"))
+		b.tabs("exact", at(3, "https://pin.test"))
+		op, _ = want[proto.Start](b)
+		b.send(op, done("signed_in", ""))
+		a.result("6", "signed_in", "")
+
+		// Nobody answers.
+		h.askSignIn(a, b, "7", "https://example.com", 4)
+		was := time.Now()
+		a.failsWith("7", proto.NoAnswer)
+		if d := time.Since(was); d != 120*time.Second {
+			t.Error(d)
+		}
+		want[proto.Approvals](b)
+
+		// Cancelled: the question goes away.
+		h.askSignIn(a, b, "8", "https://example.com", 4)
+		a.send("8", proto.Cancel{})
+		a.failsWith("8", proto.Cancelled)
+		if _, m := want[proto.Approvals](b); len(m.Items) != 0 {
+			t.Error(m)
+		}
+
+		// The browser with the tab goes away.
+		h.askSignIn(a, b, "9", "https://example.com", 4)
+		b.close()
+		a.result("9", "failed", "browser_gone")
+	})
+}
+
+func command(refs map[string]proto.SecretRef) proto.SecretsRequest {
+	return proto.SecretsRequest{Program: "gh", Secrets: refs}
+}
+
+func TestSecrets(t *testing.T) {
+	bubble(t, func(h *harness) {
+		a := h.agent("codex")
+		a.send("1", command(map[string]proto.SecretRef{
+			"GH_TOKEN": {URL: "github.com", Account: "MO@example.com", Field: "api-key"}, "PW": {URL: gh}, "OTHER": {URL: "example.com", Account: "keepassxc:ex2"},
+		}))
+		_, r := want[proto.Result](a)
+		var got proto.SecretsResult
+		if err := r.Into(&got); err != nil || len(got.Values) != 3 || string(got.Values["GH_TOKEN"].Reveal()) != apiKey ||
+			string(got.Values["PW"].Reveal()) != password || string(got.Values["OTHER"].Reveal()) != "test-second-one" {
+			t.Errorf("%v", err)
+		}
+		ls := h.history()
+		if len(ls) != 2 || !strings.HasSuffix(ls[0], `"agent":"codex","use":"command","site":"github.com","vault":"keepassxc","entry":"GitHub","account":"mo@example.com","decision":"rule","outcome":"released","program":"gh","names":["GH_TOKEN","PW"]}`) {
+			t.Error(strings.Join(ls, "\n"))
+		}
+	})
+	for name, c := range map[string]struct {
+		rules string
+		refs  map[string]proto.SecretRef
+		code  string
+		calls string
+	}{
+		"never":                     {rule("*", "github.com", "command", "never"), map[string]proto.SecretRef{"A": {URL: "example.com"}, "B": {URL: "github.com"}}, proto.DeniedByRule, ""},
+		"never beats a bad field":   {rule("*", "github.com", "command", "never"), map[string]proto.SecretRef{"B": {URL: "github.com", Field: "code"}}, proto.DeniedByRule, ""},
+		"rules broken":              {"{", map[string]proto.SecretRef{"A": {URL: "github.com"}}, proto.RulesInvalid, ""},
+		"no codes":                  {allowAll, map[string]proto.SecretRef{"A": {URL: "github.com", Field: "code"}}, proto.NoField, ""},
+		"http":                      {allowAll, map[string]proto.SecretRef{"A": {URL: "http://github.com"}}, proto.NotHTTPS, ""},
+		"no address":                {allowAll, map[string]proto.SecretRef{"A": {URL: "a b"}}, proto.BadRequest, ""},
+		"never for another address": {strings.Replace(allowAll, `[{`, `[{"agent":"*","site":"hidden.test","use":"command","action":"never"},{`, 1), map[string]proto.SecretRef{"A": {URL: "example.com", Account: "one"}}, proto.DeniedByRule, "find"},
+		"several":                   {allowAll, map[string]proto.SecretRef{"A": {URL: "example.com"}}, proto.AmbiguousAccount, "find"},
+		"no entry":                  {allowAll, map[string]proto.SecretRef{"A": {URL: "none.test"}}, proto.NoEntry, "find"},
+		"no field":                  {allowAll, map[string]proto.SecretRef{"A": {URL: "github.com", Field: "nope"}}, proto.NoField, "find nope"},
+		"too short":                 {allowAll, map[string]proto.SecretRef{"A": {URL: "pin.test"}}, proto.SecretTooShort, "find password"},
+		"asks, but no browser":      {askAll, map[string]proto.SecretRef{"A": {URL: "github.com"}}, proto.NoAnswer, "find"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bubble(t, func(h *harness) {
+				h.setRules(c.rules)
+				a := h.agent("codex")
+				a.send("1", command(c.refs))
+				a.failsWith("1", c.code)
+				if h.v.called() != c.calls {
+					t.Errorf("the vault saw %q", h.v.called())
+				}
+			})
+		})
+	}
+	// Without a record nothing is released.
+	bubble(t, func(h *harness) {
+		h.v.before = func(what string) {
+			if what == "api-key" {
+				h.blockHistory()
+			}
+		}
+		a := h.agent("codex")
+		a.send("1", command(map[string]proto.SecretRef{"A": {URL: "github.com", Field: "api-key"}}))
+		a.failsWith("1", proto.Internal)
+	})
+}
+
+func TestAskForSecrets(t *testing.T) {
+	refs := map[string]proto.SecretRef{"A": {URL: "github.com", Field: "api-key"}, "B": {URL: "example.com"}}
+	bubble(t, func(h *harness) {
+		h.setRules(askAll)
+		a, b := h.agent("codex"), h.browser("firefox")
+		a.send("1", command(refs))
+		_, m := want[proto.Approvals](b)
+		if len(m.Items) != 2 || m.Items[0].Use != "command" || m.Items[0].Program != "gh" || m.Items[1].Site != "example.com" {
+			t.Fatalf("%+v", m)
+		}
+		// One refusal is enough and takes the other question away.
+		b.send(m.Items[1].ID, proto.Answer{Decision: "refuse"})
+		a.failsWith("1", proto.RefusedByUser)
+		want[proto.Approvals](b)
+		if _, m := want[proto.Approvals](b); len(m.Items) != 0 {
+			t.Error(m)
+		}
+		if strings.Contains(h.v.called(), "api-key") {
+			t.Error("fetched although refused")
+		}
+
+		a.send("2", command(refs))
+		_, m = want[proto.Approvals](b)
+		b.send(m.Items[1].ID, proto.Answer{Decision: "allow_once", AccountID: "keepassxc:ex1"})
+		want[proto.Approvals](b)
+		b.send(m.Items[0].ID, proto.Answer{Decision: "allow_once"})
+		want[proto.Approvals](b)
+		_, r := want[proto.Result](a)
+		var got proto.SecretsResult
+		r.Into(&got)
+		if string(got.Values["A"].Reveal()) != apiKey || string(got.Values["B"].Reveal()) != "test-first-one" {
+			t.Error("wrong values")
+		}
+
+		// The last browser goes away.
+		a.send("3", command(refs))
+		want[proto.Approvals](b)
+		b.close()
+		a.failsWith("3", proto.NoAnswer)
+	})
+	bubble(t, func(h *harness) {
+		h.setRules(askAll)
+		a, b := h.agent("codex"), h.browser("firefox")
+		for i := range 10 {
+			a.send(fmt.Sprint(i), command(refs))
+			want[proto.Approvals](b)
+		}
+		a.send("x", command(refs))
+		a.failsWith("x", proto.NoAnswer)
+		b.quiet()
+	})
+}
+
+func TestRules(t *testing.T) {
+	bubble(t, func(h *harness) {
+		h.setRules(askAll)
+		b := h.browser("firefox")
+		r := proto.Rule{Agent: "claude", Site: "github.com", Use: "sign_in", Action: "allow"}
+		b.send("1", proto.PutRule{Rule: r})
+		if id, got := want[proto.Rules](b); id != "1" || got.Default != "ask" || len(got.Rules) != 1 || got.Rules[0] != r {
+			t.Error(got)
+		}
+		h.logged(`"use":"rules","outcome":"changed","via":"browser","rule":{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}`)
+		bad := r
+		bad.Site = "co.uk"
+		b.send("2", proto.PutRule{Rule: bad})
+		b.failsWith("2", proto.BadRequest)
+		n := len(h.history())
+		b.send("3", proto.DeleteRule{Rule: bad}) // is not there
+		want[proto.Rules](b)
+		if len(h.history()) != n {
+			t.Error("recorded a change that was none")
+		}
+		b.send("4", proto.DeleteRule{Rule: r})
+		if _, got := want[proto.Rules](b); len(got.Rules) != 0 {
+			t.Error(got)
+		}
+		h.logged(`"removed":true`)
+
+		// The user edits the file: noticed at the next use.
+		h.setRules("{")
+		b.send("5", proto.GetRules{})
+		b.failsWith("5", proto.RulesInvalid)
+		h.logged(`"use":"rules","outcome":"changed","via":"file"}`)
+		n = len(h.history())
+		b.send("6", proto.PutRule{Rule: r})
+		b.failsWith("6", proto.RulesInvalid)
+		if len(h.history()) != n {
+			t.Error("noticed twice")
+		}
+	})
+}
+
+func TestUserCommands(t *testing.T) {
+	v := newVault()
+	full, plain := fullVault{v}, newVault()
+	plain.name = "plain"
+	plain.entries = []vault.Entry{{ID: "x", Name: "X", URLs: []string{"https://x.test"}}, {ID: "gh", Name: "Second", Username: "second", URLs: []string{gh}}}
+	v.fields["ex1"][vault.Code] = ""
+	bubble(t, func(h *harness) {
+		u := h.user()
+		h.browser("firefox")
+		u.send("1", proto.StatusRequest{})
+		_, r := want[proto.Result](u)
+		var st proto.Status
+		if r.Into(&st); st.Version != "0.1.0" || len(st.Browsers) != 1 || st.Browsers[0].Browser != "firefox" || !st.Rules.OK || st.Rules.Count != 2 ||
+			len(st.Providers) != 2 || st.Providers[1] != (proto.ProviderState{Name: "plain", State: "ready"}) {
+			t.Errorf("%+v", st)
+		}
+		ok := func(id string, parts ...string) {
+			h.Helper()
+			if got, _ := want[proto.Result](u); got != id {
+				h.Error(got)
+			}
+			h.logged(parts...)
+		}
+		u.send("2", proto.Pair{Provider: "keepassxc"})
+		ok("2", `"use":"pair","vault":"keepassxc","outcome":"paired"`)
+		u.send("3", proto.Pair{Provider: "plain"})
+		u.failsWith("3", proto.BadRequest)
+		u.send("4", proto.Unlock{Provider: "keepassxc", Secret: vault.NewSecret([]byte(master))})
+		ok("4", `"use":"unlock","vault":"keepassxc","outcome":"unlocked"`)
+		u.send("5", proto.Unlock{Provider: "nobody", Secret: vault.NewSecret([]byte(master))})
+		u.failsWith("5", proto.BadRequest)
+
+		add := func(id, url, account, otp string) {
+			u.send(id, proto.AddCode{URL: url, Account: account, OTPAuth: vault.NewSecret([]byte(otp))})
+		}
+		add("6", "example.com", "one", seed)
+		ok("6", `"use":"add_code","site":"example.com","vault":"keepassxc","entry":"Example","outcome":"stored"`)
+		if v.stored != seed {
+			t.Error("not stored")
+		}
+		add("7", "example.com", "", seed)
+		u.failsWith("7", proto.AmbiguousAccount)
+		add("8", "github.com", "mo@example.com", seed)
+		u.failsWith("8", proto.CodeExists)
+		add("9", "x.test", "", seed)
+		if e := u.failsWith("9", proto.ManualStep); e.Vault != "plain" || e.Name != "X" {
+			t.Error(e)
+		}
+		add("10", "x.test", "", "otpauth://hotp/x?secret=JBSWY3DPEHPK3PXP")
+		u.failsWith("10", proto.BadRequest)
+		add("11", "none.test", "", seed)
+		u.failsWith("11", proto.NoEntry)
+
+		// Both providers were asked, one is locked: that does not hide the
+		// entry of the other.
+		v.fail("find", vault.ErrLocked)
+		add("12", "x.test", "", seed)
+		u.failsWith("12", proto.ManualStep)
+		add("13", "none.test", "", seed)
+		u.failsWith("13", proto.VaultLocked)
+
+		u.send("14", proto.Stop{})
+		want[proto.Result](u)
+		synctest.Wait()
+		if !h.quit.Load() {
+			t.Error("not stopped")
+		}
+	}, full, plain)
+}
+
+func TestIdle(t *testing.T) {
+	bubble(t, func(h *harness) {
+		u := h.user()
+		time.Sleep(time.Hour)
+		if h.quit.Load() {
+			t.Fatal("ended with a connection open")
+		}
+		u.close()
+		time.Sleep(5*time.Minute - time.Second)
+		if h.quit.Load() {
+			t.Fatal("too early")
+		}
+		time.Sleep(2 * time.Second)
+		if !h.quit.Load() {
+			t.Error("did not end")
+		}
+	})
+	v := newVault()
+	v.key = true
+	bubble(t, func(h *harness) {
+		time.Sleep(24 * time.Hour)
+		if h.quit.Load() {
+			t.Error("ended with a key in memory")
+		}
+	}, fullVault{v})
+}
+
+func TestConfig(t *testing.T) {
+	good := `{"version":1,"providers":[{"name":"keepassxc"},{"name":"1password","command":"/usr/bin/op","vaults":["Agents"]},{"name":"bitwarden","command":"/usr/local/bin/bw"}]}`
+	if ps, err := parseConfig([]byte(good)); err != nil || len(ps) != 3 || ps[1].Name() != "1password" {
+		t.Error(ps, err)
+	}
+	for _, bad := range []string{
+		``, `{}`, `{"version":2,"providers":[]}`, `{"version":1,"x":1}`, good + "x",
+		`{"version":1,"providers":[{"name":"bitwarden","command":"bw"}]}`, `{"version":1,"providers":[{"name":"bitwarden"}]}`,
+		`{"version":1,"providers":[{"name":"1password","command":"/op"}]}`, `{"version":1,"providers":[{"name":"1password","command":"/op","vaults":["-x"]}]}`,
+		`{"version":1,"providers":[{"name":"keepassxc"},{"name":"keepassxc"}]}`, `{"version":1,"providers":[{"name":"other","command":"/x"}]}`,
+	} {
+		if _, err := parseConfig([]byte(bad)); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}
