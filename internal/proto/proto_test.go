@@ -81,7 +81,7 @@ func TestMessages(t *testing.T) {
 
 			role := map[string]string{"agent": RoleAgent, "user": RoleUser, "extension": RoleBrowser}[x.From]
 			for _, r := range []string{RoleAgent, RoleUser, RoleBrowser} {
-				want := r == role && f.Type != "hello" || f.Type == "cancel" && r != RoleBrowser
+				want := r == role && f.Type != "hello" || f.Type == "cancel" && r != RoleBrowser || f.Type == "answer" && r != RoleAgent
 				if Allowed(r, f.Type) != want {
 					t.Errorf("Allowed(%s, %s) = %v", r, f.Type, !want)
 				}
@@ -96,6 +96,10 @@ func TestMessages(t *testing.T) {
 			case "result-empty.json":
 			case "result-secrets.json":
 				into = new(SecretsResult)
+			case "result-questions.json":
+				into = new(Approvals)
+			case "result-answer.json":
+				into = new(AnswerResult)
 			case "result-status.json":
 				into = new(Status)
 			default:

@@ -1,0 +1,10 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "welcome",
+    "protocol": 1,
+    "version": "0.1.0",
+    "may_answer": false,
+    "reason": "remote_controlled"
+  }
+}

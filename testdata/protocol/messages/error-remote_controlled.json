@@ -1,0 +1,9 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "error",
+    "id": "a1",
+    "code": "remote_controlled",
+    "message": "This browser is under remote control, or Yggdrasil cannot tell. So it cannot answer questions or change rules. The user can run in a terminal: ygg approve"
+  }
+}

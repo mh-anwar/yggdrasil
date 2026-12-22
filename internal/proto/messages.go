@@ -48,6 +48,9 @@ func (m Hello) valid() bool {
 type Welcome struct {
 	Protocol int    `json:"protocol"`
 	Version  string `json:"version"`
+	// MayAnswer is set for browsers. Reason is a code, if it is false.
+	MayAnswer *bool  `json:"may_answer,omitempty"`
+	Reason    string `json:"reason,omitempty"`
 }
 
 func (Welcome) Type() string  { return "welcome" }
@@ -95,9 +98,10 @@ type SecretRef struct {
 }
 
 type SecretsRequest struct {
-	Program string               `json:"program"`          // full path
-	Inline  bool                 `json:"inline,omitempty"` // it runs what it is given, like a shell
-	Secrets map[string]SecretRef `json:"secrets"`
+	Program     string               `json:"program"`               // full path
+	Inline      bool                 `json:"inline,omitempty"`      // it runs what it is given, like a shell
+	Replaceable bool                 `json:"replaceable,omitempty"` // programs of the user can put another in its place
+	Secrets     map[string]SecretRef `json:"secrets"`
 }
 
 func (SecretsRequest) Type() string { return "secrets" }
@@ -135,8 +139,9 @@ type Status struct {
 }
 
 type Browser struct {
-	Browser string `json:"browser"`
-	Version string `json:"version"`
+	Browser   string `json:"browser"`
+	Version   string `json:"version"`
+	MayAnswer bool   `json:"may_answer"`
 }
 
 type ProviderState struct {
@@ -179,6 +184,19 @@ type Stop struct{}
 
 func (Stop) Type() string { return "stop" }
 func (Stop) valid() bool  { return true }
+
+// Questions asks for the open questions. Its result is an Approvals.
+type Questions struct{}
+
+func (Questions) Type() string { return "questions" }
+func (Questions) valid() bool  { return true }
+
+// AnswerResult answers the Answer of a user.
+type AnswerResult struct {
+	// RuleError is a code if the answer counts this once, but its rule could
+	// not be saved.
+	RuleError string `json:"rule_error,omitempty"`
+}
 
 // Tab is one candidate in an ambiguous_tab error.
 type Tab struct {
@@ -305,16 +323,17 @@ type Approvals struct {
 
 // Approval is one open question.
 type Approval struct {
-	ID        string    `json:"id"`
-	Agent     string    `json:"agent"`
-	Use       string    `json:"use"` // sign_in or command
-	Site      string    `json:"site"`
-	Program   string    `json:"program,omitempty"` // command only
-	Inline    bool      `json:"inline,omitempty"`  // command only
-	Keys      []Key     `json:"keys,omitempty"`    // command only
-	Accounts  []Account `json:"accounts"`
-	Always    bool      `json:"always"`     // whether "Always allow" would work
-	ExpiresAt int64     `json:"expires_at"` // ms since 1970
+	ID          string    `json:"id"`
+	Agent       string    `json:"agent"`
+	Use         string    `json:"use"` // sign_in or command
+	Site        string    `json:"site"`
+	Program     string    `json:"program,omitempty"`     // command only
+	Inline      bool      `json:"inline,omitempty"`      // command only
+	Replaceable bool      `json:"replaceable,omitempty"` // command only
+	Keys        []Key     `json:"keys,omitempty"`        // command only
+	Accounts    []Account `json:"accounts"`
+	Always      bool      `json:"always"`     // whether "Always allow" would work
+	ExpiresAt   int64     `json:"expires_at"` // ms since 1970
 }
 
 // Key is one value a command asks for.

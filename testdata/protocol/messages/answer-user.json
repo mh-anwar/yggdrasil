@@ -1,0 +1,9 @@
+{
+  "from": "user",
+  "message": {
+    "type": "answer",
+    "id": "a1",
+    "decision": "allow_once",
+    "account_id": "keepassxc:5f1c0000000000000000000000000001"
+  }
+}

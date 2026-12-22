@@ -1,0 +1,26 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "result",
+    "id": "8",
+    "result": {
+      "items": [
+        {
+          "id": "a1",
+          "agent": "claude",
+          "use": "sign_in",
+          "site": "github.com",
+          "accounts": [
+            {
+              "id": "keepassxc:5f1c0000000000000000000000000001",
+              "account": "mo@example.com",
+              "name": "GitHub"
+            }
+          ],
+          "expires_at": 1767225720000,
+          "always": true
+        }
+      ]
+    }
+  }
+}

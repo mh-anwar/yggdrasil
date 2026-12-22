@@ -25,6 +25,9 @@ const (
 	DeniedByRule      = "denied_by_rule"
 	RefusedByUser     = "refused_by_user"
 	NoAnswer          = "no_answer"
+	RemoteControlled  = "remote_controlled"
+	TerminalOnly      = "terminal_only"
+	QuestionClosed    = "question_closed"
 	RulesInvalid      = "rules_invalid"
 	VaultNotRunning   = "vault_not_running"
 	VaultNotPaired    = "vault_not_paired"
@@ -61,6 +64,9 @@ var errorTexts = map[string]string{
 	"denied_by_rule":     "The user's rules do not allow this. Do not try again.",
 	"refused_by_user":    "The user refused.",
 	"no_answer":          "The user did not answer in time, so this counts as a refusal.",
+	"remote_controlled":  "This browser is under remote control, or Yggdrasil cannot tell. So it cannot answer questions or change rules. The user can run in a terminal: ygg approve",
+	"terminal_only":      "The settings allow answers and new rules only in a terminal. The user can run there: ygg approve",
+	"question_closed":    "This question is not open any more, or it does not offer that account.",
 	"rules_invalid":      "The rules file has a mistake, so everything is refused until the user fixes it.",
 	"vault_not_running":  "The password manager is not running, or its browser integration is off.",
 	"vault_not_paired":   "The user has to connect Yggdrasil to the password manager once: ygg pair.",

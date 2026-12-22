@@ -89,7 +89,19 @@
   },
   "no_answer": {
     "message": "The user did not answer in time, so this counts as a refusal.",
-    "when": "120 s passed, no browser is connected to show the question, or too many are open"
+    "when": "120 s passed, or too many questions are open"
+  },
+  "remote_controlled": {
+    "message": "This browser is under remote control, or Yggdrasil cannot tell. So it cannot answer questions or change rules. The user can run in a terminal: ygg approve",
+    "when": "answer, put_rule or delete_rule from a browser that runs under remote control, or cannot be identified"
+  },
+  "terminal_only": {
+    "message": "The settings allow answers and new rules only in a terminal. The user can run there: ygg approve",
+    "when": "the same with \"answers\": \"terminal\" in config.json"
+  },
+  "question_closed": {
+    "message": "This question is not open any more, or it does not offer that account.",
+    "when": "answer of a user to a question that is not open, or for an account it does not offer"
   },
   "rules_invalid": {
     "message": "The rules file has a mistake, so everything is refused until the user fixes it.",

@@ -1,0 +1,10 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "result",
+    "id": "a1",
+    "result": {
+      "rule_error": "internal"
+    }
+  }
+}
