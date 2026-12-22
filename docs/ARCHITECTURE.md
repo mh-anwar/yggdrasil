@@ -59,7 +59,7 @@ Windows needs its own access list because the [default one lets everyone read](h
 | config | `$XDG_CONFIG_HOME/yggdrasil` or `~/.config/yggdrasil` | `~/Library/Application Support/Yggdrasil` | `%LOCALAPPDATA%\Yggdrasil` |
 | state | `$XDG_STATE_HOME/yggdrasil` or `~/.local/state/yggdrasil` | same folder | same folder |
 
-Config: `rules.json`, `config.json`. State: `history.jsonl`, `keepassxc.json` (pairing), `install.json`, `daemon.lock`. Folders 0700, files 0600, written to a temporary file and renamed; if `rules.json` is a link, its target is replaced, not the link. If `YGG_HOME` is set, config, state and socket all live in it (on Windows the pipe name gets a hash of it); tests use this.
+Config: `rules.json`, `config.json`. State: `history.jsonl`, `keepassxc.json` (pairing), `install.json`, `daemon.lock`. Folders 0700, files 0600, written to a temporary file and renamed; if `rules.json` is a link, its target is replaced, not the link. If `YGG_HOME` is set, config, state and socket all live in it (on Windows the pipe name gets a hash of it); tests use this. Then KeePassXC is looked for only in `XDG_RUNTIME_DIR` as well, never in its usual place, so that no test can reach the real one.
 
 `config.json`, optional; without it, KeePassXC is the only provider:
 
@@ -147,7 +147,7 @@ A `result` means the form was reached and the outcome is known. An `error` means
 | `failed` | `browser_gone` | The browser or its extension stopped during the sign-in. |
 | `failed` | `timeout` | The sign-in took too long and was stopped. |
 
-Secrets for a command. The keys of one command stand or fall together: each key that needs asking is its own question, all shown at once, and any refusal refuses the command and withdraws the rest. `url` may omit `https://`. `field` is `password` (default), `username` or a custom field. `code` is refused with `no_field`: codes are for sign-ins only. Names of fields and variables have at most 128 characters, the program's name 256.
+Secrets for a command. The keys of one command stand or fall together: each key that needs asking is its own question, all shown at once, and any refusal refuses the command and withdraws the rest. `url` may omit `https://`. `field` is `password` (default), `username` or a custom field. `code` is refused with `no_field`: codes are for sign-ins only. Names of fields and variables have at most 128 characters, the program 256. `program` is the full path of what would run, shortened in the middle if needed, with `, running code typed on the spot` after it for a shell or interpreter that does not get its code from a file. A `url` whose host is below no public suffix, no IP address and not `localhost` is `bad_request` and is not recorded: it may be a key typed in the wrong place.
 
 ```
 agent     {"type":"secrets","id":"2","program":"gh","secrets":{"GH_TOKEN":{"url":"https://github.com","account":"mo@example.com","field":"api-key"}}}
@@ -806,7 +806,7 @@ QR reading uses `gozxing`. It read codes of 80 to 900 characters, skewed by 3 %;
 {"v":1,"time":"2026-01-01T00:06:00.000Z","use":"unlock","vault":"bitwarden","outcome":"unlocked"}
 ```
 
-`decision` is `rule` or `asked`. `outcome` is a result status with `reason` where there is one, an error code, or `started`, `released` for a command, `changed` (with `removed` for a deleted rule), `stored`, `paired`, `unlocked`. For commands the program's base name and the variable names are kept, not its arguments. A refusal is recorded too.
+`decision` is `rule` or `asked`. `outcome` is a result status with `reason` where there is one, an error code, or `started`, `released` for a command, `changed` (with `removed` for a deleted rule), `stored`, `paired`, `unlocked`. For commands `program` and the variable names are kept, not the arguments. A refusal is recorded too.
 
 At 5 MB the file becomes `history.old.jsonl`, replacing the previous one, so about 25,000 uses are kept and nothing grows without end. `ygg history` prints, `ygg history --clear` deletes both.
 
@@ -828,7 +828,7 @@ Not caught: a secret that is reversed, cut into pieces, compressed or encrypted,
 
 `ygg install [--browser LIST] [--agent LIST] [--dry-run]` works for the current user, without administrator rights. Defaults: browsers whose profile folder exists, agents whose program is in `PATH`. It writes host manifests, registers with the agents, and prints what only the user can do: add the extension, run `ygg pair`, switch the KeePassXC setting. It refuses to run from a temporary folder, because the manifests hold the program's absolute path.
 
-Everything it creates is listed in `install.json`. `ygg uninstall` removes what is listed, and only if the content is still ours; `--purge` also deletes config, rules, history and pairing. The user removes the extension in the browser, and in KeePassXC the connection (Database Settings > Browser Integration); the command says so.
+Everything it creates is listed in `install.json`, with the settings folder of each agent (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). `ygg uninstall` removes what is listed, and only if the content is still ours. What is not listed but is exactly what this `ygg` would write is treated as listed, in case the list was lost; anything else of our name is named and left alone. The daemon is stopped after that, before anything is purged; `--purge` also deletes config, rules, history and pairing. The user removes the extension in the browser, and in KeePassXC the connection (Database Settings > Browser Integration); the command says so.
 
 **Host manifest**, name `yggdrasil_host`:
 
@@ -861,7 +861,7 @@ The file is `yggdrasil_host.json`. On Windows it lives in the state folder, one 
 | Claude Code | `claude mcp add --scope user yggdrasil -- <ygg> mcp --agent claude` | `claude mcp remove --scope user yggdrasil` |
 | Codex | `codex mcp add yggdrasil -- <ygg> mcp --agent codex`, then insert `tool_timeout_sec = 300` below the line `[mcp_servers.yggdrasil]` in `$CODEX_HOME/config.toml` **[tried in an empty Codex home]** | `codex mcp remove yggdrasil` |
 
-If a server of that name exists and is not ours, install stops there and says so. Other agents: `ygg install` prints the command line to enter.
+Both entries also carry `YGG_HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_RUNTIME_DIR` as `--env`, where they are set during the installation: Codex starts its servers with a few variables only, and `ygg` would otherwise look for the rules elsewhere. If Codex keeps its servers in an inline table, the time limit is left to the user, with a message. If a server of that name exists and is not ours, install stops there and says so. Other agents: `ygg install` prints the command line to enter.
 
 **How the extension reaches users.** Release Firefox accepts only packages signed by Mozilla; Chrome installs from the store, or unpacked in developer mode. Uploading is the user's decision and not part of any command.
 
@@ -888,9 +888,9 @@ Shared part:
 
 Enforced by tests that fail the build:
 
-1. **Imports** (`internal/policy`, plain `go test`): `go list -deps ./cmd/ygg` for linux, darwin and windows must not contain `net/http`, `crypto/tls`, `net/smtp`, `net/rpc`, `net/textproto`, `log/syslog`, `expvar`, `plugin`, or any module outside the list below.
-2. **Use of `net`** (same package, reading the source): only `internal/ipc` may import `net`, and there only `DialUnix`, `ListenUnix`, `UnixAddr`, `UnixConn`, `UnixListener`, `Conn`, `Listener`, `Error` and `ErrClosed` may appear. No `//go:linkname`, no raw `Socket` calls outside `internal/ipc`. `os/exec` only in `internal/run`, `internal/vault`, `internal/client` (starting the daemon) and `internal/install`.
-3. **At run time**, Linux: the end-to-end tests run every `ygg` process under `strace -f -e trace=network` and fail on any `socket(` whose family is not `AF_UNIX`. A Go program using only unix sockets makes no other call **[tried]**. Network namespaces are not used: unprivileged ones are blocked on current Ubuntu **[tried]**.
+1. **Imports** (`internal/policy`, plain `go test`): `go list -deps ./cmd/ygg` for linux, darwin and windows must not contain `net/http`, `crypto/tls`, `net/smtp`, `net/rpc`, `net/textproto`, `log/syslog`, `expvar`, `plugin`, nor any package outside the standard library that is not listed there by its own path. A list of modules would not do: `golang.org/x/crypto/ssh` is in one we use. Nothing but `internal/ipc`, `go-winio` and `x/sys/windows` may import `net`.
+2. **Use of dangerous packages** (same test, reading the source): of `net`, `syscall`, `x/sys/unix`, `x/sys/windows`, `go-winio` and `os/exec` only listed names may be used, so no `Socket`, `LoadLibrary` or `DnsQuery`. Only `internal/ipc` may import `net` and `go-winio`; `os/exec` only `internal/run`, `internal/vault/child`, `internal/client` and `internal/install`. Each call that starts a program or opens a pipe is listed word for word with its file. No `unsafe`, `//go:linkname`, C or assembly, and no text that Windows reads as the address of another computer. This finds mistakes and careless changes; it cannot stop an author who is out to get around it.
+3. **At run time**, Linux: the end-to-end tests run every `ygg` process, from the first command on, under `strace -f -e trace=network` and fail on any `socket(` whose family is not `AF_UNIX`. A Go program using only unix sockets makes no other call **[tried]**. Network namespaces are not used: unprivileged ones are blocked on current Ubuntu **[tried]**.
 4. **Extension source scan**: no `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `WebTransport`, `RTCPeerConnection`, `sendBeacon`, `importScripts`, `eval`, `new Function`, `innerHTML`, dynamic `import(`, `storage.sync`, or address starting with `http` outside the manifests' host permissions. The built manifests are compared with section 9 word for word.
 5. **Extension at run time**: the Chromium test enables CDP `Network` on the service worker and the popup and expects no request except the extension's own files. The content security policy blocks requests from extension pages and the background **[tried in both]**; it does not cover `page.js`, which is why the scan exists.
 

@@ -272,6 +272,9 @@ func providerState(p proto.ProviderState) string {
 	case "not_paired":
 		return "not connected yet. Run: ygg pair"
 	}
+	if p.Name == "config.json" {
+		return "has a mistake, so no password manager is used. Compare it with the example in the README, then run: ygg stop"
+	}
 	return "does not answer as expected. Open it and check that it works by itself."
 }
 

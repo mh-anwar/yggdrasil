@@ -55,6 +55,9 @@ func TestMCPProcess(t *testing.T) {
 			e.Tabs = []proto.Tab{{TabID: 42, Browser: "firefox", Choice: "k3f9-42"}}
 			return e
 		case proto.SecretsRequest:
+			if sh, _ := exec.LookPath("sh"); q.Program != sh+", running code typed on the spot" {
+				t.Errorf("the question would show %q", q.Program)
+			}
 			return values("K")
 		case proto.Cancel:
 			cancelled <- true
@@ -510,6 +513,12 @@ func TestInstallRefusesATemporaryFolder(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".mozilla", "native-messaging-hosts")); err == nil {
 		t.Error("it wrote something")
+	}
+	// Called through a link, the link is what counts.
+	link := filepath.Join(dir, "linked")
+	os.Symlink(ygg, link)
+	if b, _ := exec.Command(link, "install").CombinedOutput(); !strings.Contains(string(b), "("+link+")") {
+		t.Errorf("%s", b)
 	}
 }
 

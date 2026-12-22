@@ -1,78 +1,171 @@
 # Yggdrasil
 
-**Pull requests for real life.** Let an AI agent loose in your real accounts. Nothing it does happens until you merge.
+AI agents such as Claude Code and Codex can sign in to websites and use API keys from your own password manager. They do not get to see the password, the code or the key. You decide for each agent and each site whether it may, may not, or has to ask you first.
 
-Coding agents are safe to leave alone because they work on a branch: you read the diff, then merge or throw it away. Everywhere else, an agent that sends, buys, posts or deletes has done it for good. Yggdrasil gives the rest of your accounts a branch too.
+It has two parts: a program, `ygg`, and an extension for your browser. When an agent wants to sign in on an open tab, the extension fills in the form, sends it, empties the fields, and tells the agent only how it went. It works beside whatever tool the agent uses to control the browser.
 
-## How it is meant to feel
+## Install
 
-1. You ask: "Clear my inbox, cancel the subscriptions I don't use, and book the dentist."
-2. Agents work in your own signed-in Firefox, in the background, one branch per task. They read freely.
-3. Whatever would change something (a send, a purchase, a delete) stops at the edge of your computer, unsent.
-4. You get one page to review: *6 emails to send, 3 subscriptions to cancel, 1 appointment to book*, each showing exactly what would go out. Merge all, merge some, or drop the branch.
+You need KeePassXC (or 1Password or Bitwarden, see [below](#1password-and-bitwarden)), and Firefox 140 or newer, Chrome, Chromium, Edge or Brave.
 
-## The tree
+**1. Get the files.** There is no download yet. To build them yourself you need Go 1.26, Node 22 and `make`:
 
-| | | Status |
+    make packages
+
+This puts one package for each system into `packaging/dist/`, and one extension package for Firefox and one for the other browsers.
+
+**2. Put `ygg` where it can stay.** Unpack the package for your system and move the program to a folder that lasts, for example `~/.local/bin`. The browsers remember the place. On macOS and Windows the system warns about it, because the program is not signed.
+
+**3. Connect browsers and agents.**
+
+    ygg install
+
+It sets up the browsers and agents it finds. You need no administrator rights. `ygg install --dry-run` shows beforehand what it would do. Browsers from Snap or Flatpak are not supported, since they start other programs differently. For an agent other than Claude Code and Codex, `ygg install` prints the command line to enter in its settings.
+
+**4. Add the extension.** Unpack the extension package into a folder that lasts.
+
+- *Chrome, Chromium, Edge, Brave*: open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick the folder.
+- *Firefox*: the normal Firefox keeps only extensions signed by Mozilla, and this one is not signed. Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and pick `manifest.json` in the folder. You have to repeat this each time Firefox starts.
+
+**5. Connect KeePassXC.** In KeePassXC, turn on **Tools > Settings > Browser Integration > Enable browser integration**. Then, with your database unlocked:
+
+    ygg pair
+
+KeePassXC asks for a name for the connection; any name will do.
+
+**6. Let Yggdrasil do the asking.** In KeePassXC, turn on **Tools > Settings > Browser Integration > Advanced > Never ask before accessing credentials**. Without it KeePassXC opens a window of its own for each new entry, and an agent working alone gets stuck there. The setting counts for every program connected to KeePassXC, not only for this one.
+
+`ygg status` shows what works and what is still to do.
+
+## First sign-in
+
+1. In KeePassXC, the entry needs the address of the site in its URL field, for example `https://github.com`.
+2. Open the site's sign-in page in your browser, or let your agent open it.
+3. Tell the agent: *Sign in on the GitHub tab.*
+4. A number appears on the Yggdrasil button in the browser. Click it. You see which agent wants to sign in where, and with which account. Choose **Allow once**, **Always allow**, **Not now** or **Never**.
+
+You have two minutes to answer. No answer counts as no.
+
+If the site wants something only you can do, such as a code from a text message, an approval on your phone, a security key or a captcha, the agent says so and the tab waits. Do that step in the tab, then tell the agent to go on.
+
+## Rules
+
+*Always allow* and *Never* make a rule for that agent and that site. To see, add, change or remove rules, click the Yggdrasil button and open **Rules**.
+
+- A rule says **allow**, **ask** or **never**, for one agent or all, for one site (with everything below it) or all, and for signing in, for keys for commands, or for both.
+- If several rules fit, the strictest wins: never, then ask, then allow.
+- What no rule covers, you are asked about.
+- An agent that works while you are away needs an **allow** rule, since nobody is there to answer.
+
+`ygg rules` prints the rules and checks them for mistakes. It cannot change them, so an agent cannot use it for that. The rules are in a file whose place `ygg rules` shows, and you can also edit that.
+
+## Authenticator codes
+
+If an entry in your password manager also makes the six-digit codes, Yggdrasil fills those in too, on the same page or the next one. The agent does not get the code.
+
+To move a code from your phone:
+
+    ygg add-code github.com --image photo.png
+
+The picture is a screenshot or a photo of the QR code that your phone app shows. Without `--image`, the command asks for the setup key instead.
+
+- *Google Authenticator*: menu > **Transfer accounts** > **Export**. If there are several accounts in the picture, you choose one.
+- *Aegis, Ente Auth, 2FAS*: open the entry and show its QR code or key.
+- *Authy, Microsoft Authenticator*: they do not give codes out. Set up the authenticator again in the site's security settings, and use the new QR code or key.
+
+Bitwarden takes the code directly. KeePassXC does not accept it from another program, so the command shows you the key and where to enter it. 1Password reads the QR code from your screen itself. Keep the code on your phone until a sign-in has worked, then delete the picture.
+
+**Think about whether you want this.** With password and code in one place, whoever opens your password manager has both. For an account where that matters, leave the code on the phone. Or add a **never** rule for *authenticator codes*: the password is filled in, and you type the code.
+
+## API keys for commands
+
+An agent can run a command that needs a key. The command gets the key in a variable, and the key is taken out of what the command prints before the agent sees it. You can do the same in a terminal:
+
+    ygg run GH_TOKEN=github.com -- gh repo list
+    ygg run GH_TOKEN=github.com#api-key -- gh repo list
+    ygg run GH_TOKEN=work@example.com@github.com -- gh repo list
+
+The first form uses the password of the entry for that site, the second an extra field of it, the third picks one of several accounts. In KeePassXC, an extra field is an additional attribute whose name starts with `KPH: `, here `KPH: api-key`.
+
+**A command that has a key can do anything with it**, such as send it away or print it in a scrambled form. So allow this only to agents you trust with the key. The question shows which program would run, and whether it would run code typed on the spot.
+
+## 1Password and Bitwarden
+
+Tell Yggdrasil about them in `config.json`, in the same folder as the rules (`ygg rules` shows it; usually `~/.config/yggdrasil` on Linux, `~/Library/Application Support/Yggdrasil` on macOS, `%LOCALAPPDATA%\Yggdrasil` on Windows). Leave out the lines you do not need:
+
+```json
+{"version": 1, "providers": [
+  {"name": "keepassxc"},
+  {"name": "1password", "command": "/usr/bin/op", "vaults": ["Agents"]},
+  {"name": "bitwarden", "command": "/usr/local/bin/bw"}
+]}
+```
+
+`command` is the full path of the program that 1Password or Bitwarden offers for the command line. Run `ygg stop` after a change to the file.
+
+- **1Password** needs `op` 2.30 or newer and a service account, which you make on 1password.com. A service account cannot open your Personal, Private, Employee or default Shared vault, so keep the agents' logins in another one and name it under `vaults`. Then run `ygg unlock 1password` and paste the token.
+- **Bitwarden**: run `bw login` once, then `ygg unlock bitwarden` and type your master password. Bitwarden gives out authenticator codes only on a paid plan.
+
+What you type is not shown and not stored on disk. You have to unlock again after `ygg stop` and after a restart of the computer.
+
+## History
+
+    ygg history
+
+shows when which agent used which entry on which site, and how it went, including what was refused. It holds no passwords, codes or keys and stays on your computer. `ygg history --clear` deletes it.
+
+## Remove it
+
+    ygg uninstall
+
+takes back what `ygg install` did and keeps your rules and history. `ygg uninstall --purge` deletes those too. Then remove the extension in your browser, the connection in KeePassXC (**Database > Database Settings > Browser Integration**), and the program itself.
+
+## No data leaves your computer
+
+Yggdrasil collects nothing: no usage figures, no error reports, no check for updates, no account. `ygg` never connects to the internet and opens no network port. The extension sends nothing except to `ygg` on the same computer. The programs `op` and `bw`, if you use them, talk to 1Password and Bitwarden as they always do.
+
+You do not have to take our word for it:
+
+- `make policy` checks the source and everything built into `ygg`. It fails if anything that could reach the network is added.
+- On Linux, watch the background process while you use it. Every line with `socket(` has to say `AF_UNIX`, which cannot leave the computer:
+
+      ygg stop
+      strace -f -e trace=network ygg daemon
+
+- `node --test extension/test/` checks the extension's source, and that it makes no request in a running browser. In your own browser, open the extension's developer tools and look at the Network tab.
+
+## What it does not protect against
+
+**It keeps secrets from an agent that uses its tools as intended. It does not stop a program that is out to get them.**
+
+- Any program that runs as you can call itself "claude", change the rules file, or ask your password manager itself. The name of an agent is a label, not a proof.
+- A command that is given a key has that key.
+- The site gets your password, as always, and so do the scripts the site itself loads.
+- What an agent does once it is signed in is up to the agent.
+
+Your password is on the page for a short moment while it is filled in and sent. In that time or after it, other browser tools can see this:
+
+| When | What can be seen | By whom |
 |---|---|---|
-| **Roots** | Your passwords and keys. Agents use them and never see them. | Works on Linux with Firefox and KeePassXC |
-| **Trunk** | Your real, signed-in browser, in a window that never takes your focus. | Works on Linux |
-| **Branches** | An agent's changes, held until you merge. | Mechanism proven in [spike/hold](spike/hold), not connected yet |
-| **Rings** | A record of what every agent read, tried and did. | Basic logs only |
+| On an ordinary form: during one click | the password | scripts that are already in the page: the site's own, or ones that another extension or the agent's browser tool put there before |
+| On a form that a script sends: until the site reacts, at most 5 seconds | the password | the same, and any tool that reads the page at that moment. A screenshot shows dots for a password, but it does show a code |
+| Afterwards | the password inside the recorded request | a browser tool that records network traffic. Nothing can be done about that here |
 
-The spike shows that Firefox can freeze a request that would change something, show its contents, and later send it unchanged or cancel it, while the page just sees a slow reply.
+If an agent's browser tool records traffic or puts scripts into pages, use a **never** rule for that agent on sites that matter.
 
-## What is hard
+Forms inside a frame of another site are not filled, nor are forms that would send the password to another site. Pages without https are not either, except on your own computer. "Signed in" means that no sign-in form is left; the agent is told to look at the page. Requests for a code by text message or email are recognised in English, German, French and Spanish.
 
-- **Telling reads from changes.** Many sites also read with POST. GraphQL is handled; unknown requests are held, so new sites will need rules.
-- **Steps that depend on each other.** Step two often needs the real answer to step one. A branch then stops there and waits for a merge.
-- **Holding for long.** A site may give up waiting or sign out. The change then has to be made again and compared with what was approved.
-- **What the browser add-on cannot hold.** WebSocket messages, and a change made by an ordinary page load (GET), pass through today.
-- **A merge is final.** Yggdrasil stops things before they happen. It cannot unsend an email.
+## What has been tried
 
-## Next
+Tried with the real programs: Linux, Firefox, Chromium and KeePassXC, together, on a screen of their own; Codex and Claude Code only for adding and removing the entry in their settings.
 
-1. Connect holding to the agents' tabs, with the review page.
-2. Readable summaries for the most used sites; the raw request for the rest.
-3. Several branches at once, each with its own review.
-4. More vaults (1Password, Bitwarden) and browsers, macOS and Windows.
+**Never tried on a real system:** macOS, Windows, Chrome, Edge, Brave, 1Password and Bitwarden. For these there are only tests with stand-ins that follow the makers' documentation.
 
----
+## More
 
-# What works today: agent-keys
+- [How it is built](docs/ARCHITECTURE.md), with the threat model
+- [What it has to do](REQUIREMENTS.md)
+- [The prototype](docs/PROTOTYPE.md) it grew out of
+- `make check` runs the tests, `make e2e` the ones with real browsers and KeePassXC
 
-AI agents use your real, signed-in Firefox in the background, and log in with KeePassXC without ever seeing a password.
-
-    agent ── my_firefox (Vulpine's MCP server) ──┐
-                                                 ├─ src/host.js ── Vulpine add-on in your Firefox
-    agent ── keepass (src/mcp.js) ───────────────┘       └─ KeePassXC, over its browser protocol
-
-Nothing is forked. [Vulpine](https://github.com/msevaroli/vulpine) is a pinned git submodule and KeePassXC is the stock package. The add-on is the one Mozilla signed, checked file by file against that submodule.
-
-## Commands
-
-    agent-keys setup             register everything, then the two approvals (add-on, pairing)
-    agent-keys status            is Firefox connected, is KeePassXC unlocked and paired
-    agent-keys update            show what changed in Vulpine; --apply moves to it if all tests pass
-    agent-keys run GH_TOKEN=github.com#api-key -- gh repo list
-
-## KeePassXC notes
-
-- Logins match by URL, by KeePassXC's own rules. One-time codes work if the entry has TOTP set up.
-- API keys: the password field, or an additional attribute named `KPH: api-key` (KeePassXC only shares names that start with `KPH: `).
-- Lookup by title needs Settings > Browser Integration > Advanced > "Allow limited access to all entries...".
-- An entry needs a URL. KeePassXC 2.8.0 crashes when one without is fetched by name (keepassxreboot/keepassxc#13865), so those are refused.
-
-## What it protects against, and what not
-
-Filled passwords, and their usual encodings, are removed from everything that goes back to an agent, so they stay out of its history. This stops accidents, not a hostile program: agents run as you, and one that set out to could read `~/.local/state/agent-keys/association.json` and ask KeePassXC directly, or scramble a value before printing it. A page's "show password" button would show up in a screenshot. Login forms inside another site's frame are not filled.
-
-Logs: `~/.local/state/agent-keys/audit.jsonl` (which login or key was used, where) and `activity.jsonl` (browser commands). Neither holds secrets.
-
-Under i3 the agents' window sits in the scratchpad.
-
-## Tests
-
-    npm test             unit
-    node test/e2e.js     real Firefox, KeePassXC and i3, off-screen, with a throwaway profile and database
-    python3 spike/hold/test.py   freezing, merging and dropping real requests, headless
+License: [MIT](LICENSE)

@@ -603,7 +603,7 @@ func TestRealCodex(t *testing.T) {
 	os.MkdirAll(home, 0o700)
 	t.Setenv("HOME", c.Home)
 	t.Setenv("CODEX_HOME", home)
-	c.env["CODEX_HOME"] = home
+	c.env["CODEX_HOME"], c.env["XDG_CONFIG_HOME"] = home, "/some where/conf"
 	c.LookPath, c.Command = exec.LookPath, command
 	config := filepath.Join(home, "config.toml")
 	const user = "model = \"x\"\n\n[mcp_servers.other]\ncommand = \"y\"\n"
@@ -616,11 +616,12 @@ func TestRealCodex(t *testing.T) {
 		Transport struct {
 			Command string
 			Args    []string
+			Env     map[string]string
 		}
 		Timeout float64 `json:"tool_timeout_sec"`
 	}
 	json.Unmarshal(out, &got)
-	if err != nil || got.Timeout != 300 || got.Transport.Command != c.Program || !slices.Equal(got.Transport.Args, []string{"mcp", "--agent", "codex"}) {
+	if err != nil || got.Timeout != 300 || got.Transport.Env["XDG_CONFIG_HOME"] != "/some where/conf" || got.Transport.Command != c.Program || !slices.Equal(got.Transport.Args, []string{"mcp", "--agent", "codex"}) {
 		t.Fatalf("%v %s", err, out)
 	}
 	if err := c.Uninstall(context.Background(), false); err != nil {
