@@ -128,9 +128,14 @@ if (verb === 'add') {
     return { rpc, signIn: args => call('sign_in', args), command: args => call('run_with_secrets', args) };
   }
 
-  /** ygg on a terminal of its own, with somebody who reads and types. */
-  terminal(args) {
-    const p = spawn('python3', ['-c', 'import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))', this.ygg, ...args], { env: this.env, cwd: this.home, stdio: 'pipe', detached: true });
+  /**
+   * ygg on a terminal of its own, with somebody who reads and types. ygg takes answers only from a terminal window, so
+   * the program that makes the terminal is a copy of python with the name of one; with plain, it keeps its own name.
+   */
+  terminal(args, { plain } = {}) {
+    const xterm = `${this.T}/window/xterm`;
+    if (!fs.existsSync(xterm)) { fs.mkdirSync(path.dirname(xterm)); fs.copyFileSync(fs.realpathSync('/usr/bin/python3'), xterm); fs.chmodSync(xterm, 0o755); }
+    const p = spawn(plain ? 'python3' : xterm, ['-c', 'import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))', this.ygg, ...args], { env: { ...this.env, PYTHONHOME: '/usr' }, cwd: this.home, stdio: 'pipe', detached: true });
     this.procs.push(p);
     const t = { text: '', at: 0, ended: new Promise(ok => p.on('exit', ok)) };
     for (const s of [p.stdout, p.stderr]) s.setEncoding('utf8').on('data', d => { t.text += d; this.said += d; });

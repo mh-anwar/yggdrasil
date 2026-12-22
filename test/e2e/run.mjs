@@ -181,6 +181,13 @@ esac
   check('through a debugger the extension can neither answer nor make a rule', forged.some(m => m.type === 'welcome' && m.may_answer === false && m.reason === 'remote_controlled') && forged.find(m => m.type === 'approvals')?.items.length === 2
     && forged.filter(m => m.type === 'error' && m.code === 'remote_controlled').length === 3 && firefox.posts(asked).length === 0 && String(read(config)) === rulesBefore, forged);
 
+  // --- nor can an agent in a terminal that it has made
+  const forgedTerminal = rig.terminal(['approve'], { plain: true });
+  await forgedTerminal.sees('(1-4)');
+  forgedTerminal.types('1\n');
+  await forgedTerminal.sees('in an ordinary terminal window');
+  check('a terminal made by a program is refused', await forgedTerminal.ended === 1 && firefox.posts(asked).length === 0, forgedTerminal.text);
+
   // --- so the user answers in a terminal
   const terminal = rig.terminal(['approve']);
   await terminal.sees('codex wants to sign in to localhost');
@@ -196,6 +203,29 @@ esac
   r = await spot;
   check('and the shell gets nothing when refused', r.code === 'refused_by_user', r);
   check('ygg approve ends when nothing is left', await terminal.ended === 0, terminal.text);
+
+  // --- started too early, it waits; and no browser here can show a question, so the desktop does, with a button
+  const early = rig.terminal(['approve']);
+  await early.sees('This waits for the next one');
+  const lateUrl = `${chromium.http}/${chromium.mount(PAGES)}/login`;
+  await chromium.open(lateUrl);
+  const third = codex.signIn({ url: lateUrl });
+  await early.sees('codex wants to sign in to localhost');
+  await early.sees('(1-4)');
+  early.types('3\n');
+  r = await third;
+  check('ygg approve waits for the question', r.code === 'refused_by_user' && await early.ended === 0, [r, early.text]);
+  const fourth = codex.signIn({ url: lateUrl });
+  let place = 0; // the extensions of the two browsers show notifications as well, without a button
+  const win = (await until('the terminal window it opens', async () => {
+    try { rig.sh('dunstctl', 'action', String(place++ % 6)); } catch { /* none there */ }
+    await sleep(700);
+    return rig.sh('xdotool', 'search', '--onlyvisible', '--class', 'xterm');
+  })).split('\n')[0];
+  await sleep(1500);
+  rig.sh('xdotool', 'windowfocus', '--sync', win); rig.sh('xdotool', 'type', '3'); rig.sh('xdotool', 'key', 'Return');
+  r = await fourth;
+  check('the button of the notification opens a terminal window, where the answer counts', r.code === 'refused_by_user', r);
 
   // --- and in the popup of a browser that nobody controls, with the mouse and the keyboard
   rig.i3('workspace 6');

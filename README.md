@@ -33,7 +33,7 @@ It sets up the browsers and agents it finds. You need no administrator rights. `
 
 KeePassXC asks for a name for the connection; any name will do.
 
-**6. Let Yggdrasil do the asking.** In KeePassXC, turn on **Tools > Settings > Browser Integration > Advanced > Never ask before accessing credentials**. Without it KeePassXC opens a window of its own for each new entry, and an agent working alone gets stuck there. The setting counts for every program connected to KeePassXC, not only for this one.
+**6. Let Yggdrasil do the asking.** In KeePassXC, turn on **Tools > Settings > Browser Integration > Advanced > Never ask before accessing credentials**. Without it KeePassXC opens a window of its own for each new entry, and an agent working alone gets stuck there. The setting counts for every program connected to KeePassXC, not only for this one: with it on, each of them gets the entry of any site it asks for without a window. Turn it on if you trust them all, and look at the list under **Database > Database Settings > Browser Integration** first. If you leave it off, you answer KeePassXC once for each entry; choose *Remember* there, or it asks again.
 
 `ygg status` shows what works and what is still to do.
 
@@ -44,9 +44,11 @@ KeePassXC asks for a name for the connection; any name will do.
 3. Tell the agent: *Sign in on the GitHub tab.*
 4. A number appears on the Yggdrasil button in the browser. Click it. You see which agent wants to sign in where, and with which account. Choose **Allow once**, **Always allow**, **Not now** or **Never**.
 
-You have two minutes to answer. No answer counts as no. You can also answer in a terminal:
+You have two minutes to answer. No answer counts as no. You can also answer in a terminal window:
 
     ygg approve
+
+It waits for the next question if none is open yet, so you can start it first. On Linux, a notification appears on your desktop when no browser can show the question, and its **Answer** button opens such a window. Answers count only from an ordinary terminal window or over ssh, not from tmux, screen or the terminal of an editor, since an agent could type there. (On macOS and Windows this is not checked.)
 
 **Some browsers cannot answer.** Many browser tools for agents start a browser that they control completely. They could click *Allow* for you, so Yggdrasil takes no answers and no changes of rules from such a browser; signing in works there as usual. Answer in your own browser or with `ygg approve`. `ygg status` shows which browsers cannot answer.
 
@@ -83,6 +85,32 @@ The picture is a screenshot or a photo of the QR code that your phone app shows.
 Bitwarden takes the code directly. KeePassXC does not accept it from another program, so the command shows you the key and where to enter it. 1Password reads the QR code from your screen itself. Keep the code on your phone until a sign-in has worked, then delete the picture.
 
 **Think about whether you want this.** With password and code in one place, whoever opens your password manager has both. For an account where that matters, leave the code on the phone. Or add a **never** rule for *authenticator codes*: the password is filled in, and you type the code.
+
+## Fewer questions: the automatic check
+
+You can let a small model of Anthropic, Claude Haiku, decide about ordinary sign-ins. It is off until you turn it on. In a terminal window:
+
+    ygg auto on
+
+**This sends data to Anthropic**, which nothing else in Yggdrasil does: the name of the agent, the name of the site, what kind of browser it is in, and how often and how long ago you said yes before. Never a password, a code, a key or an account name. It goes through the Claude Code program on your computer and counts towards your Claude subscription; it needs no API key. One check takes about two seconds.
+
+The model can only say "yes, this once" or "ask the user". You are still asked
+
+- the first time an agent wants anything, and the first time it comes through another program such as agentsurf,
+- for banks, payments, crypto, authorities and password managers, every time,
+- for email, accounts such as Google or Microsoft, health, and servers and source code, until you have said yes there once in the last 90 days,
+- if a rule of yours says *ask*, if your last answer there was no, or if several accounts fit,
+- if the site did not accept the last sign-in, and after 10 automatic yeses in an hour, or 3 on sites that are new,
+- for every command that wants an API key (*Always allow* is there for those),
+- and whenever the model is unsure, slow, offline or out of usage.
+
+A rule that says **never** always wins, and one that says **allow** needs no check. `ygg history` shows each automatic yes with the model's reason.
+
+It stays on until `ygg auto off`, `ygg stop` or a restart of the computer. That is on purpose: no file says that it is on, so no program can turn it on by writing one.
+
+**What it can catch:** imitations of well-known sites, sensitive sites, a site that makes no sense, an agent that signs in all over the place.
+
+**What it cannot catch:** it does not know what you asked the agent to do, and nothing on the computer could tell it reliably. An agent that a web page has talked into signing in to your forum account looks just like one that you sent there. The name of the agent is a label. And the model can be wrong about a site it does not know. For a site where one wrong sign-in would hurt, make a rule that says *ask* or *never*.
 
 ## API keys for commands
 
@@ -143,7 +171,9 @@ takes back what `ygg install` did and keeps your rules and history. `ygg uninsta
 
 ## No data leaves your computer
 
-Yggdrasil collects nothing: no usage figures, no error reports, no check for updates, no account. `ygg` never connects to the internet and opens no network port. The extension sends nothing except to `ygg` on the same computer. The programs `op` and `bw`, if you use them, talk to 1Password and Bitwarden as they always do.
+There is one exception, which is off until you turn it on: the [automatic check](#fewer-questions-the-automatic-check).
+
+Yggdrasil collects nothing: no usage figures, no error reports, no check for updates, no account. `ygg` itself never connects to the internet and opens no network port. The extension sends nothing except to `ygg` on the same computer. The programs `op` and `bw`, if you use them, talk to 1Password and Bitwarden as they always do, and with the automatic check on, `claude` talks to Anthropic.
 
 You do not have to take our word for it:
 
@@ -153,6 +183,8 @@ You do not have to take our word for it:
       ygg stop
       strace -f -e trace=network ygg daemon
 
+  With the automatic check on, the lines of the `claude` process are the exception.
+
 - `node --test extension/test/` checks the extension's source, and that it makes no request in a running browser. In your own browser, open the extension's developer tools and look at the Network tab.
 
 ## What it does not protect against
@@ -161,7 +193,7 @@ You do not have to take our word for it:
 
 - Any program that runs as you can call itself "claude", change the rules file, or ask your password manager itself. The name of an agent is a label, not a proof.
 - It can also pretend to be your browser. Then `ygg` hands it the password and the current code of any site where a rule says **allow**. That is as easy as asking your password manager, which also answers it.
-- **An agent might answer its own question.** One whose tool started the browser cannot: see [above](#first-sign-in). But Yggdrasil does not notice when remote debugging is switched on in a browser that is already running, or when a tool moves your mouse and types for you. And an agent that may run any command can write the rules file or run `ygg approve` itself. Give an agent that much only if you trust it that much.
+- **An agent might answer its own question.** One whose tool started the browser cannot: see [above](#first-sign-in). But Yggdrasil does not notice when remote debugging is switched on in a browser that is already running, or when a tool moves your mouse and types for you. And an agent that may run any command can write the rules file. It cannot simply run `ygg approve` or `ygg auto on`: on Linux those look at which program they were started from. One that is out to get around that can. Give an agent that much only if you trust it that much.
 - A command that is given a key has that key. On Linux, other programs of yours can read it from the command while it runs.
 - On Linux other programs cannot look into the memory of `ygg` itself. That closes the easiest way only; the ones above remain. On Windows not even that is so.
 - The site gets your password, as always, and so do the scripts the site itself loads.
@@ -180,6 +212,8 @@ If an agent's browser tool records traffic or puts scripts into pages, use a **n
 Forms inside a frame of another site are not filled, nor are forms that would send the password to another site. Pages without https are not either, except on your own computer. "Signed in" means that no sign-in form is left; the agent is told to look at the page. Requests for a code by text message or email are recognised in English, German, French and Spanish.
 
 ## What has been tried
+
+The automatic check was tried with the real Claude Haiku on about twenty sites, among them imitations and names written like instructions, and otherwise with a stand-in.
 
 Tried with the real programs: Linux, Firefox, Chromium and KeePassXC, together, on a screen of their own; Codex and Claude Code only for adding and removing the entry in their settings.
 

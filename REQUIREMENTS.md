@@ -13,10 +13,11 @@ Yggdrasil lets AI agents sign in to websites and use API keys from the user's ow
 7. **API keys for commands:** run a command with secrets in its environment and clean its output.
 8. **Any password manager** through one small provider interface. KeePassXC first, over its browser protocol, no modification of it. Then 1Password (`op`) and Bitwarden (`bw`).
 9. **Firefox and Chromium browsers** (Chrome, Edge, Brave) from one extension codebase; Linux, macOS, Windows from one program.
-10. **No data collection at all.** No telemetry, analytics, crash reports, update pings, remote config, remote fonts or accounts. The program opens no internet connection of its own and no listening network port. The extension makes no network request. A test enforces this, not a promise. Extension manifests declare that no data is collected.
+10. **No data collection at all.** No telemetry, analytics, crash reports, update pings, remote config, remote fonts or accounts. The program opens no internet connection of its own and no listening network port. The extension makes no network request. A test enforces this, not a promise. Extension manifests declare that no data is collected. One exception, off until the user turns it on and told to them there: the automatic check (14) has the user's own Claude Code send the names of agent and site to Anthropic.
 11. **Never take the user's focus.** No window, tab switch or dialog, except an `ask` the user configured.
 12. **Few dependencies,** each one justified and pinned.
 13. **Authenticator codes are first class.** Codes set up in the password manager are filled as part of the sign-in, on the same page or a later step, in one field or split boxes, and never sent when about to expire. The agent never gets the code or its seed. A user whose codes live in a phone app needs a simple way to move a site's code into their password manager. Codes sent by text or email, push approvals and hardware keys end in `needs_user`, clearly named, without losing the half-finished sign-in.
+14. **Automatic check, optional.** Where the user has no rule, a small model may allow one ordinary sign-in without a question. Only the user can turn it on. It sees no secret and no text of an agent or a page except the host name, it can never make a rule, and every doubt or failure means that the user is asked. Every such yes is in the history, with its reason.
 
 ## Known facts
 

@@ -110,7 +110,7 @@ host      {"type":"error","code":"daemon_unavailable","message":"Yggdrasil could
 | Role | Used by | May send |
 |---|---|---|
 | `agent` | `ygg mcp`, `ygg run` | `sign_in`, `secrets`, `cancel` |
-| `user` | other `ygg` commands | `status`, `pair`, `unlock`, `add_code`, `questions`, `answer`, `stop`, `cancel` |
+| `user` | other `ygg` commands | `status`, `pair`, `unlock`, `add_code`, `questions`, `answer`, `auto`, `stop`, `cancel` |
 | `browser` | native host | `tabs`, `form`, `done`, `answer`, `get_rules`, `put_rule`, `delete_rule`, `pong` |
 | `surface` | a program with pages of its own, such as agentsurf | `sign_in`, `cancel`, `tabs`, `form`, `done`, `pong` |
 
@@ -178,6 +178,8 @@ user      {"type":"unlock","id":"5","provider":"bitwarden","secret":"test-master
 daemon    {"type":"result","id":"5","result":{}}
 user      {"type":"add_code","id":"6","url":"https://github.com","account":"mo@example.com","otpauth":"otpauth://totp/GitHub:mo?secret=JBSWY3DPEHPK3PXP&issuer=GitHub"}
 daemon    {"type":"error","id":"6","code":"manual_step","message":"This password manager cannot take the code from another program. Follow the steps shown.","vault":"keepassxc","name":"GitHub"}
+user      {"type":"auto","id":"10","on":true,"command":"/home/mo/.local/bin/claude"}
+user      {"type":"auto","id":"11","on":false}
 user      {"type":"stop","id":"7"}
 user      {"type":"questions","id":"8"}
 daemon    {"type":"result","id":"8","result":{"items":[{"id":"a1","agent":"claude","use":"sign_in","site":"github.com","accounts":[{"id":"keepassxc:5f1c0000000000000000000000000001","account":"mo@example.com","name":"GitHub"}],"expires_at":1767225720000,"always":true}]}}
@@ -185,7 +187,7 @@ user      {"type":"answer","id":"a1","decision":"allow_once","account_id":"keepa
 daemon    {"type":"result","id":"a1","result":{"rule_error":"internal"}}
 ```
 
-`questions` gives the same items as `approvals`. The `answer` of a user has the id of the question, and gets a `result`, with `rule_error` if its rule could not be saved, or `question_closed`. Provider `state` is `ready`, `locked`, `not_running`, `not_paired` or `error`. `status` never unlocks anything or opens a dialog.
+`auto` turns the automatic check on or off (section 6.1), with `{}` as its result; `status` has `"auto":true` while it is on. `questions` gives the same items as `approvals`; `note` in one of them is why the check left it to the user. The `answer` of a user has the id of the question, and gets a `result`, with `rule_error` if its rule could not be saved, or `question_closed`. Provider `state` is `ready`, `locked`, `not_running`, `not_paired` or `error`. `status` never unlocks anything or opens a dialog.
 
 ### 2.3 Daemon and extension
 
@@ -529,10 +531,12 @@ One closed list. Texts are fixed; text from a password manager, a page or the sy
 | `ambiguous_account` | more than one entry, rule is allow; carries accounts | Several accounts fit. Call again with one of these account names or ids. |
 | `denied_by_rule` | a never rule | The user's rules do not allow this. Do not try again. |
 | `refused_by_user` | answer refuse or never | The user refused. |
-| `no_answer` | 120 s passed, or too many questions are open | The user did not answer in time, so this counts as a refusal. |
+| `no_answer` | 120 s passed, or too many questions are open | The user did not answer in time, so this counts as a refusal. They can answer in a terminal: ygg approve, which also waits for the next question. Tell them, and try again when they are there. |
 | `remote_controlled` | answer, put_rule or delete_rule from a browser that runs under remote control, or cannot be identified | This browser is under remote control, or Yggdrasil cannot tell. So it cannot answer questions or change rules. The user can run in a terminal: ygg approve |
 | `terminal_only` | the same with "answers": "terminal" in config.json | The settings allow answers and new rules only in a terminal. The user can run there: ygg approve |
 | `question_closed` | answer of a user to a question that is not open, or for an account it does not offer | This question is not open any more, or it does not offer that account. |
+| `not_by_hand` | answer, or auto with on, from a ygg that was not started by hand in a terminal window | Only the user can do this, in a terminal window on their own screen. Ask them to do it. |
+| `no_judge` | auto with on, and claude is missing, not signed in with a subscription, or gives no usable answer | Claude Code could not be used for the automatic check, so it stays off. |
 | `rules_invalid` | rules.json does not parse or validate | The rules file has a mistake, so everything is refused until the user fixes it. |
 | `vault_not_running` | no KeePassXC socket; op or bw not found | The password manager is not running, or its browser integration is off. |
 | `vault_not_paired` | no association, or KeePassXC does not know it | The user has to connect Yggdrasil to the password manager once: ygg pair. |
@@ -563,7 +567,7 @@ Host permissions are enough to [read the address of a tab](https://developer.chr
 2. An unfinished sign-in in that tab, by the same agent, on the same registrable domain, for the same account if one is named, younger than 15 min: use its account, and go to 6 if the rule for the host is `allow`, or is `ask` and the user has already allowed this very host for it. Otherwise go on with 3. The 15 min are counted from the first pause and are not extended by going on. The record stays until a sign-in in the tab ends or pauses, so neither another agent's call nor a locked vault loses it.
 3. The rule for `sign_in`. `never` ends here, before the vault is touched.
 4. `Find` in all providers. No entry: `no_entry`, or the lock error if a provider was locked. `account` narrows. If the rule is `allow` and several remain: `ambiguous_account`.
-5. If the rule is `ask`: a question that lists the accounts, so the user picks one and the agent learns no account names first.
+5. If the rule is `ask`: first the automatic check, if it is on (section 6.1). Unless that says yes, a question that lists the accounts, so the user picks one and the agent learns no account names first.
 6. `start`. On each `form`: check again that the origin is allowed as in 1; that its registrable domain is that of step 1; the rule for its host, as below; that the chosen entry is still found for it; that `action_origin` is https (or localhost) with the same registrable domain, else `cross_site_form`. A later step on another domain ends as `needs_user`/`other_site`.
 7. Write the `started` line of the history. Fetch only what `needs` lists, at that moment. Check the rule once more, since the vault and the wait for a code take time, and send `fill`. The password is sent once per sign-in, unless the extension says in `filled` that the last one never got into the page. If it is needed again after a pause and the rule is `ask`, the user is asked again.
 
@@ -835,11 +839,43 @@ QR reading uses `gozxing`. It read codes of 80 to 900 characters, skewed by 3 %;
 - The page shows agent, site, account and, for commands, the program's path, whether it runs what the agent gives it, whether other programs can replace it, and: "This program can read the key. Allow only if you trust the agent with it."
 - *Always allow* and *Never* write a rule for this agent, the exact host and this use; *Always allow* for a command also names the program, *Never* covers all programs.
 - A question for a command stays open for its 120 s whether a browser is connected or not. Unattended runs need `allow`.
-- **`ygg approve`** shows the open questions one after the other at a terminal, with the same words as the popup, and takes the same four answers. It refuses without a terminal, and what was typed before a question showed does not count.
+- **`ygg approve`** shows the open questions one after the other at a terminal, with the same words as the popup, and takes the same four answers. It refuses without a terminal, and what was typed before a question showed does not count. If none is open it waits up to ten minutes for one.
+- **An answer at a terminal counts only from a terminal window.** Many agents can give a command a terminal of its own and type into it. So the daemon goes up from the `ygg` at the other end of the socket: only shells may stand between it and a terminal emulator, a text console or `sshd`, and no known agent above. Otherwise it answers `not_by_hand`. tmux, screen and the terminals of editors are refused, since agents use them too. Linux only **[tried]**; elsewhere the test for a terminal in `ygg` itself has to do. Remote control of a terminal emulator, a tool that types, or a program with the name of a terminal still gets through.
+- **A notification of the desktop** is shown by the daemon if no connected browser may answer: `notify-send`, on Linux **[tried]**. Its button opens the user's terminal with `ygg approve`. It holds the names of agent, surface and host, no more, and goes when the question does.
+- If the surface that asked gives up before the user has answered, that is `no_answer` in the history, with the seconds the question was open, and not `browser_gone`.
 - **A browser under remote control may not answer.** Somebody who can run scripts in the extension's own pages, through the DevTools protocol, Marionette or WebDriver, speaks on our connection as the extension itself; an agent with such a browser tool could approve its own requests, and the extension cannot tell. So the daemon looks from outside: from the process at the other end of the socket it goes up through the parents to the browser, and reads the arguments that one was started with. `--remote-debugging-...`, `--enable-automation`, `--headless`, `--marionette`, `--start-debugger-server` and their like, or `MOZ_MARIONETTE` and `MOZ_HEADLESS` in the environment on Linux, take away its right to answer and to change rules. So does a browser that cannot be found or read, or that is not one of those known by name; its user still has `ygg approve`. Signing in works in all of them.
-- **What this does not see:** remote debugging that is switched on inside a running browser (`chrome://inspect`, Firefox's `devtools.debugger.remote-enabled`), another extension that has been given power over all pages by flags or policies, and a tool that moves the mouse and types on the user's screen. Nor does it stop a program that wants to get around it: with a shell, an agent can write `rules.json`, call `ygg approve` in a pseudo terminal, or start `ygg` from a program it has named `firefox`.
+- **What this does not see:** remote debugging that is switched on inside a running browser (`chrome://inspect`, Firefox's `devtools.debugger.remote-enabled`), another extension that has been given power over all pages by flags or policies, and a tool that moves the mouse and types on the user's screen. Nor does it stop a program that wants to get around it: with a shell, an agent can write `rules.json`, start `ygg approve` from a program it has named `xterm`, or start `ygg` from a program it has named `firefox`.
 - How the browser is read: Linux `/proc` **[tried]** (Chromium rewrites its own command line there to one text without separators), macOS `sysctl` **[untried]**, Windows `NtQueryInformationProcess` **[untried]**. Where that fails, `ygg approve` is the way.
 - At most 5 open questions for one agent and 20 in all; more are refused.
+
+### 6.1 The automatic check
+
+Off by default. `ygg auto on` turns it on: it says what is sent and to whom, wants the word yes, and then the daemon tries it once with a made-up site. It is held in the daemon's memory only, and the daemon then does not end by itself; `ygg auto off`, `ygg stop` and a restart end it. **There is no file for it**, so nothing can be written that would turn it on, and other programs cannot write into the daemon. `on` is accepted only from a terminal window as above, and not over ssh; `off` from any `ygg`. Turning it on or off is in the history.
+
+It is asked only about a sign-in for which no rule was found and `default` is `ask`. In this order, each of these goes to the user without asking the model:
+
+1. an `ask` rule that fits (a `never` has ended it before);
+2. not exactly one entry fits;
+3. a host that is no plain name: this computer, an address of digits, `xn--`, fewer than 2 or more than 5 parts, a part of more than 24 characters or with more than two dashes, more than 60 characters in all;
+4. the user has not said yes to this agent, coming the same way (through the same surface, or in a browser), within 90 days. So the model never sees a name of an agent or surface that the user has not approved;
+5. the user's last answer for this agent and host was no, or the site refused the last sign-in;
+6. 10 automatic yeses in the last hour, or 3 for hosts and accounts new to this agent.
+
+"Said yes" means `"answer":"yes"` in the history, which only an answer of the user writes. A yes of the model has `"decision":"model"` and never counts as one.
+
+**What the model gets:** agent, surface, host, registrable domain, one of three fixed texts for the kind of browser, and four numbers from the history. No account, no entry name, no address beyond the host, no title or text of the page, no reason given by the agent; there is no field for one. The only text a stranger can choose is the host name, within the limits of 3.
+
+**Why not what the user asked for:** it cannot be known. The agent's own account of it is what an injected instruction would change first, and the logs of agents are files that they write themselves and that hold web pages as well. So the check judges the site and the past, not the purpose, and the README says so.
+
+**What it answers:** `kind`, `decision`, `reason`. The daemon holds it to the kind: for `money`, `government`, `security` and `unknown` a yes does not count; for `email`, `identity`, `health` and `infrastructure` only if the user has said yes for this agent, host and account before; `ordinary` counts. An answer in any other form, an error, or more than 15 s are no answer. After the answer the rules and the switch are read again.
+
+**What a yes is worth:** this sign-in, on this host. It is continued after a pause like one the user has allowed, as long as the check is on and no `ask` rule fits. A form on another host of the site, or a password that has to be sent again, asks the user. It never writes a rule.
+
+**The call** **[tried, Claude Code 2.1.356]**: `claude --print --model claude-haiku-5-5` with `--safe-mode`, `--setting-sources ""`, `--strict-mcp-config`, `--tools ""`, `--disable-slash-commands`, `--no-session-persistence`, `--no-chrome`, `--permission-prompts none`, a system prompt of our own and `--json-schema`; the facts go in on standard input. The start message of the program then lists no MCP server and no tool but the one that takes the answer, so the call cannot reach Yggdrasil. It gets the few variables of section 4, so no `ANTHROPIC_API_KEY` or other address, and a `PATH` of its own. `claude auth status` has to name a subscription. About 1,100 tokens and 2 s for each.
+
+**Not covered:** keys for commands, which are always asked about. The daemon does not see the arguments, so there is nothing to judge, and a program that may have a key for good has *Always allow*.
+
+**What it does not stop:** a wrong yes for an ordinary site that an injected instruction sent the agent to; a wrong judgement of an unknown site; another program that calls itself by the name of an approved agent; and whoever can write `history.jsonl` or `rules.json`, who does not need it.
 
 **Changing rules.** In the popup's list of rules, or in the file by hand. `ygg rules` only prints and checks, so there is no command to change them that an agent could stumble on. To take back an *Always allow* without a browser, the user edits the file. The agent's tools have no such call, and the `agent` role cannot send one. An agent with a shell could still edit the file or pose as a browser; every change made through the daemon, and every change of the file it notices, goes into the history as `use: "rules"`.
 
@@ -856,9 +892,12 @@ QR reading uses `gozxing`. It read codes of 80 to 900 characters, skewed by 3 %;
 {"v":1,"time":"2026-01-01T00:04:00.000Z","use":"add_code","site":"github.com","vault":"bitwarden","entry":"GitHub","outcome":"stored"}
 {"v":1,"time":"2026-01-01T00:05:00.000Z","use":"rules","outcome":"changed","via":"browser","removed":true,"rule":{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}}
 {"v":1,"time":"2026-01-01T00:06:00.000Z","use":"unlock","vault":"bitwarden","outcome":"unlocked"}
+{"v":1,"time":"2026-01-01T00:07:00.000Z","agent":"claude","use":"sign_in","site":"forum.example.com","browser":"agentsurf","vault":"keepassxc","entry":"Forum","account":"mo","decision":"model","check":"Claude: a forum, easy to undo","outcome":"signed_in"}
+{"v":1,"time":"2026-01-01T00:08:00.000Z","agent":"claude","use":"sign_in","site":"github.com","browser":"agentsurf","decision":"asked","waited":90,"outcome":"no_answer"}
+{"v":1,"time":"2026-01-01T00:09:00.000Z","use":"auto","outcome":"on","via":"terminal"}
 ```
 
-`decision` is `rule` or `asked`. `outcome` is a result status with `reason` where there is one, an error code, or `started`, `released` for a command, `changed` (with `removed` for a deleted rule), `stored`, `paired`, `unlocked`. For commands `program`, `inline` and the variable names are kept, not the arguments. A refusal is recorded too.
+`decision` is `rule`, `asked` or `model` (the automatic check said yes). With `asked`, `answer` is the user's `yes` or `no`; if none came, `waited` is how many seconds the question was open. `check` is what the automatic check said. `outcome` is a result status with `reason` where there is one, an error code, or `started`, `released` for a command, `changed` (with `removed` for a deleted rule), `stored`, `paired`, `unlocked`. For commands `program`, `inline` and the variable names are kept, not the arguments. A refusal is recorded too.
 
 At 5 MB the file becomes `history.old.jsonl`, replacing the previous one, so about 25,000 uses are kept and nothing grows without end. `ygg history` prints, `ygg history --clear` deletes both.
 
@@ -938,10 +977,12 @@ Shared part:
 
 ## 10. No data, no network (R10)
 
+With one exception that the user turns on: the automatic check starts the user's `claude`, which talks to Anthropic (section 6.1), as `op` and `bw` talk to their makers. Our own program opens no connection for it either.
+
 Enforced by tests that fail the build:
 
 1. **Imports** (`internal/policy`, plain `go test`): `go list -deps ./cmd/ygg` for linux, darwin and windows must not contain `net/http`, `crypto/tls`, `net/smtp`, `net/rpc`, `net/textproto`, `log/syslog`, `expvar`, `plugin`, nor any package outside the standard library that is not listed there by its own path. A list of modules would not do: `golang.org/x/crypto/ssh` is in one we use. Nothing but `internal/ipc`, `go-winio` and `x/sys/windows` may import `net`.
-2. **Use of dangerous packages** (same test, reading the source): of `net`, `syscall`, `x/sys/unix`, `x/sys/windows`, `go-winio` and `os/exec` only listed names may be used, so no `Socket`, `LoadLibrary` or `DnsQuery`. Only `internal/ipc` may import `net` and `go-winio`; `os/exec` only `internal/run`, `internal/vault/child`, `internal/client` and `internal/install`. Each call that starts a program or opens a pipe is listed word for word with its file. `unsafe` only in the one file that reads a command line on Windows (`internal/remote`). No `//go:linkname`, C or assembly, and no text that Windows reads as the address of another computer. This finds mistakes and careless changes; it cannot stop an author who is out to get around it.
+2. **Use of dangerous packages** (same test, reading the source): of `net`, `syscall`, `x/sys/unix`, `x/sys/windows`, `go-winio` and `os/exec` only listed names may be used, so no `Socket`, `LoadLibrary` or `DnsQuery`. Only `internal/ipc` may import `net` and `go-winio`; `os/exec` only `internal/run`, `internal/vault/child`, `internal/client`, `internal/install` and `internal/notify`. Each call that starts a program or opens a pipe is listed word for word with its file. `unsafe` only in the one file that reads a command line on Windows (`internal/remote`). No `//go:linkname`, C or assembly, and no text that Windows reads as the address of another computer. This finds mistakes and careless changes; it cannot stop an author who is out to get around it.
 3. **At run time**, Linux: the end-to-end tests run every `ygg` process, from the first command on, under `strace -f -e trace=network` and fail on any `socket(` whose family is not `AF_UNIX`. A Go program using only unix sockets makes no other call **[tried]**. Network namespaces are not used: unprivileged ones are blocked on current Ubuntu **[tried]**.
 4. **Extension source scan**: no `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `WebTransport`, `RTCPeerConnection`, `sendBeacon`, `importScripts`, `eval`, `new Function`, `innerHTML`, dynamic `import(`, `storage.sync`, or address starting with `http` outside the manifests' host permissions. The built manifests are compared with section 9 word for word.
 5. **Extension at run time**: the Chromium test enables CDP `Network` on the service worker and the popup and expects no request except the extension's own files. The content security policy blocks requests from extension pages and the background **[tried in both]**; it does not cover `page.js`, which is why the scan exists.
@@ -1085,7 +1126,7 @@ Every method returns `*proto.Error` for an `error` message. Cancelling `ctx` sen
 
 End to end, off-screen, own HOME, `XDG_RUNTIME_DIR`, D-Bus and Xvfb, processes stopped by saved PID, all under `nice -n 19`; reuse `test/e2e.js` for KeePassXC and its pairing dialog: real `ygg`, real KeePassXC with a made-up database, both browsers at once. Sign in with a code in each; a tab open in both browsers is `ambiguous_tab`; a question answered in the popup; `never`; a locked database; a command whose output repeats the key; focus and typing in another window undisturbed (the prototype's test). Then search every reply, file and strace record for the secrets, and check section 10.3.
 
-Command line: `ygg install | uninstall [--purge] | status | pair | unlock <provider> | add-code <site> | run [--agent N] NAME=<site>[#field] ... -- command | approve | rules | history [--clear] | stop | version`. `ygg run` streams output and returns the command's exit code; 125 if it was refused.
+Command line: `ygg install | uninstall [--purge] | status | pair | unlock <provider> | add-code <site> | run [--agent N] NAME=<site>[#field] ... -- command | approve | auto [on|off] | rules | history [--clear] | stop | version`. `ygg run` streams output and returns the command's exit code; 125 if it was refused.
 
 Not tried against the real thing until someone does: `op`, `bw`, macOS, Windows, Edge, Brave, branded Chrome. The README lists them so.
 
@@ -1105,7 +1146,7 @@ Not tried against the real thing until someone does: `op`, `bw`, macOS, Windows,
 
 - A program running as the user that means harm. It can read the pairing file, use the socket, name itself `claude`, change the rules, or ask KeePassXC itself. Posing as a browser it is handed the password and the current code of every site with an `allow`.
 - A command that was given a key: on Linux its environment, with the key, can be read by all programs of the user in `/proc` for as long as it runs.
-- An agent that answers for the user in a way we do not see: a debugger switched on in a running browser, control of the mouse and keyboard, or a shell in which it writes the rules or runs `ygg approve` on a terminal of its own making.
+- An agent that answers for the user in a way we do not see: a debugger switched on in a running browser, control of the mouse and keyboard, or a shell in which it writes the rules or starts `ygg approve` from a program named like a terminal.
 - The three ways of section 0: an agent allowed to run commands with a key has the key; a tool that plants scripts in the page or records its traffic can get a password.
 - **A surface the user has allowed.** It receives passwords and codes for the sites it says it is showing, and nobody checks that it does: trust it like a browser. Its name and that of its agent are what it says, like all names here, so a rule for `claude` through `agentsurf` reads "whoever says so".
 - The site itself, and scripts it loads: they receive the password as always.

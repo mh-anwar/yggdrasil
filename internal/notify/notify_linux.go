@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,7 +33,7 @@ func terminal() []string {
 func question(ctx context.Context, title, text, program string) {
 	args := []string{"--app-name=Yggdrasil", "--print-id"}
 	if end, ok := ctx.Deadline(); ok {
-		args = append(args, "--expire-time="+strings.TrimSuffix(time.Until(end).Round(time.Second).String(), "s")+"000")
+		args = append(args, "--expire-time="+strconv.FormatInt(time.Until(end).Milliseconds(), 10))
 	}
 	term := terminal()
 	if term != nil {
