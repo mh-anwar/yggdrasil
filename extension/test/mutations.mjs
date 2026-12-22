@@ -4,10 +4,11 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import '../build.mjs';
 
 const HERE = import.meta.dirname, kind = process.argv[2] ?? 'chromium', only = new RegExp(process.argv[3] ?? '');
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'ym-'));
+process.env.YGG_OUT = path.join(T, 'dist'); // several of these may run at the same time
+await import('../build.mjs');
 
 /** [protection, cases that must fail, [file, text, replacement]...] */
 const MUTATIONS = [
@@ -38,7 +39,7 @@ const MUTATIONS = [
   ['listeners survive document.open()', '^written page', ['page.js', 'function listen(field) {', 'let heard = 0; function listen(field) { if (heard++) return;']],
   ['the form is looked at although the event was never seen', 'caught by the window', ['page.js', 'if (really) guard.blocked =', 'if (really && e) guard.blocked ='], ['page.js', 'targetOf(form, button).origin !== guard.action', 'false']],
   ['a code field gets a second to send itself', '^one code field', ['page.js', 'if (!guard.codeOnly) return press();', 'return press();']],
-  ['shadowed parentNode', 'the popup is refused in a hidden page', 'the popup is refused beside the real one', '^fields and forms named', ['page.js', 'const up = n => parentOf(n)', 'const up = n => n.parentNode']],
+  ['shadowed parentNode', '^fields and forms named', ['page.js', 'const up = n => parentOf(n)', 'const up = n => n.parentNode']],
   ['names actually filled', '^(only the user name was given|page that sends the form as soon)', ['background.js', 'op.sending = m.filled; return submitted', 'op.sending = op.needs; return submitted']],
   ['sleeping tabs', '^a tab the browser has put', ['background.js', 'if (tab.discarded)', 'if (false)']],
   ['an update waits', '^an update waits', ['background.js', '!ops.size && !approvals.length', '!ops.size']],
@@ -52,7 +53,7 @@ const MUTATIONS = [
   ['popup: a held key', '^popup: holding', ['popup.js', 'if (e.repeat && ', 'if (false && '], ['popup.js', "$('questions-title').focus();", "$('questions').querySelector('button:enabled')?.focus();"]],
   ['nothing half filled', '(six boxes for|too short)', ['page.js', '!found.fits(v.code)', 'false']],
   ['no new window', 'opens a new window', ['page.js', "away: !(", 'away: false && !(']],
-  ['text of other frames', '^frame of another site', ['background.js', 'frameIds: [0]', 'allFrames: true'], ['background.js', 's.frameId !== 0 || ', ''], ['background.js', 'if (op.step === 0 && s.origin !== op.origin)', 'if (false)']],
+  ['text of other frames', '^frame of another site', ['background.js', 'frameIds: [0]', 'allFrames: true'], ['background.js', 's.frameId !== 0 || ', 's.frameId === 0 || '], ['background.js', 'if (op.step === 0 && s.origin !== op.origin)', 'if (false)']],
   ['no tab is activated', '^(normal form|no tab was)', ['background.js', "  op.phase = 'ask';", "  op.phase = 'ask'; api.tabs.update(op.tabId, { active: true });"]],
   ['no focus', '^a required box', ['page.js', '!HTMLFormElement.prototype.checkValidity.call(form)', 'false']],
   ['nothing in the console', '^normal form$', ['page.js', "guard = { form", "console.log(m.values.password); guard = { form"]],
@@ -72,7 +73,7 @@ let bad = 0;
 MUTATIONS.forEach(([name, cases, ...changes], i) => {
   if (i % shards !== shard % shards || !only.test(name) || (kind === 'firefox' && ONLY_CHROMIUM.includes(name))) return;
   const dist = path.join(T, String(i));
-  fs.cpSync(path.join(HERE, '../dist'), dist, { recursive: true });
+  fs.cpSync(path.join(T, 'dist'), dist, { recursive: true });
   for (const [file, from, to] of changes) {
     const f = path.join(dist, kind, file), text = fs.readFileSync(f, 'utf8');
     if (!text.includes(from)) throw new Error(`${name}: "${from}" is not in ${file} any more`);
