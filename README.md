@@ -6,9 +6,17 @@ It has two parts: a program, `ygg`, and an extension for your browser. When an a
 
 ## Install
 
+Yggdrasil is a **Linux beta**, tested with Firefox, Chromium and KeePassXC. macOS, Windows, Chrome, Edge, Brave, 1Password and Bitwarden are experimental and have not been tried on a real system yet (see [What has been tried](#what-has-been-tried)).
+
 You need KeePassXC (or 1Password or Bitwarden, see [below](#1password-and-bitwarden)), and Firefox 140 or newer, Chrome, Chromium, Edge or Brave.
 
-**1. Get the files.** There is no download yet. To build them yourself you need Go 1.26, Node 22 and `make`:
+**1. Get the files.** Download the `ygg` package for your system and the extension package (`yggdrasil-*-firefox.zip` or `yggdrasil-*-chromium.zip`) from the [GitHub releases](https://github.com/mh-anwar/yggdrasil/releases). You can check the downloads against `SHA256SUMS`.
+
+If you have Go 1.26 or newer, you can install `ygg` on its own with:
+
+    go install github.com/mh-anwar/yggdrasil/cmd/ygg@latest
+
+To build both `ygg` and the extension packages yourself, you need Go 1.26, Node 22 and `make`:
 
     make packages
 
@@ -227,6 +235,7 @@ Tried with the real programs: Linux, Firefox, Chromium and KeePassXC, together, 
 - [How it is built](docs/ARCHITECTURE.md), with the threat model
 - [What it has to do](REQUIREMENTS.md)
 - [The prototype](docs/PROTOTYPE.md) it grew out of
+- [Reporting a security problem](SECURITY.md)
 - `make check` runs the tests, `make e2e` the ones with real browsers and KeePassXC
 
 License: [MIT](LICENSE)
