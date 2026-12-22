@@ -136,6 +136,8 @@ test('verdicts', () => {
     [{ needs: ['code'] }, { given: ['code'] }, null],
     [{ needs: ['code'] }, { given: ['code'], changed: true }, { form: true, rejected: true }],
     [{ needs: ['code'], error: true }, { given: ['code'] }, { form: true, rejected: true }],
+    [{ needs: ['code'], emptied: true }, { given: ['code'] }, null],
+    [{ needs: ['code'], emptied: true }, { given: ['code'], age: 6000 }, { form: true, rejected: true }],
     [{ needs: ['code'], reset: true }, { given: ['code'] }, { form: true, rejected: true }],
     [{ needs: [...both, 'code'] }, { given: [...both, 'code'], changed: true }, rejected],
     [{ needs: ['username'] }, { given: ['username'], changed: true }, rejected],

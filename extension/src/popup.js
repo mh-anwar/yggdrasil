@@ -21,6 +21,8 @@ function make(tag, attributes, ...children) {
 const name = s => make('bdi', null, s);
 
 let port, movedAt = 0;
+// A key that is held down must not answer one question after the other.
+addEventListener('keydown', e => { if (e.repeat && ['Enter', ' '].includes(e.key)) e.preventDefault(); }, true);
 /** Only what the user does counts, and only once the page has stood still. */
 function press(el, type, act) {
   el.addEventListener(type, e => { if (e.isTrusted && performance.now() - movedAt > GUARD) act(); });
@@ -37,7 +39,7 @@ function card(q) {
   const title = command ? ['', name(q.agent), ' wants to use a key for ', name(q.site)] : ['', name(q.agent), ' wants to sign in to ', name(q.site)];
   const label = a => [name(a.account || a.name || 'no user name'), a.account && a.name ? make('span', { class: 'quiet' }, ' (', name(a.name), ')') : ''];
   const always = q.always !== false;
-  const allow = [['allow_once', 'Allow once', 'main'], ...(always ? [['allow_always', 'Always allow', '']] : [])];
+  const allow = [['allow_once', 'Allow once', 'main'], ...(always ? [['allow_always', command ? make('span', null, 'Always allow for ', name(q.program)) : 'Always allow', '']] : [])];
   const buttons = [...allow, ['refuse', 'Not now', ''], ['never', 'Never', 'never']].map(([decision, text, cls]) => {
     const b = make('button', { class: cls || undefined, 'data-decision': decision }, text);
     b.disabled = several && decision.startsWith('allow');
@@ -46,6 +48,7 @@ function card(q) {
       answered.add(q.id);
       $('notice').hidden = true;
       show(latest);
+      $('questions-title').focus();
     });
   });
   const accounts = several
@@ -58,9 +61,9 @@ function card(q) {
   const what = { password: () => make('strong', { class: 'password' }, 'the login password'), username: () => 'the user name' };
   const keys = (command && q.keys) || [];
   const wanted = keys.length ? [make('p', null, 'It gets:'), make('ul', { class: 'keys' }, ...keys.map(k => make('li', null, what[k.field]?.() ?? make('span', null, 'the field ', name(k.field)), ' as ', name(k.variable))))] : [];
-  const program = command ? [...wanted, make('p', null, 'Program: ', name(q.program)), make('p', null, 'This program can read the key. Allow only if you trust the agent with it.')] : [];
+  const program = command ? [...wanted, make('p', null, 'Program: ', name(q.program)), make('p', null, 'The agent chose this command. A web page it read may have put it up to that.'), make('p', null, 'This program can read the key. Allow only if you trust the agent with it.')] : [];
   const h = make('h2', { id: 'title-' + q.id }, ...title);
-  return { q, el: make('article', { 'aria-labelledby': h.id, 'data-id': q.id }, h, accounts, ...program, ...(always ? [] : [make('p', { class: 'quiet' }, 'Another rule asks every time, or this address is shared by many owners, so it cannot be allowed for good.')]), make('div', { class: 'answers' }, ...buttons)) };
+  return { q, el: make('article', { 'aria-labelledby': h.id, 'data-id': q.id }, h, accounts, ...program, ...(always ? [] : [make('p', { class: 'quiet' }, q.inline ? 'It runs code given on the spot, so it cannot be allowed for good.' : 'Another rule asks every time, or this address is shared by many owners, so it cannot be allowed for good.')]), make('div', { class: 'answers' }, ...buttons)) };
 }
 
 function show(list) {
@@ -81,26 +84,37 @@ function show(list) {
 const askRules = () => port.postMessage({ t: 'get_rules' });
 const put = rule => port.postMessage({ t: 'put_rule', rule });
 
+/** Codes can only be kept back, and a key may only be allowed for a named program. */
+const actionsFor = r => (r.use === 'code' ? ['never'] : r.use === '*' || (r.use === 'command' && !r.program) ? ['ask', 'never'] : ['allow', 'ask', 'never']);
+
 function showRules({ rules, default: other }) {
+  movedAt = performance.now();
   $('rules-note').textContent = `Everything without a rule: ${other === 'never' ? 'never' : 'ask'}.`;
   $('rules').replaceChildren(...rules.map(r => {
-    const what = `${r.agent}, ${r.site}, ${USES[r.use] ?? r.use}`;
-    const select = make('select', { 'aria-label': 'Answer for ' + what }, ...(r.use === 'code' ? ['never'] : ['allow', 'ask', 'never']).map(a => make('option', { value: a, selected: a === r.action }, a)));
-    press(select, 'change', () => put({ agent: r.agent, site: r.site, use: r.use, action: select.value }));
+    const use = (USES[r.use] ?? r.use) + (r.program ? ` in ${r.program}` : ''), what = `${r.agent}, ${r.site}, ${use}`;
+    const select = make('select', { 'aria-label': 'Answer for ' + what }, ...actionsFor(r).map(a => make('option', { value: a, selected: a === r.action }, a)));
+    press(select, 'change', () => put({ ...r, action: select.value }));
     const remove = press(make('button', { 'aria-label': 'Remove the rule for ' + what }, 'Remove'), 'click', () => port.postMessage({ t: 'delete_rule', rule: r }));
-    return make('li', null, make('span', null, name(r.agent === '*' ? 'any agent' : r.agent), ' on ', name(r.site === '*' ? 'any site' : r.site), make('span', { class: 'quiet' }, USES[r.use] ?? r.use)), select, remove);
+    return make('li', null, make('span', null, name(r.agent === '*' ? 'any agent' : r.agent), ' on ', name(r.site === '*' ? 'any site' : r.site), make('span', { class: 'quiet' }, name(use))), select, remove);
   }));
 }
 $('rules-box').addEventListener('toggle', () => { if ($('rules-box').open) askRules(); });
-$('new-use').addEventListener('change', () => {
-  const code = $('new-use').value === 'code'; // codes can only be kept back
-  for (const o of $('new-action').options) o.disabled = code && o.value !== 'never';
-  if (code) $('new-action').value = 'never';
-});
+const newRule = () => {
+  const use = $('new-use').value, program = $('new-program').value.trim();
+  return { agent: $('new-agent').value.trim(), site: $('new-site').value.trim().toLowerCase(), use, ...(use === 'command' && program ? { program } : {}), action: $('new-action').value };
+};
+function limitNewRule() {
+  const rule = newRule(), actions = actionsFor(rule);
+  $('new-program').parentNode.hidden = rule.use !== 'command';
+  for (const o of $('new-action').options) o.disabled = !actions.includes(o.value);
+  if (!actions.includes(rule.action)) $('new-action').value = actions[0];
+}
+for (const [id, type] of [['new-use', 'change'], ['new-program', 'input']]) $(id).addEventListener(type, limitNewRule);
+limitNewRule();
 press($('new-save'), 'click', () => {
-  const site = $('new-site').value.trim().toLowerCase(), agent = $('new-agent').value.trim();
-  if (!site || !agent) { $('rules-note').textContent = 'Please enter an agent and a site.'; return; }
-  put({ agent, site, use: $('new-use').value, action: $('new-action').value });
+  const rule = newRule();
+  if (!rule.site || !rule.agent) { $('rules-note').textContent = 'Please enter an agent and a site.'; return; }
+  put(rule);
   $('new-site').value = '';
 });
 
@@ -111,10 +125,17 @@ $('grant').addEventListener('click', () => { api.permissions.request(everywhere)
 checkAccess();
 
 // --- connection
+if (inWindow) $('rules-box').hidden = true;
 function open() {
   port = api.runtime.connect({ name: 'popup' });
+  let refused = false;
   port.onMessage.addListener(m => {
-    if (m.t === 'state') {
+    if (m.t === 'refused') {
+      refused = true;
+      $('trouble').textContent = 'This page works only from the toolbar button of the browser.';
+      $('trouble').hidden = false;
+      for (const el of document.querySelectorAll('section, details')) el.hidden = true;
+    } else if (m.t === 'state') {
       $('trouble').textContent = m.connected ? '' : TROUBLE[m.trouble] ?? 'Connecting…';
       $('trouble').hidden = m.connected;
       if (m.connected && $('rules-box').open && !$('rules').childElementCount) askRules();
@@ -125,6 +146,6 @@ function open() {
     } else if (m.t === 'rules') showRules(m);
     else if (m.t === 'error') { $('rules-note').textContent = m.message; if (m.code !== 'rules_invalid') askRules(); }
   });
-  port.onDisconnect.addListener(() => setTimeout(open, 500)); // the background was restarted
+  port.onDisconnect.addListener(() => { if (!refused) setTimeout(open, 500); }); // the background was restarted
 }
 open();

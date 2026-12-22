@@ -12,7 +12,7 @@
     <button id="grant">Allow on all sites</button>
   </section>
   <section aria-labelledby="questions-title">
-    <h1 id="questions-title">Questions</h1>
+    <h1 id="questions-title" tabindex="-1">Questions</h1>
     <p id="none">Nothing is waiting for you.</p>
     <div id="questions"></div>
   </section>
@@ -25,6 +25,7 @@
       <label>Agent <input id="new-agent" placeholder="claude" autocomplete="off" spellcheck="false"></label>
       <label>Site <input id="new-site" placeholder="github.com" autocomplete="off" spellcheck="false"></label>
       <label>For <select id="new-use"><option value="sign_in">signing in</option><option value="command">keys for commands</option><option value="code">authenticator codes</option><option value="*">everything</option></select></label>
+      <label hidden>Program <input id="new-program" placeholder="/usr/bin/gh, needed to allow" autocomplete="off" spellcheck="false"></label>
       <label>Answer <select id="new-action"><option value="allow">allow</option><option value="ask">ask</option><option value="never">never</option></select></label>
       <button id="new-save">Add</button>
     </fieldset>

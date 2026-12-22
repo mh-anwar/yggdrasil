@@ -496,6 +496,7 @@ One closed list. Texts are fixed; text from a password manager, a page or the sy
 | `no_tab` | no candidate, tab_id is on another origin than url, or choice is no longer valid | No open tab shows that address. |
 | `ambiguous_tab` | more than one candidate; carries tabs | Several tabs show that address. Call again with the choice of one of these tabs. |
 | `tab_busy` | second sign_in for the same tab | A sign-in is already running in that tab. |
+| `tab_not_loaded` | the browser unloaded the tab to save memory, or restored it without loading it | The browser has not loaded that tab, so nothing was filled. Load its page, then call sign_in again. |
 | `not_https` | scheme check on the origin the browser reports | Passwords are only filled on https pages, or on localhost. |
 | `no_site_access` | host permission missing, or a page extensions may not touch | The user has not given the extension access to this site. |
 | `no_form` | probe found nothing in 5 s and there is no unfinished sign-in | No sign-in form is visible. Open it first. Forms inside a frame of another site are not supported. |
@@ -564,7 +565,7 @@ The rule for the host of a form: `never` stops. `ask` asks, unless the user has 
 1. `location.origin` equals `fill.origin`, the fields are still in the document, the form's target is still the one reported. The target is the submit button's `formaction`, else the form's `action`, else the page. Otherwise clear, `done` with `failed`/`page_closed` (or `cross_site_form`).
 2. With a code: more than 2 s before `expires_at`, else clear and send `form` with `stale`.
 3. Set the values with the browser's own setter and send `input`, `change` and `blur` events, as the prototype does.
-4. Repeat check 1, since those events ran page code. Then press the button: the form's submit button by `click()`; else `form.requestSubmit()`; else, without a form, the nearest visible button whose text or type fits. A disabled button is watched for 2 s.
+4. Repeat check 1, since those events ran page code. Then press the button: the form's submit button by `click()`; else `form.requestSubmit()`; else, without a form, the nearest visible button whose text or type fits. A disabled button is watched for 2 s. A code field often sends itself with the last digit: when only a code was filled, the page is watched for 1 s first, and the button is left alone if the field leaves, empties or goes off, or an error or spinner shows.
 5. Clear, as follows.
 
 ### 3.4 Clearing (R2)
@@ -796,7 +797,7 @@ QR reading uses `gozxing`. It read codes of 80 to 900 characters, skewed by 3 %;
 
 `rules/decisions.json` and `rules/invalid.json` are the test cases.
 
-**Asking.** The question appears in the extension: a number on its toolbar button and a system notification ("claude wants to sign in to github.com"). Neither takes focus. The notification needs an icon from the package; without one Chromium refuses it. A click on the button opens the popup; a click on the notification opens the same page in a small window, which is the user's doing. Firefox has [no buttons in notifications](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/notifications/NotificationOptions), so the decision is always made in the popup: *Allow once*, *Always allow*, *Not now*, *Never*. This works the same on every system and browser, needs no port and no desktop toolkit.
+**Asking.** The question appears in the extension: a number on its toolbar button and a system notification ("claude wants to sign in to github.com"). Neither takes focus. The notification needs an icon from the package; without one Chromium refuses it. A click on the button opens the popup; a click on the notification opens the same page in a small window, which is the user's doing. Firefox has [no buttons in notifications](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/notifications/NotificationOptions), so the decision is always made in the popup: *Allow once*, *Always allow*, *Not now*, *Never*. A browser tool could open the popup's page in a tab and click there, so the background refuses that page in any tab but the one of the window it has just opened itself, once; that window answers questions and does not change rules. This works the same on every system and browser, needs no port and no desktop toolkit.
 
 - The page shows agent, site, account and, for commands, the program's path, whether it runs what the agent gives it, and: "This program can read the key. Allow only if you trust the agent with it."
 - *Always allow* and *Never* write a rule for this agent, the exact host and this use; *Always allow* for a command also names the program, *Never* covers all programs.

@@ -5,21 +5,30 @@
 (() => {
   const api = globalThis.browser ?? globalThis.chrome;
   const W = globalThis.yggWords, F = globalThis.yggFields;
-  const HOLD = 5000, BUTTON = 2000, LAST_RESORT = 20000, CODE_MARGIN = 2000, NEAR_TEXT = 800, PAGE_TEXT = 4000;
+  const HOLD = 5000, BUTTON = 2000, SETTLE = 1000, SETTLE_HIDDEN = 2000, LAST_RESORT = 20000, CODE_MARGIN = 2000, NEAR_TEXT = 800, PAGE_TEXT = 4000;
   const port = api.runtime.connect({ name: 'page' });
 
-  // A form lets its fields shadow its own properties (<input name=action>), so go through the prototypes.
-  const attr = (el, name) => Element.prototype.getAttribute.call(el, name) ?? '';
-  const has = (el, name) => Element.prototype.hasAttribute.call(el, name);
-  const ownerDocument = Object.getOwnPropertyDescriptor(Node.prototype, 'ownerDocument').get;
-  const docOf = el => ownerDocument.call(el);
-  const up = n => n.parentNode ?? (n.nodeType === 11 ? n.host : null);
+  // A form lets its fields shadow its own properties (<input name=action>), and so does a document (<form name=body>).
+  // So everything read from a form, a document or an element that could be one goes through the prototypes.
+  const getter = (proto, name) => { const g = Object.getOwnPropertyDescriptor(proto, name).get; return o => g.call(o); };
+  const method = (proto, name) => { const f = proto[name]; return (o, ...a) => f.apply(o, a); };
+  const [N, E, D, F_] = [Node, Element, Document, DocumentFragment].map(C => C.prototype);
+  const parentOf = getter(N, 'parentNode'), docOf = getter(N, 'ownerDocument'), kindOf = getter(N, 'nodeType'), childrenOf = getter(N, 'childNodes'), attached = getter(N, 'isConnected'), baseOf = getter(N, 'baseURI');
+  const rootOf = method(N, 'getRootNode'), holds = method(N, 'contains'), tag = getter(E, 'localName');
+  const viewOf = getter(D, 'defaultView'), addressOf = getter(D, 'URL'), bodyOf = getter(D, 'body'), htmlOf = getter(D, 'documentElement'), readyOf = getter(D, 'readyState'), hiddenOf = getter(D, 'hidden');
+  const boxOf = method(E, 'getBoundingClientRect'), fitsSelector = method(E, 'matches'), checkVisible = method(E, 'checkVisibility');
+  const rawAttr = method(E, 'getAttribute'), attr = (el, name) => rawAttr(el, name) ?? '', has = method(E, 'hasAttribute'), setAttr = method(E, 'setAttribute');
+  const on = method(EventTarget.prototype, 'addEventListener'), off = method(EventTarget.prototype, 'removeEventListener'), send = method(EventTarget.prototype, 'dispatchEvent');
+  const isElement = n => kindOf(n) === 1, isDocument = n => kindOf(n) === 9;
+  const query = (root, selector) => (isDocument(root) ? D : F_).querySelectorAll.call(root, selector);
+  const windowOf = el => viewOf(docOf(el));
+  const up = n => parentOf(n) ?? (kindOf(n) === 11 ? n.host : null) ?? null;
 
   // --- reading the page
 
   const HOSTS = /-|^(article|aside|blockquote|body|div|footer|h[1-6]|header|main|nav|p|section|span)$/;
   function shadowOf(el) {
-    if (!HOSTS.test(el.localName)) return null;
+    if (!HOSTS.test(tag(el))) return null;
     try { return el.openOrClosedShadowRoot ?? api.dom?.openOrClosedShadowRoot(el) ?? el.shadowRoot; } catch { return el.shadowRoot; }
   }
   /** The document of a frame, if it is of our own origin. */
@@ -28,11 +37,11 @@
   }
   /** Every element in document order, through shadow roots and frames of the same origin, never into other frames. */
   function* elements(root) {
-    for (const el of root.querySelectorAll('*')) {
+    for (const el of query(root, '*')) {
       yield el;
       const shadow = shadowOf(el);
       if (shadow) yield* elements(shadow);
-      if (el.localName === 'iframe' || el.localName === 'frame') {
+      if (tag(el) === 'iframe' || tag(el) === 'frame') {
         const inner = visible(el) ? frameOf(el) : null;
         if (inner) yield* elements(inner);
       }
@@ -40,17 +49,17 @@
   }
   /** Still part of the document its window or frame shows? */
   function live(el) {
-    try { return el.isConnected && docOf(el).defaultView?.document === docOf(el); } catch { return false; }
+    try { return attached(el) && windowOf(el)?.document === docOf(el); } catch { return false; }
   }
   function visible(el) {
     if (!live(el)) return false;
-    const r = el.getBoundingClientRect(), view = docOf(el).defaultView;
+    const r = boxOf(el), view = windowOf(el);
     if (r.width <= 1 || r.height <= 1 || r.right + view.scrollX <= 0 || r.bottom + view.scrollY <= 0) return false;
-    if (el.checkVisibility && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true, opacityProperty: true, visibilityProperty: true })) return false;
+    if (!checkVisible(el, { checkOpacity: true, checkVisibilityCSS: true, opacityProperty: true, visibilityProperty: true })) return false;
     const s = view.getComputedStyle(el);
     return s.visibility === 'visible' && Number(s.opacity) > 0.01;
   }
-  const concealed = el => { for (let n = el; n; n = up(n)) if (n.nodeType === 1 && (attr(n, 'aria-hidden') === 'true' || has(n, 'inert'))) return true; return false; };
+  const concealed = el => { for (let n = el; n; n = up(n)) if (isElement(n) && (attr(n, 'aria-hidden') === 'true' || has(n, 'inert'))) return true; return false; };
 
   const SKIP = new Set(['script', 'style', 'noscript', 'template', 'select', 'textarea', 'svg']);
   /** Visible text below a node, up to a limit. Links and buttons only offer other ways, so they can be left out. */
@@ -58,34 +67,38 @@
     let out = '';
     (function walk(n) {
       if (out.length > limit) return;
-      if (n.nodeType === 3) { if (n.data.trim()) out += ' ' + n.data; return; }
-      if (n.nodeType === 1) {
-        if (SKIP.has(n.localName) || (!controls && (['a', 'button', 'footer', 'nav'].includes(n.localName) || /^(button|link)$/.test(attr(n, 'role'))))) return;
-        if (n.checkVisibility && !n.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true, visibilityProperty: true })) return;
+      const kind = kindOf(n), name = kind === 1 ? tag(n) : '';
+      if (kind === 3) { if (n.data.trim()) out += ' ' + n.data; return; }
+      if (kind === 1) {
+        if (SKIP.has(name) || (!controls && (['a', 'button', 'footer', 'nav'].includes(name) || /^(button|link)$/.test(attr(n, 'role'))))) return;
+        if (!checkVisible(n, { checkOpacity: true, checkVisibilityCSS: true, visibilityProperty: true })) return;
       }
-      if (n.localName === 'iframe') { const inner = frameOf(n)?.body; return inner ? walk(inner) : undefined; }
-      const shadow = n.nodeType === 1 ? shadowOf(n) : null;
-      if (shadow) for (const c of shadow.childNodes) walk(c);
-      for (const c of n.childNodes) walk(c);
+      if (name === 'iframe') { const inner = frameOf(n), body = inner && bodyOf(inner); return body ? walk(body) : undefined; }
+      const shadow = kind === 1 ? shadowOf(n) : null;
+      if (shadow) for (const c of childrenOf(shadow)) walk(c);
+      for (const c of childrenOf(n)) walk(c);
     })(node);
     return out;
   }
-  const byIds = (el, ids) => ids.split(/\s+/).map(id => (id && el.getRootNode().getElementById?.(id)?.textContent) || '').join(' ');
+  const byIds = (el, ids) => {
+    const root = rootOf(el), proto = isDocument(root) ? D : F_;
+    return isElement(root) ? '' : ids.split(/\s+/).map(id => { const named = id && proto.getElementById.call(root, id); return named ? textOf(named, 200, true) : ''; }).join(' ');
+  };
   const labelOf = el => [attr(el, 'aria-label'), byIds(el, attr(el, 'aria-labelledby')), ...[...(el.labels ?? [])].map(l => l.textContent)].join(' ');
-  const formOf = el => el.form ?? null;
+  const formOf = el => (tag(el) === 'form' ? null : el.form ?? null);
 
   function describe(el) {
     return {
-      type: el.type, ac: attr(el, 'autocomplete').toLowerCase().trim().replace(/\s+/g, ' '), max: el.maxLength, form: formOf(el) ?? el.getRootNode(),
+      type: el.type, ac: attr(el, 'autocomplete').toLowerCase().trim().replace(/\s+/g, ' '), max: el.maxLength, form: formOf(el) ?? rootOf(el),
       hint: W.hint([attr(el, 'name'), attr(el, 'id'), attr(el, 'placeholder'), labelOf(el)].join(' ')),
       digit: /^\W*(please enter )?(\w+ )?(digit|character|ziffer|zeichen|chiffre|digito|caracter)\b/.test(W.plain(attr(el, 'aria-label'))) && /\d/.test(attr(el, 'aria-label')),
     };
   }
 
-  const buttonText = b => b.localName === 'input' ? b.value || attr(b, 'alt') || attr(b, 'aria-label') : textOf(b, 200, true).trim() || attr(b, 'aria-label') || attr(b, 'title');
-  const isSubmit = b => (b.localName === 'button' && b.type === 'submit') || (b.localName === 'input' && ['submit', 'image'].includes(b.type));
-  const isButton = el => el.localName === 'button' || (el.localName === 'input' && ['submit', 'image', 'button'].includes(el.type)) || (attr(el, 'role') === 'button' && !has(el, 'href'));
-  const isOff = b => b.matches(':disabled') || attr(b, 'aria-disabled') === 'true';
+  const buttonText = b => tag(b) === 'input' ? b.value || attr(b, 'alt') || attr(b, 'aria-label') : textOf(b, 200, true).trim() || attr(b, 'aria-label') || attr(b, 'title');
+  const isSubmit = b => (tag(b) === 'button' && b.type === 'submit') || (tag(b) === 'input' && ['submit', 'image'].includes(b.type));
+  const isButton = el => tag(el) === 'button' || (tag(el) === 'input' && ['submit', 'image', 'button'].includes(el.type)) || (attr(el, 'role') === 'button' && !has(el, 'href'));
+  const isOff = b => fitsSelector(b, ':disabled') || attr(b, 'aria-disabled') === 'true';
 
   /** The button that sends this form, or null. */
   function pickButton(field, form, all) {
@@ -96,12 +109,12 @@
     };
     const buttons = all.filter(el => isButton(el) && visible(el) && !concealed(el));
     if (form) {
-      const mine = buttons.filter(b => formOf(b) === form || (b.form === undefined && form.contains(b)));
+      const mine = buttons.filter(b => formOf(b) === form || (!formOf(b) && attr(b, 'role') === 'button' && holds(form, b)));
       const submits = mine.filter(isSubmit);
       return best(submits.filter(b => rate(b) === 2)) ?? (submits.some(b => rate(b) > 0) ? best(submits) : mine.find(b => rate(b) === 2) ?? null);
     }
     for (let n = up(field); n; n = up(n)) {
-      if (n.nodeType !== 1) continue;
+      if (!isElement(n)) continue;
       const inside = buttons.filter(b => { for (let p = b; p; p = up(p)) if (p === n) return true; return false; });
       const hit = inside.find(b => rate(b) === 2) ?? inside.filter(isSubmit).find(b => rate(b) > 0);
       if (hit) return hit;
@@ -116,16 +129,16 @@
     const pick = (b, f) => (own && has(button, b) ? attr(button, b) : attr(form, f)).trim();
     const to = pick('formaction', 'action');
     let origin = 'null';
-    try { const u = new URL(to || doc.URL, to ? doc.baseURI : undefined); origin = u.protocol === 'javascript:' ? doc.defaultView.location.origin : u.origin; } catch { /* stays null */ }
-    const name = own && has(button, 'formtarget') ? attr(button, 'formtarget') : has(form, 'target') ? attr(form, 'target') : attr(doc.querySelector('base[target]') ?? doc.documentElement, 'target');
-    const frames = [...doc.querySelectorAll('iframe[name],frame[name]')].map(f => attr(f, 'name'));
+    try { const u = new URL(to || addressOf(doc), to ? baseOf(doc) : undefined); origin = u.protocol === 'javascript:' ? viewOf(doc).location.origin : u.origin; } catch { /* stays null */ }
+    const name = own && has(button, 'formtarget') ? attr(button, 'formtarget') : has(form, 'target') ? attr(form, 'target') : attr(query(doc, 'base[target]')[0] ?? htmlOf(doc), 'target');
+    const frames = [...query(doc, 'iframe[name],frame[name]')].map(f => attr(f, 'name'));
     return { origin, get: !/^(post|dialog)$/i.test(pick('formmethod', 'method')), away: !(!name || /^_(self|parent|top)$/i.test(name) || frames.includes(name)) };
   }
 
   function nearText(el, others) {
     let text = labelOf(el);
     for (let n = up(el); n; n = up(n)) {
-      if (n.nodeType !== 1) continue;
+      if (!isElement(n)) continue;
       if (others.some(o => { for (let p = o; p; p = up(p)) if (p === n) return true; return false; })) break;
       const t = textOf(n, NEAR_TEXT, false);
       if (t.length > NEAR_TEXT && text.trim().length > 40) break;
@@ -137,7 +150,7 @@
 
   /** The sign-in form shown now. */
   function findForm(all) {
-    const inputs = all.filter(el => el.localName === 'input' && !el.matches(':disabled') && !el.readOnly && visible(el) && !concealed(el));
+    const inputs = all.filter(el => tag(el) === 'input' && !fitsSelector(el, ':disabled') && !el.readOnly && visible(el) && !concealed(el));
     const list = inputs.map(describe), found = F.choose(list);
     const none = { needs: [], problem: found.problem };
     if (found.problem) return none;
@@ -168,16 +181,16 @@
     const found = new Map();
     for (const el of all) {
       const role = attr(el, 'role') === 'alert', invalid = attr(el, 'aria-invalid') === 'true';
-      const named = /(^|[-_ ])(errors?|invalid|alert-danger|danger)([-_ ]|$)/i.test(attr(el, 'class') + ' ' + attr(el, 'id')) && !['body', 'html', 'form'].includes(el.localName);
+      const named = /(^|[-_ ])(errors?|invalid|alert-danger|danger)([-_ ]|$)/i.test(attr(el, 'class') + ' ' + attr(el, 'id')) && !['body', 'html', 'form'].includes(tag(el));
       if (!(role || invalid || named) || !visible(el)) continue;
       const text = invalid ? '' : textOf(el, 400, true).trim();
       if (invalid || (text && text.length < 300 && !W.isBusy(text))) found.set(el, (invalid ? '!' : '') + text);
     }
     return found;
   };
-  const captchasIn = all => all.filter(el => el.localName === 'iframe' && W.isCaptchaAddress(attr(el, 'src')) && visible(el) && !concealed(el) && el.getBoundingClientRect().height > 40);
-  const spinner = el => (attr(el, 'aria-busy') === 'true' || el.localName === 'progress' || attr(el, 'role') === 'progressbar' ||
-    /(^|[-_ ])(spinner|loading|loader)([-_ ]|$)/i.test(attr(el, 'class'))) && !['body', 'html'].includes(el.localName) && visible(el);
+  const captchasIn = all => all.filter(el => tag(el) === 'iframe' && W.isCaptchaAddress(attr(el, 'src')) && visible(el) && !concealed(el) && boxOf(el).height > 40);
+  const spinner = el => (attr(el, 'aria-busy') === 'true' || tag(el) === 'progress' || attr(el, 'role') === 'progressbar' ||
+    /(^|[-_ ])(spinner|loading|loader)([-_ ]|$)/i.test(attr(el, 'class'))) && !['body', 'html'].includes(tag(el)) && visible(el);
 
   // --- filling
 
@@ -191,11 +204,11 @@
 
   const setNative = (el, v) => { el.value = v; }; // from here this is the browser's own setter, so frameworks notice the change
   function fire(el, type, more) {
-    const V = docOf(el).defaultView;
+    const V = windowOf(el);
     if (!V) return;
     const base = { bubbles: !['focus', 'blur'].includes(type), composed: true };
-    const E = type === 'input' ? V.InputEvent : /^key/.test(type) ? V.KeyboardEvent : /^(focus|blur)/.test(type) ? V.FocusEvent : V.Event;
-    el.dispatchEvent(new E(type, { ...base, ...more }));
+    const Kind = type === 'input' ? V.InputEvent : /^key/.test(type) ? V.KeyboardEvent : /^(focus|blur)/.test(type) ? V.FocusEvent : V.Event;
+    send(el, new Kind(type, { ...base, ...more }));
   }
   async function put(el, value, box) {
     // Announced, not done: real focus() could take the keyboard from the user.
@@ -215,8 +228,8 @@
     for (const el of secrets) safely(() => {
       const held = el.value !== '' || attr(el, 'value') !== '';
       if (el.value !== '') setNative(el, '');
-      if (attr(el, 'value') !== '') el.setAttribute('value', '');
-      if (events && (held || events === 'always') && el.isConnected) { fire(el, 'input', { inputType: 'deleteContentBackward', data: null }); fire(el, 'change'); }
+      if (attr(el, 'value') !== '') setAttr(el, 'value', '');
+      if (events && (held || events === 'always') && attached(el)) { fire(el, 'input', { inputType: 'deleteContentBackward', data: null }); fire(el, 'change'); }
     });
     return isClean();
   }
@@ -224,45 +237,45 @@
   /** A framework may have replaced a field by a new one that still shows the value. */
   function adopt(all) {
     if (!secrets.size) return;
-    for (const el of all) if (el.localName === 'input' && el.type === 'password' && (el.value !== '' || attr(el, 'value') !== '')) secrets.add(el);
-    const codes = [...secrets].filter(el => safely(() => el.type !== 'password' && !el.isConnected, false));
+    for (const el of all) if (tag(el) === 'input' && el.type === 'password' && (el.value !== '' || attr(el, 'value') !== '')) secrets.add(el);
+    const codes = [...secrets].filter(el => safely(() => el.type !== 'password' && !attached(el), false));
     if (codes.length) for (const el of all) {
-      if (el.localName === 'input' && !secrets.has(el) && el.value !== '' && codes.some(c => attr(c, 'name') === attr(el, 'name') && attr(c, 'id') === attr(el, 'id') && c.type === el.type)) secrets.add(el);
+      if (tag(el) === 'input' && !secrets.has(el) && el.value !== '' && codes.some(c => attr(c, 'name') === attr(el, 'name') && attr(c, 'id') === attr(el, 'id') && c.type === el.type)) secrets.add(el);
     }
   }
 
   let guard = null; // what a submit event did: { event, data, blocked }
-  const heard = new Set();
-  function listen(el) {
-    const add = t => {
-      if (heard.has(t)) return;
-      heard.add(t);
-      t.addEventListener('submit', onSubmit, true);
-      t.addEventListener('formdata', onData, true);
-    };
-    for (let n = el; n; n = up(n)) if (n.nodeType === 11 || n.nodeType === 9) add(n);
-    const view = docOf(el).defaultView;
-    if (view !== window && !heard.has(view)) { heard.add(view); view.addEventListener('pagehide', onFrameHide, true); }
+  const ears = new Set([window, document]);
+  /** document.open() takes every listener away without a word, so they are set again at every look: twice does no harm. */
+  function listen(field) {
+    for (let n = field; n; n = up(n)) if (!isElement(n)) ears.add(n);
+    if (field) ears.add(windowOf(field));
+    for (const t of ears) safely(() => {
+      on(t, 'submit', onSubmit, true);
+      on(t, 'formdata', onData, true);
+      if (t === window) on(t, 'pagehide', onHide, true); else if (t.window === t) on(t, 'pagehide', onFrameHide, true);
+    });
   }
   function onData() { if (guard) guard.data = true; }
   /** The last look at where the browser itself is about to send the values. A GET form would put them into the address. */
-  function wrongWay(e) {
-    const to = targetOf(e.target, e.submitter);
+  function wrongWay(form, button) {
+    const to = targetOf(form, button);
     if (to.origin !== guard.action) return ['error', 'cross_site_form'];
     return to.away || (to.get && guard.secret) ? ['error', 'no_submit'] : null;
   }
   function onSubmit(event) {
     if (!guard || (guard.form && event.target !== guard.form) || sent?.wiped) return; // a form of the site's own, later
+    if (guard.event === event) return; // heard on the window, and now on the document
     guard.event = event;
-    const t = event.currentTarget, last = t.nodeType === 9 ? t.defaultView : t;
-    last.addEventListener('submit', e => { // registered this late, it runs after the page's own handlers
+    const t = event.currentTarget, last = t.window === t || !isDocument(t) ? t : viewOf(t);
+    on(last, 'submit', e => { // registered this late, it runs after the page's own handlers
       if (!guard || e.defaultPrevented) return;
-      guard.blocked = wrongWay(e);
+      guard.blocked = wrongWay(e.target, e.submitter);
       if (guard.blocked) e.preventDefault();
     }, { once: true });
   }
   /** A code field may send itself when the last digit is in. */
-  const sentItself = () => guard.event || (guard.codeOnly && (guard.data || shown.some(el => safely(() => el.matches(':disabled'), true))));
+  const sentItself = () => guard.event || (guard.codeOnly && (guard.data || shown.some(el => safely(() => fitsSelector(el, ':disabled'), true))));
 
   function refuse(outcome, reason) {
     step = null;
@@ -304,6 +317,7 @@
     listen(found.main);
     clearTimeout(timer);
     timer = setTimeout(() => { step = null; wipe(true); }, LAST_RESORT);
+    const before = guard.codeOnly ? signs() : null;
 
     const jobs = [];
     if (v.username !== undefined && found.username.value !== v.username) jobs.push(['username', found.username, v.username]);
@@ -315,7 +329,7 @@
       if (bad) return refuse(...bad);
       if (kind !== 'username') { secrets.add(el); shown.push(el); }
       // Browsers remember what was in plain text fields of a sent form and offer it again.
-      if (kind === 'code' && attr(el, 'autocomplete') !== 'one-time-code') el.setAttribute('autocomplete', 'off');
+      if (kind === 'code' && attr(el, 'autocomplete') !== 'one-time-code') setAttr(el, 'autocomplete', 'off');
       await put(el, value, box);
       if (over) return wipe(false);
       if (guard.event) break;
@@ -328,7 +342,17 @@
       const gone = shown.every(el => !visible(el));
       return gone && v.code !== undefined ? pressed() : refuse(...(broken(step) ?? ['needs_user', 'unknown']));
     }
-    press();
+    if (!guard.codeOnly) return press();
+    Object.assign(step, { settle: performance.now(), before, wasOff: !!found.button && isOff(found.button) });
+    say({ t: 'settling' }); // it may still send itself without telling: watch for a second before pressing, or two in a hidden tab, whose timers run once a second
+  }
+
+  const signs = () => { const all = [...elements(document)]; return { errors: errorsIn(all), captchas: new Set(captchasIn(all)), busy: all.filter(spinner).length }; };
+  /** Did a code that was just filled in go on its way by itself? */
+  function movedOn() {
+    if (sentItself() || isClean() || shown.every(el => !visible(el))) return true;
+    const now = signs(), { before, found, wasOff } = step;
+    return (!wasOff && !!found.button && safely(() => isOff(found.button), true)) || shown.some(el => el.readOnly) || now.busy > before.busy || [...now.errors].some(([el, text]) => before.errors.get(el) !== text);
   }
 
   function press() {
@@ -346,17 +370,29 @@
     if (native && !has(form, 'novalidate') && !(found.button && has(found.button, 'formnovalidate')) && !HTMLFormElement.prototype.checkValidity.call(form)) return refuse('error', 'no_submit');
     const all = [...elements(document)];
     sent = { errors: errorsIn(all), captchas: new Set(captchasIn(all)) };
-    if (found.button) HTMLElement.prototype.click.call(found.button);
-    else HTMLFormElement.prototype.requestSubmit.call(form);
-    if (guard.event && !guard.event.defaultPrevented && !guard.blocked && (guard.blocked = wrongWay(guard.event))) docOf(form ?? found.main).defaultView.stop(); // a handler of the page kept ours from running
+    const went = found.button ? click(found.button) && native : (HTMLFormElement.prototype.requestSubmit.call(form), true);
+    if (form && !guard.blocked && live(form)) {
+      // A handler of the page may have kept ours from running. "went": nothing stopped the click, so the browser sends the form,
+      // unless a handler we cannot see stopped the submit event; that cannot be told apart, and the careful answer is no.
+      const e = guard.event, really = e ? !e.defaultPrevented : went && !(found.button && (isOff(found.button) || !isSubmit(found.button)));
+      if (really) guard.blocked = wrongWay(form, e ? e.submitter : found.button);
+      else if (targetOf(form, found.button).origin !== guard.action) guard.blocked = ['error', 'cross_site_form'];
+      if (guard.blocked) windowOf(form).stop();
+    }
     if (guard.blocked) { sent = null; return refuse(...guard.blocked); }
     pressed();
+  }
+
+  /** The same as el.click(), but tells whether the page stopped it, even if it hid the event from us. */
+  function click(el) {
+    const V = windowOf(el);
+    return send(el, new (V.PointerEvent ?? V.MouseEvent)('click', { bubbles: true, cancelable: true, composed: true, view: V }));
   }
 
   /** In the same turn as the click: if the browser itself sends the form, its body is fixed by now. */
   function pressed() {
     const script = !guard.event || guard.event.defaultPrevented;
-    sent = { errors: new Map(), captchas: new Set(), ...sent, at: performance.now(), script, wiped: !script, needs: step.m.needs };
+    sent = { errors: new Map(), captchas: new Set(), ...step.before, ...sent, at: performance.now(), script, wiped: !script, needs: Object.keys(step.m.values) };
     if (!script) wipe(false);
     step = null;
     say({ t: 'pressed' });
@@ -366,9 +402,12 @@
 
   let route = 0, lastAddress = location.href;
   function look() {
-    if (step?.since !== undefined) {
+    listen();
+    if (step) {
       if (guard.blocked) return refuse(...guard.blocked);
-      if (sentItself()) pressed(); else press();
+      if (step.since !== undefined) { if (sentItself()) pressed(); else press(); }
+      else if (movedOn()) pressed();
+      else if (performance.now() - step.settle > (hiddenOf(document) ? SETTLE_HIDDEN : SETTLE)) press();
       if (step) return;
     }
     if (location.href !== lastAddress) { lastAddress = location.href; route++; }
@@ -377,21 +416,23 @@
     const errors = sent ? errorsIn(all) : new Map();
     const captchas = captchasIn(all);
     const seen = {
-      t: 'seen', ready: document.readyState, route, needs: f.needs, problem: f.problem, codeBy: f.codeBy ?? null,
+      t: 'seen', ready: readyOf(document), route, needs: f.needs, problem: f.problem, codeBy: f.codeBy ?? null,
       action: f.target?.origin ?? null, sendable: !!f.target && !f.target.away && !!(f.form || f.button),
       error: !!sent && [...errors].some(([el, text]) => sent.errors.get(el) !== text),
       captcha: !captchas.length ? null : sent && captchas.every(c => sent.captchas.has(c)) ? 'old' : 'new',
       gone: !!sent && shown.length > 0 && shown.every(el => !visible(el)),
-      reset: !!sent && (!!sent.reset || shown.some(el => safely(() => el.isConnected && !live(el), true))), // emptied by the page, or its frame loaded anew waitsFor: null, busy: false,
+      emptied: !!sent && !!sent.emptied, // by the page
+      reset: !!sent && shown.some(el => safely(() => attached(el) && !live(el), true)), // its frame loaded anew
+      waitsFor: null, busy: all.some(spinner),
     };
     if (!f.needs.length) {
-      const text = textOf(document.body ?? document.documentElement, PAGE_TEXT, false);
+      const text = textOf(bodyOf(document) ?? htmlOf(document), PAGE_TEXT, false);
       if (text.length <= PAGE_TEXT) seen.waitsFor = W.waitsFor(text);
-      seen.busy = document.readyState !== 'complete' || W.isBusy(textOf(document.body ?? document.documentElement, 200, true)) || all.some(spinner);
+      seen.busy ||= readyOf(document) !== 'complete' || W.isBusy(textOf(bodyOf(document) ?? htmlOf(document), 200, true));
     }
     if (sent) {
       if (!sent.wiped) {
-        if (secrets.size && isClean()) { sent.reset = seen.reset = true; sent.wiped = true; }
+        if (secrets.size && isClean()) { sent.emptied = seen.emptied = true; sent.wiped = true; }
         const more = f.needs.some(n => !sent.needs.includes(n));
         if (seen.gone || more || seen.error || performance.now() - sent.at > HOLD) sent.wiped = true;
       }
@@ -400,16 +441,19 @@
     say(seen);
   }
 
-  function onFrameHide() { step = null; wipe(false); }
+  function onFrameHide() {
+    if (step?.settle !== undefined && step.since === undefined) pressed(); // the code sent itself
+    else if (step) refuse('failed', 'page_closed');
+    wipe(false);
+  }
   function onHide() { quit(false); port.disconnect(); } // Firefox leaves the port of a page in its cache open
   function quit(events) {
     over = true; step = null; guard = null;
     wipe(events);
     clearTimeout(timer);
-    window.removeEventListener('pagehide', onHide, true);
-    for (const t of heard) safely(() => { t.removeEventListener('submit', onSubmit, true); t.removeEventListener('formdata', onData, true); t.removeEventListener('pagehide', onFrameHide, true); });
+    for (const t of ears) safely(() => { off(t, 'submit', onSubmit, true); off(t, 'formdata', onData, true); off(t, 'pagehide', onHide, true); off(t, 'pagehide', onFrameHide, true); });
   }
-  window.addEventListener('pagehide', onHide, true);
+  listen();
   port.onDisconnect.addListener(() => quit(true));
   port.onMessage.addListener(m => {
     const failed = () => refuse('error', 'internal'); // an exception's text could quote the page, so it is dropped

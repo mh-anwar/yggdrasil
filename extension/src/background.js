@@ -5,7 +5,7 @@ import { judge } from './judge.js';
 
 const api = globalThis.browser ?? globalThis.chrome;
 const HOST = 'yggdrasil_host', PROTOCOL = 1;
-const CHECK = 250, PROBE = 5000, REACT = 15000, REACT_AT_MOST = 30000, SETTLE = 1000, PAGE_SILENT = 5000;
+const CHECK = 250, PROBE = 5000, REACT = 15000, REACT_AT_MOST = 30000, SETTLE = 1000, PAGE_SILENT = 7000;
 const FILES = ['words.js', 'fields.js', 'page.js'];
 
 // --- connection
@@ -94,7 +94,7 @@ async function start(m) {
   if (ops.has(m.id)) return;
   const op = {
     id: m.id, tabId: m.tab_id, origin: m.origin, step: 0, phase: 'probe', since: Date.now(), port: null, doc: 0, docOrigin: null, filledDoc: -1,
-    given: new Set(), last: [], needs: [], action: null, submitAt: 0, moved: Date.now(), route: 0, gone: false, loading: false,
+    given: new Set(), sending: [], settling: false, needs: [], action: null, submitAt: 0, moved: Date.now(), route: 0, gone: false, loading: false,
     streak: { key: '', n: 0 }, injecting: 0, blocked: false, weak: null, waiter: null,
   };
   const busy = [...ops.values()].some(o => o.tabId === op.tabId);
@@ -105,6 +105,7 @@ async function start(m) {
   try { tab = await api.tabs.get(op.tabId); } catch { /* closed */ }
   if (op.phase !== 'probe') return;
   if (!tab) return finish(op, 'error', 'no_tab');
+  if (tab.discarded) return finish(op, 'error', 'tab_not_loaded'); // no script can run there, and loading it is not ours to decide
   if (!await hasAccess(op.origin)) return finish(op, 'error', 'no_site_access');
   if (op.phase !== 'probe') return;
   if (parse(tab.url)?.origin !== op.origin) return finish(op, 'error', 'no_tab');
@@ -147,7 +148,8 @@ function pageConnected(port) {
     if (op.port !== port) return;
     op.port = null;
     op.waiter?.({ ok: true });
-    if (op.phase === 'filling') finish(op, 'failed', 'page_closed');
+    if (op.phase === 'filling' && op.settling) submitted(op); // the code sent itself, and this is the answer
+    else if (op.phase === 'filling') finish(op, 'failed', 'page_closed');
   });
   if (op.phase !== 'ending') port.postMessage({ t: 'check' });
 }
@@ -157,14 +159,17 @@ function fromPage(op, m) {
   if (op.phase === 'ending') return;
   if (m.t === 'refused') return op.phase === 'watch' ? finish(op, 'failed', 'unclear') : finish(op, m.outcome, m.reason);
   if (m.t === 'stale' && op.phase === 'filling') return ask(op, { stale: true });
-  if (m.t === 'pressed' && op.phase === 'filling') {
-    for (const n of op.needs) op.given.add(n);
-    op.last = op.needs;
-    op.phase = 'watch'; op.submitAt = Date.now(); op.streak = { key: '', n: 0 }; op.weak = null;
-    return;
-  }
+  if (m.t === 'settling') { op.settling = true; return; }
+  if (m.t === 'pressed' && op.phase === 'filling') return submitted(op);
   if (m.t === 'seen' && op.phase === 'probe') return offered(op, m);
   if (m.t === 'seen' && op.phase === 'watch') return watched(op, m);
+}
+
+function submitted(op) {
+  for (const n of op.sending) op.given.add(n);
+  if (op.needs.includes('username')) op.given.add('username'); // an entry without one: asking again would not help
+  op.settling = false;
+  op.phase = 'watch'; op.submitAt = Date.now(); op.streak = { key: '', n: 0 }; op.weak = null;
 }
 
 /** The same thing seen twice in a row? */
@@ -193,7 +198,7 @@ function watched(op, m) {
   if (m.route !== op.route || m.gone !== op.gone) { op.route = m.route; op.gone = m.gone; op.moved = Date.now(); }
   const changed = op.doc !== op.filledDoc;
   const v = judge({ ...m, busy: m.busy || op.loading }, {
-    given: op.given, last: op.last, changed, sameSite: looksSameSite(op.filledOrigin, op.docOrigin), age: Date.now() - op.submitAt,
+    given: op.given, changed, sameSite: looksSameSite(op.filledOrigin, op.docOrigin), age: Date.now() - op.submitAt,
   });
   op.weak = v?.weak ?? null;
   const settled = twice(op, JSON.stringify(v));
@@ -226,7 +231,7 @@ function fill(m) {
     op.phase = 'probe'; op.streak = { key: '', n: 0 };
     return tick(op);
   }
-  op.phase = 'filling';
+  op.phase = 'filling'; op.settling = false; op.sending = Object.keys(m.values);
   op.filledDoc = op.doc; op.filledOrigin = op.docOrigin;
   try { op.port.postMessage({ t: 'fill', origin: m.origin, action: op.action, needs: op.needs, values: m.values, expires_at: m.expires_at }); } catch { finish(op, 'failed', 'page_closed'); }
 }
@@ -264,7 +269,7 @@ async function finish(op, outcome, reason) {
   op.port = null;
   try { port?.disconnect(); } catch { /* already gone */ }
   send({ type: 'done', id: op.id, outcome, ...(reason ? { reason } : {}), cleared });
-  if (updating && !ops.size) setTimeout(() => { if (!ops.size) api.runtime.reload(); }, 1000);
+  updateWhenQuiet();
 }
 
 const inTab = id => [...ops.values()].filter(o => o.tabId === id);
@@ -290,6 +295,7 @@ function setApprovals(items) {
     notify(a.id, message);
   }
   tellPopups();
+  updateWhenQuiet();
 }
 function notify(id, message) {
   try { api.notifications.create(id, { type: 'basic', iconUrl: api.runtime.getURL('icon128.png'), title: 'Yggdrasil', message }).catch(() => {}); } catch { /* switched off by the user */ }
@@ -297,8 +303,18 @@ function notify(id, message) {
 // The user clicked, so a window may open. Firefox cannot open the popup itself from here.
 api.notifications.onClicked.addListener(id => {
   api.notifications.clear(id).catch(() => {});
-  api.windows.create({ url: api.runtime.getURL('popup.html?window'), type: 'popup', width: 420, height: 560 }).catch(() => {});
+  ownWindows.add(api.windows.create({ url: api.runtime.getURL('popup.html?window'), type: 'popup', width: 420, height: 560 })
+    .then(async w => (w.tabs ?? await api.tabs.query({ windowId: w.id }))[0]?.id, () => null));
 });
+
+// Browser tools can open popup.html in a tab and click there like a user. The real popup is in no tab, so a tab is refused,
+// except once the one of a window that was opened here. That window can answer questions, but not change rules.
+const ownWindows = new Set(); // promises of tab ids that have not connected yet
+async function isOwnWindow(tabId) {
+  for (const w of ownWindows) if (await w === tabId) return ownWindows.delete(w);
+  return false;
+}
+function refusePopup(port) { try { port.postMessage({ t: 'refused' }); port.disconnect(); } catch { /* closed */ } }
 
 const state = () => ({ t: 'state', connected: welcome, trouble, approvals, notice });
 function tellPopups() { for (const p of popups) { try { p.postMessage(state()); } catch { popups.delete(p); } } }
@@ -308,7 +324,9 @@ function answerPopup(m) {
   try { p?.postMessage(m.type === 'rules' ? { t: 'rules', default: m.default, rules: m.rules } : { t: 'error', code: m.code, message: m.message }); } catch { /* closed */ }
 }
 
-function popupConnected(port) {
+async function popupConnected(port) {
+  const s = port.sender;
+  if (s.tab && !await isOwnWindow(s.tab.id)) return refusePopup(port);
   popups.add(port);
   port.onDisconnect.addListener(() => popups.delete(port));
   port.onMessage.addListener(m => {
@@ -316,14 +334,14 @@ function popupConnected(port) {
       notice = null;
       send({ type: 'answer', id: m.id, decision: m.decision, ...(m.account_id ? { account_id: m.account_id } : {}) });
     } else if (['get_rules', 'put_rule', 'delete_rule'].includes(m.t)) {
-      if (!welcome) return;
+      if (!welcome || (s.tab && s.url.endsWith('?window'))) return;
       const id = 'r' + ++requests;
       asked.set(id, port);
       send({ type: m.t, id, ...(m.rule ? { rule: m.rule } : {}) });
     }
   });
   connect();
-  port.postMessage(state());
+  try { port.postMessage(state()); } catch { popups.delete(port); }
 }
 
 api.runtime.onConnect.addListener(port => {
@@ -335,9 +353,15 @@ api.runtime.onConnect.addListener(port => {
 
 // --- start
 
-// An update would tear page.js out of a page it has filled, so it waits for a quiet moment.
-let updating = false;
-api.runtime.onUpdateAvailable.addListener(() => { updating = true; if (!ops.size) api.runtime.reload(); });
+// An update would tear page.js out of a page it has filled and drop open questions, so it waits for a quiet moment.
+let updating = false, updateTimer = 0;
+const isQuiet = () => !ops.size && !approvals.length;
+function updateWhenQuiet() {
+  if (!updating || !isQuiet()) return;
+  clearTimeout(updateTimer);
+  updateTimer = setTimeout(() => { if (isQuiet()) api.runtime.reload(); }, 1000);
+}
+api.runtime.onUpdateAvailable.addListener(() => { updating = true; updateWhenQuiet(); });
 
 api.runtime.onInstalled.addListener(connect);
 api.runtime.onStartup.addListener(connect);

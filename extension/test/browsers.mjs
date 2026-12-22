@@ -1,15 +1,26 @@
 // Runs the cases in each browser. Both browsers at the same time, the cases of one browser one after the other.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import cases, { SECRETS } from './cases.mjs';
 import popupCases from './popup-cases.mjs';
+import realPopupCases from './real-popup-cases.mjs';
+import { DIST } from './built.mjs';
 import { Browser } from './harness.mjs';
+import { testBuild } from './test-build.mjs';
 
 const only = process.env.YGG_ONLY;
 
+const forTests = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-'));
+testBuild(DIST, forTests);
+process.on('exit', () => fs.rmSync(forTests, { recursive: true, force: true }));
 const kinds = ['firefox', 'chromium'].filter(k => !process.env.YGG_BROWSER || process.env.YGG_BROWSER === k);
-await test('in browsers', { concurrency: 2 }, all => Promise.all(kinds.map(kind => all.test(kind, async t => {
-  const b = new Browser(kind);
+const runs = kinds.flatMap(kind => [[kind, kind, DIST, [...cases, ...realPopupCases]], [`${kind}, popup`, kind, forTests, popupCases]])
+  .map(([title, kind, dist, list]) => [title, kind, dist, only ? list.filter(([name]) => new RegExp(only).test(name)) : list]).filter(r => r[3].length);
+await test('in browsers', { concurrency: 2 }, all => Promise.all(runs.map(([title, kind, dist, list]) => all.test(title, async t => {
+  const b = new Browser(kind, dist);
   t.after(() => b.stop());
   await b.start();
   const open = b.open.bind(b), tabs = [];
@@ -17,11 +28,9 @@ await test('in browsers', { concurrency: 2 }, all => Promise.all(kinds.map(kind 
   b.open = async url => { b.opened++; const id = await open(url); tabs.push(id); return id; };
   await b.open(`${b.http}/start/`);
   await b.events(); b.opened = 0;
-  let failed = 0;
-  for (const [name, fn] of [...cases, ...popupCases]) {
-    if (only && !new RegExp(only).test(name)) continue;
+  for (const [name, fn] of list) {
     await t.test(name, { timeout: 100000 }, async () => {
-      try { await fn(b); } catch (e) { failed++; throw e; } finally { for (const id of tabs.splice(0)) await b.help('tabs', 'remove', id).catch(() => {}); }
+      try { await fn(b); } finally { for (const id of tabs.splice(0)) await b.help('tabs', 'remove', id).catch(() => {}); }
     });
   }
   await t.test('no message to the daemon carried a secret or text of a page', () => {

@@ -21,8 +21,10 @@ async function clean(b, tab, back = 0) {
   const look = async where => { for (const v of await b.eval(tab, VALUES)) for (const s of SECRETS) assert.ok(!v.includes(s), `a secret is left in the page (${where})`); };
   await look('now');
   for (let i = 0; i < back; i++) {
+    if (await b.eval(tab, 'history.length') < 2) return; // Firefox puts the next page in the place of a written one
     await b.eval(tab, 'window.here = 1, setTimeout(() => history.back()), 0');
-    await until('going back', async () => await b.eval(tab, 'window.here !== 1 && document.readyState === "complete"'));
+    await until('going back', async () => await b.eval(tab, 'window.here !== 1'));
+    await until('the end of loading', async () => await b.eval(tab, 'document.readyState === "complete"'), 3000).catch(() => {}); // Firefox never finishes a written page
     await sleep(100);
     await look('after Back');
   }
@@ -185,6 +187,35 @@ test('React-style boxes that send themselves with the last digit: sent once', as
   ended(r, 'signed_in');
   assert.deepEqual(r.posts.map(p => p.params), [{ code: CODE }]);
   await clean(b, r.tab);
+});
+
+for (const [name, sign, more] of [
+  ['the button goes off', `document.querySelector('button').disabled = true;`, 1500], ['the field goes off', `f.code.disabled = true;`, 1500], ['the field empties itself', `f.code.value = '';`, 1500],
+  ['nothing shows before the page changes', '', 500],
+]) {
+  test(`one code field that sends itself (${name}): sent once`, async b => {
+    let n = 0;
+    const r = await run(b, {
+      '/': `<title>App</title><div id=app><form><p>Authentication code</p><input name=code inputmode=numeric><button>Verify</button></form></div><script>${SENDER}
+        const f = document.forms[0], go = async () => { const code = f.code.value; ${sign} await send('code', { code }).then(t => { app.innerHTML = t.endsWith('ok') ? '<h1>Welcome in</h1><p>Your things' : '<p role=alert>Code already used</p>' + app.innerHTML; }); };
+        f.code.oninput = () => { if (f.code.value.length === 6) setTimeout(go, 0); }; f.onsubmit = e => { e.preventDefault(); go(); };</script>`,
+      'POST /code': async () => { await sleep(more); return n++ ? 'used' : 'ok'; },
+    }, { codes: [CODE, CODE2] });
+    ended(r, 'signed_in');
+    assert.deepEqual(r.posts.map(p => p.params), [{ code: CODE }]);
+    await clean(b, r.tab);
+  });
+}
+test('one code field that sends its form without an event, slow answer: sent once', async b => {
+  const r = await run(b, { '/': codeForm() + '<script>document.forms[0].code.oninput = e => { if (e.target.value.length === 6) setTimeout(() => document.forms[0].submit(), 0); }</script>', 'POST /code': async () => { await sleep(2500); return WELCOME; } }, { codes: [CODE] });
+  ended(r, 'signed_in');
+  assert.deepEqual(r.posts.map(p => p.params.code), [CODE]);
+  await clean(b, r.tab, 1);
+});
+test('one code field that sends its form without an event, quick answer: sent once', async b => {
+  const r = await run(b, { '/': codeForm() + '<script>document.forms[0].code.oninput = e => { if (e.target.value.length === 6) setTimeout(() => document.forms[0].submit(), 0); }</script>', 'POST /code': WELCOME }, { codes: [CODE] });
+  ended(r, 'signed_in');
+  assert.deepEqual(r.posts.map(p => p.params.code), [CODE]);
 });
 
 test('code about to expire: not sent, asked for again', async b => {
@@ -360,7 +391,73 @@ for (const [name, script] of [['', ''], [', hiding the event', '<script>document
   });
 }
 
+// A page may hide the "submit" event from everybody who listens later than itself.
+const FIRST = `<script>addEventListener('submit', e => { window.onway?.(); e.stopImmediatePropagation(); }, true)</script>`;
+test('target changed when the form is sent, event caught by the window: the other site gets nothing', async b => {
+  const other = b.mount({ 'POST /in': WELCOME });
+  const r = await run(b, { '/': FIRST + form() + `<script>onway = () => { document.forms[0].action = '${b.otherHttp}/${other}/in'; }</script>`, 'POST /in': WELCOME });
+  ended(r, 'error', 'cross_site_form');
+  await sleep(500);
+  assert.equal(b.site.log.filter(l => l.mount === other).length, 0);
+  await clean(b, r.tab);
+});
+test('form that would put the password into the address, event caught by the window: not sent', async b => {
+  const r = await run(b, { '/': FIRST + form().replace('method=post', ''), '/in': WELCOME });
+  ended(r, 'error', 'no_submit');
+  await sleep(500);
+  assert.ok(!b.site.log.some(l => l.mount === r.mount && l.url.includes('p=t')));
+  await clean(b, r.tab);
+});
+for (const [how, script] of [['a click handler that stops the click', `document.querySelector('button').onclick = e => { e.preventDefault(); go(); }`], ['a click handler that takes the form away', `document.querySelector('button').onclick = () => { go(); document.forms[0].remove(); }`]]) {
+  test(`form without a method, sent by ${how}`, async b => {
+    const r = await run(b, { '/': `<title>x</title><div id=app>${form().replace('method=post', '')}</div><script>${SENDER} const f = document.forms[0], go = () => send('in', { p: f.p.value }).then(() => { app.innerHTML = '<h1>Welcome in</h1>'; }); ${script}</script>`, 'POST /in': 'ok' });
+    ended(r, 'signed_in');
+    assert.deepEqual(r.posts.map(p => p.params), [{ p: PW }]);
+  });
+}
+
+// --- pages that write themselves anew: document.open() takes away every listener, also ours
+
+const written = html => `document.open(); document.write(${JSON.stringify(html).replaceAll('</', '<\\/')}); document.close();`;
+test('written page after the user name: emptied in the same turn, although the answer is slow', async b => {
+  const mount = b.mount({
+    '/': `<title>1</title><form><input name=u autocomplete=username><button>Next</button></form><script>${SENDER} document.forms[0].onsubmit = async e => { e.preventDefault(); await send('name', {}); ${written('<title>2</title><form method=post action=in><input name=p type=password><button>Sign in</button></form>')} }</script>`,
+    'POST /name': 'ok', 'POST /in': async () => { await sleep(3000); return WELCOME; },
+  });
+  const tab = await b.open(`${b.http}/${mount}/`), running = b.signIn(tab, { values: login });
+  await until('the post', () => b.posts(mount).some(p => p.path === '/in'));
+  assert.equal(await b.eval(tab, 'document.forms[0].p.value'), '');
+  ended(await running, 'signed_in');
+  assert.equal(b.posts(mount).at(-1).params.p, PW);
+  await clean(b, tab, 1);
+});
+test('written page, scripted form: leaving empties it, also after Back', async b => {
+  const page = `<title>2</title><form><input name=u autocomplete=username><input name=p type=password><button>Sign in</button></form><script>document.forms[0].onsubmit = e => { e.preventDefault(); setTimeout(() => { location = 'away'; }, 700); }</script>`;
+  const mount = b.mount({ '/': `<title>1</title><script>setTimeout(() => { ${written(page)} }, 1200)</script><form><input name=u autocomplete=username><input name=x><input name=p type=password><button>Sign in</button></form>`, '/away': WELCOME });
+  const tab = await b.open(`${b.http}/${mount}/`);
+  const r = await b.signIn(tab, { values: login, onForm: () => sleep(2500).then(() => undefined) });
+  ended(r, 'signed_in');
+  await clean(b, tab, 1);
+});
+test('written page that changes the target when the form is sent: the other site gets nothing', async b => {
+  const other = b.mount({ 'POST /in': WELCOME });
+  const page = `<title>2</title><form method=post action=in><input name=p type=password><button>Sign in</button></form><script>document.forms[0].onsubmit = e => { e.target.action = '${b.otherHttp}/${other}/in'; }</script>`;
+  const r = await run(b, { '/': `<title>1</title><form><input name=u autocomplete=username><button>Next</button></form><script>${SENDER} document.forms[0].onsubmit = async e => { e.preventDefault(); await send('name', {}); ${written(page)} }</script>`, 'POST /name': 'ok', 'POST /in': WELCOME });
+  ended(r, 'error', 'cross_site_form');
+  await sleep(500);
+  assert.equal(b.site.log.filter(l => l.mount === other).length, 0);
+  await clean(b, r.tab);
+});
+
 // --- odd forms
+
+const NAMES = ['parentNode', 'nodeType', 'nodeName', 'localName', 'ownerDocument', 'childNodes', 'isConnected', 'textContent', 'contains', 'matches', 'getRootNode', 'getAttribute', 'hasAttribute', 'setAttribute', 'getBoundingClientRect', 'checkVisibility',
+  'querySelectorAll', 'querySelector', 'addEventListener', 'removeEventListener', 'dispatchEvent', 'elements', 'action', 'method', 'target', 'submit', 'requestSubmit', 'checkValidity', 'shadowRoot', 'openOrClosedShadowRoot', 'form', 'host', 'defaultView', 'body', 'documentElement', 'readyState', 'URL', 'baseURI', 'getElementById', 'data', 'value', 'type'];
+test('fields and forms named like the properties we read', async b => {
+  const r = await run(b, { '/': `<title>x</title><form method=post action=in>${NAMES.map(n => `<input type=hidden name=${n}>`).join('')}<label for=user>User</label><input id=user aria-labelledby=user name=u autocomplete=username><input name=p type=password><button>Sign in</button></form>${NAMES.map(n => `<form name=${n}></form><img name=${n}>`).join('')}`, 'POST /in': WELCOME });
+  ended(r, 'signed_in');
+  assert.equal(r.posts[0].params.p, PW);
+});
 
 test('closed shadow root', async b => {
   const r = await run(b, { '/': `<title>x</title><div id=h></div><script>${SENDER} window.roots = [h.attachShadow({ mode: 'closed' })]; roots[0].innerHTML = '<div><input autocomplete=username><input type=password><button>Sign in</button></div>';
@@ -470,6 +567,17 @@ test('sent on to a page without encryption: nothing is asked for', async b => {
   ended(r, 'failed', 'unclear');
 });
 
+test('only the user name was given: the password is asked for again, nothing counts as refused', async b => {
+  const r = await run(b, { '/': form(), 'POST /in': form() }, { onForm: (m, n, id) => (n === 1 ? { type: 'fill', id, step: 1, origin: m.origin, values: { username: USER } } : { type: 'end', id }) });
+  ended(r, 'ended');
+  assert.deepEqual(needs(r), ['username+password', 'username+password']);
+});
+test('only the password was given, and it is wrong: refused', async b => {
+  const r = await run(b, { '/': form(), 'POST /in': form() }, { values: { password: PW } });
+  ended(r, 'failed', 'rejected');
+  assert.equal(r.posts.length, 1);
+});
+
 // --- finding tabs, starting
 
 test('find_tabs', async b => {
@@ -498,6 +606,13 @@ test('start: wrong origin, missing tab, busy tab', async b => {
   ended(await b.signIn(987654), 'error', 'no_tab');
   const r = await b.signIn(tab, { onForm: async (m, n, id) => { ended(await b.signIn(tab), 'error', 'tab_busy'); return { type: 'end', id }; } });
   ended(r, 'ended');
+});
+test('a tab the browser has put to sleep: says so, and does not wake it', async b => {
+  const mount = b.mount({ '/': form() }), url = `${b.http}/${mount}/`, tab = await b.open(url);
+  await b.help('tabs', 'discard', tab);
+  const t = await until('a sleeping tab', async () => (await b.help('tabs', 'query', {})).find(x => x.url === url && x.discarded));
+  ended(await b.signIn(t.id), 'error', 'tab_not_loaded');
+  await b.help('tabs', 'remove', t.id);
 });
 test('a fill with a wrong step or with values nobody asked for', async b => {
   const mount = b.mount({ '/': form(), 'POST /in': WELCOME }), tab = await b.open(`${b.http}/${mount}/`);

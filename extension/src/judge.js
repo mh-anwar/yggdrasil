@@ -2,7 +2,7 @@
 
 /**
  * seen: what page.js reports (see look() there).
- * op: { given: names asked for so far, last: names of the last fill, changed: a new document since then,
+ * op: { given: names filled in so far, changed: a new document since then,
  *       sameSite, age: ms since the submit }
  * Returns null (keep watching) or { form, rejected } or { outcome, reason } or { weak: verdict for when time is up }.
  */
@@ -17,7 +17,8 @@ export function judge(seen, op) {
   if (needs.length) {
     if (op.changed && !op.sameSite) return { form: true, rejected: false };
     if (seen.captcha === 'new') return user('captcha');
-    if (op.changed || seen.error || seen.reset) {
+    // An emptied field says nothing at first: many pages empty it while they send the code.
+    if (op.changed || seen.error || seen.reset || (seen.emptied && !seen.busy && op.age > 5000)) {
       return needs.length === 1 && needs[0] === 'code' ? { form: true, rejected: true } : { outcome: 'failed', reason: 'rejected' };
     }
     return seen.captcha === 'old' && op.age > 5000 ? user('captcha') : null;

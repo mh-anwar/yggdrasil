@@ -15,11 +15,11 @@ const MUTATIONS = [
   ['the origin of the first page', '^start: wrong origin', ['background.js', "if (parse(tab.url)?.origin !== op.origin)", 'if (false)'], ['background.js', 'if (op.step === 0 && s.origin !== op.origin)', 'if (false)']],
   ['https only', '^access taken|^sent on to a page', ['address.js', "return u.protocol === 'https:' || [", 'return true || [']],
   ['no form to an unsafe address', 'without encryption', ['background.js', 'if (!isSafeOrigin(form.action))', 'if (false)']],
-  ['the target is looked at again after typing', '^target changed when the (user name|password)', ['page.js', 'if (found.target.origin !== m.action)', 'if (false)'], ['page.js', 'if (to.origin !== guard.action)', 'if (false)']],
-  ['the target is looked at when the form is sent', '^target changed when the form is sent', ['page.js', 'if (to.origin !== guard.action)', 'if (false)']],
-  ['the target is looked at although the event is hidden', '^target changed when the form is sent, hiding', ['page.js', '.defaultView.stop()', '.defaultView']],
+  ['the target is looked at again after typing', '^target changed when the (user name|password)', ['page.js', 'if (found.target.origin !== m.action)', 'if (false)'], ['page.js', 'if (to.origin !== guard.action)', 'if (false)'], ['page.js', 'targetOf(form, found.button).origin !== guard.action', 'false']],
+  ['the target is looked at when the form is sent', '^target changed when the form is sent', ['page.js', 'if (to.origin !== guard.action)', 'if (false)'], ['page.js', 'targetOf(form, found.button).origin !== guard.action', 'false']],
+  ['the target is looked at although the event is hidden', '^target changed when the form is sent, hiding', ['page.js', 'windowOf(form).stop()', '0']],
   ['no password in an address', 'into the address', ['page.js', '(to.get && guard.secret)', 'false']],
-  ['clobbered properties', '^an input named "action"', ['page.js', 'Element.prototype.getAttribute.call(el, name)', "(name === 'action' ? String(el.action?.value ?? el.action) : el.getAttribute(name))"]],
+  ['clobbered properties', '^an input named "action"', ['page.js', "attr = (el, name) => rawAttr(el, name)", "attr = (el, name) => (name === 'action' ? String(el.action?.value ?? el.action) : rawAttr(el, name))"]],
   ['only visible fields', '(hidden|transparent) password', ['page.js', 'if (r.width <= 1', 'return true; if (r.width <= 1']],
   ['only type=password', 'shown as plain text|turned into plain text', ['page.js', "if (found.password && found.password.type !== 'password')", 'if (false)'], ['fields.js', "const secret = all.filter(d => d.type === 'password'", "const secret = all.filter(d => (d.type === 'password' || has(d, 'current-password'))"]],
   ['sign-up forms', '^nothing filled: sign-up form with one', ['page.js', 'W.isSignUp(about())) return { needs: []', 'false) return { needs: []']],
@@ -35,6 +35,17 @@ const MUTATIONS = [
   ['values written back are noticed', '^a page that writes the password back', ['page.js', 'ok: before && isClean()', 'ok: isClean()']],
   ['old codes are not sent', '^code (about to|that) expire', ['page.js', '!(Date.now() < m.expires_at - CODE_MARGIN)', 'false']],
   ['a code is sent once', '^React-style boxes', ['page.js', 'if (sentItself()) return pressed();', '']],
+  ['listeners survive document.open()', '^written page', ['page.js', 'function listen(field) {', 'let heard = 0; function listen(field) { if (heard++) return;']],
+  ['the form is looked at although the event was never seen', 'caught by the window', ['page.js', 'if (really) guard.blocked =', 'if (really && e) guard.blocked ='], ['page.js', 'targetOf(form, found.button).origin !== guard.action', 'false']],
+  ['a code field gets a second to send itself', '^one code field', ['page.js', 'if (!guard.codeOnly) return press();', 'return press();']],
+  ['shadowed parentNode', '^fields and forms named', ['page.js', 'const up = n => parentOf(n)', 'const up = n => n.parentNode']],
+  ['names actually filled', '^only the user name was given', ['background.js', 'op.sending = Object.keys(m.values)', 'op.sending = op.needs']],
+  ['sleeping tabs', '^a tab the browser has put', ['background.js', 'if (tab.discarded)', 'if (false)']],
+  ['an update waits', '^an update waits', ['background.js', '!ops.size && !approvals.length', '!ops.size']],
+  ['the popup is refused in a tab', '^the popup opened as an ordinary', ['background.js', '  return false;\n}\nfunction refusePopup', '  return true;\n}\nfunction refusePopup']],
+  ['the window of a notification works once', '^a click on the notification', ['background.js', 'return ownWindows.delete(w)', 'return true']],
+  ['popup: a second click on Remove', '^popup: a second click', ['popup.js', 'function showRules({ rules, default: other }) {\n  movedAt = performance.now();', 'function showRules({ rules, default: other }) {']],
+  ['popup: a held key', '^popup: holding', ['popup.js', 'if (e.repeat && ', 'if (false && '], ['popup.js', "$('questions-title').focus();", "$('questions').querySelector('button:enabled')?.focus();"]],
   ['nothing half filled', '(six boxes for|too short)', ['page.js', '!found.fits(v.code)', 'false']],
   ['no new window', 'opens a new window', ['page.js', "away: !(", 'away: false && !(']],
   ['text of other frames', '^frame of another site', ['background.js', 'frameIds: [0]', 'allFrames: true'], ['background.js', 's.frameId !== 0 || ', ''], ['background.js', 'if (op.step === 0 && s.origin !== op.origin)', 'if (false)']],
@@ -42,15 +53,15 @@ const MUTATIONS = [
   ['no focus', '^a required box', ['page.js', '!HTMLFormElement.prototype.checkValidity.call(form)', 'false']],
   ['nothing in the console', '^normal form$', ['page.js', "guard = { form", "console.log(m.values.password); guard = { form"]],
   ['no text of the page in messages', '^normal form$', ['background.js', "send({ type: 'form',", "send({ type: 'form', title: 'Login',"]],
-  ['codes are not remembered by the browser', '^Steam', ['page.js', "el.setAttribute('autocomplete', 'off')", '0']],
+  ['codes are not remembered by the browser', '^Steam', ['page.js', "setAttr(el, 'autocomplete', 'off')", '0']],
   ['popup: names are text', '^popup: names', ['popup.js', "const name = s => make('bdi', null, s);", "const name = s => { const e = make('bdi'); e.innerHTML = s; return e; };"]],
   ['popup: only real clicks', '^popup: a script', ['popup.js', 'e.isTrusted && ', '']],
   ['popup: no click right after a move', '^popup: a script', ['popup.js', 'performance.now() - movedAt > GUARD', 'true']],
   ['popup: an account has to be picked', '^popup: several', ['popup.js', "b.disabled = several && decision.startsWith('allow');", '']],
 ];
 
-/** Firefox: hides clobbered properties and forgets emptied fields by itself; its driver is too slow to click right after a move. */
-const ONLY_CHROMIUM = ['clobbered properties', 'codes are not remembered by the browser', 'popup: no click right after a move'];
+/** Firefox: cannot be told that an update waits; hides clobbered properties and forgets emptied fields by itself; its driver is too slow to click right after a move. */
+const ONLY_CHROMIUM = ['shadowed parentNode', 'an update waits', 'popup: a second click on Remove', 'clobbered properties', 'codes are not remembered by the browser', 'popup: no click right after a move'];
 
 let bad = 0;
 MUTATIONS.forEach(([name, cases, ...changes], i) => {

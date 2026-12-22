@@ -28,5 +28,7 @@ summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 #rules li { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
 #rules .quiet { display: block; font-size: 12.5px; }
 #add { border: 1px solid var(--line); border-radius: 8px; margin: 10px 0; display: grid; gap: 6px; }
+[hidden] { display: none !important; }
+button { overflow-wrap: anywhere; }
 #add label { display: grid; grid-template-columns: 64px 1fr; gap: 8px; align-items: center; }
 #add input, #add select { width: 100%; min-width: 0; }

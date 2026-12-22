@@ -83,7 +83,7 @@ class Link {
 }
 
 export class Browser {
-  constructor(kind) { this.kind = kind; this.count = 0; this.links = []; this.everything = []; this.requests = []; }
+  constructor(kind, dist = DIST) { this.kind = kind; this.dist = dist; this.count = 0; this.links = []; this.everything = []; this.requests = []; }
 
   async start() {
     const T = this.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yx-'));
@@ -144,7 +144,7 @@ export class Browser {
       'marionette.port': 0, 'network.dns.localDomains': 'login.example.test,www.example.test,example.test,other.test,plain.test', 'extensions.webextensions.uuids': JSON.stringify({ 'agent-sign-in@yggdrasil': uuid }),
       'datareporting.policy.dataSubmissionEnabled': false, 'toolkit.telemetry.enabled': false, 'app.update.enabled': false, 'extensions.update.enabled': false, 'browser.shell.checkDefaultBrowser': false,
       'browser.aboutwelcome.enabled': false, 'browser.dom.window.dump.enabled': true, 'devtools.console.stdout.content': true, 'devtools.console.stdout.chrome': true, 'network.captive-portal-service.enabled': false, 'network.connectivity-service.enabled': false,
-      'services.settings.server': 'data:,', 'browser.newtabpage.enabled': false, 'browser.startup.page': 0, 'dom.ipc.processCount': 2, 'dom.ipc.processPrelaunch.enabled': false,
+      'services.settings.server': 'data:,', 'browser.newtabpage.enabled': false, 'dom.disable_open_during_load': true, 'browser.startup.page': 0, 'dom.ipc.processCount': 2, 'dom.ipc.processPrelaunch.enabled': false,
     };
     fs.writeFileSync(`${T}/profile/user.js`, Object.entries(prefs).map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});`).join('\n'));
     this.spawn('firefox', ['--headless', '--no-remote', '--profile', `${T}/profile`, '--marionette'], { MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1' });
@@ -164,13 +164,13 @@ export class Browser {
     this.marionette = (name, params = {}) => new Promise((ok, bad) => { open.set(++n, { ok, bad }); const m = Buffer.from(JSON.stringify([0, n, name, params])); s.write(m.length + ':'); s.write(m); });
     await this.marionette('WebDriver:NewSession', { acceptInsecureCerts: true });
     await this.marionette('Addon:Install', { path: `${T}/helper`, temporary: true });
-    await this.marionette('Addon:Install', { path: path.join(DIST, 'firefox'), temporary: true });
+    await this.marionette('Addon:Install', { path: path.join(this.dist, 'firefox'), temporary: true });
   }
 
   async startChromium() {
     const T = this.dir, root = `${os.homedir()}/.cache/ms-playwright`;
     const exe = process.env.YGG_CHROMIUM || fs.readdirSync(root).filter(d => /^chromium-\d+$/.test(d)).sort().map(d => `${root}/${d}/chrome-linux64/chrome`).filter(f => fs.existsSync(f)).pop();
-    const ours = path.join(DIST, 'chromium');
+    const ours = path.join(this.dist, 'chromium');
     this.spawn(exe, ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--ignore-certificate-errors', '--disable-gpu', '--password-store=basic', '--enable-logging=stderr',
       '--host-resolver-rules=MAP *.test 127.0.0.1, MAP localhost 127.0.0.1, EXCLUDE 127.0.0.1', `--user-data-dir=${T}/profile`, '--remote-debugging-port=0', `--disable-extensions-except=${ours},${T}/helper`, `--load-extension=${ours},${T}/helper`, 'about:blank']);
     const [port, id] = await until('devtools', () => { const l = fs.readFileSync(`${T}/profile/DevToolsActivePort`, 'utf8').split('\n'); return l[1] && l; }, 60000);
@@ -237,16 +237,7 @@ export class Browser {
       await this.inChrome(`gBrowser.selectedTab = gBrowser.addTab(${JSON.stringify(url)}, { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() }); done(1)`);
       const handle = await until('the popup tab', async () => (await this.marionette('WebDriver:GetWindowHandles')).find(h => !old.includes(h)));
       await this.marionette('WebDriver:SwitchToWindow', { handle, focus: true });
-const js = async code => JSON.parse((await this.marionette('WebDriver:ExecuteScript', { script: `return JSON.stringify(${code}) ?? "null"`, args: [] })).value);
-      const find = async selector => (await this.marionette('WebDriver:FindElement', { using: 'css selector', value: selector })).value;
-      return {
-        js,
-        ask: async code => JSON.parse((await this.marionette('WebDriver:ExecuteAsyncScript', { script: `const done = arguments[arguments.length - 1], api = window.wrappedJSObject?.browser ?? browser; (${code}).then(x => done(JSON.stringify(x)), e => done(JSON.stringify(String(e))))`, args: [], sandbox: null })).value),
-        click: async selector => this.marionette('WebDriver:ElementClick', { id: Object.values(await find(selector))[0] }),
-        key: value => this.marionette('WebDriver:PerformActions', { actions: [{ type: 'key', id: 'k', actions: [{ type: 'keyDown', value }, { type: 'keyUp', value }] }] }),
-        shot: async file => fs.writeFileSync(file, Buffer.from((await this.marionette('WebDriver:TakeScreenshot', { full: false })).value, 'base64')),
-        close: async () => { await this.marionette('WebDriver:CloseWindow'); await this.marionette('WebDriver:SwitchToWindow', { handle: before.value }); },
-      };
+      return { ...this.firefoxPage(), close: async () => { await this.marionette('WebDriver:CloseWindow'); await this.marionette('WebDriver:SwitchToWindow', { handle: before.value }); } };
     }
     const { targetId } = await this.cdp('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await this.cdp('Target.attachToTarget', { targetId, flatten: true });
@@ -254,18 +245,7 @@ const js = async code => JSON.parse((await this.marionette('WebDriver:ExecuteScr
     await c('Network.enable'); await c('Page.enable'); await c('Runtime.enable');
     await c('Emulation.setDeviceMetricsOverride', { width: 420, height: 640, deviceScaleFactor: 1, mobile: false });
     await c('Page.navigate', { url: `chrome-extension://${fixture('extension-ids.json').chromium[0]}/popup.html${query}` });
-    const js = async code => { const r = await c('Runtime.evaluate', { expression: `JSON.stringify(${code}) ?? "null"` }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description); return JSON.parse(r.result.value); };
-    return {
-      js, cdp: c,
-      ask: async code => { const r = await c('Runtime.evaluate', { expression: `(api => ${code})(chrome).then(x => JSON.stringify(x))`, awaitPromise: true }); return JSON.parse(r.result.value); },
-      click: async selector => {
-        const [x, y] = await js(`(e => { e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })(document.querySelector(${JSON.stringify(selector)}))`);
-        for (const type of ['mousePressed', 'mouseReleased']) await c('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
-      },
-      key: async key => { const code = { Tab: 9, Enter: 13 }[key]; for (const type of ['keyDown', 'keyUp']) await c('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: code, ...(key === 'Enter' && type === 'keyDown' ? { text: '\r' } : {}) }); },
-      shot: async file => fs.writeFileSync(file, Buffer.from((await c('Page.captureScreenshot')).data, 'base64')),
-      close: () => this.cdp('Target.closeTarget', { targetId }).catch(() => {}),
-    };
+    return this.chromiumPage(c, targetId);
   }
 
   /** Runs a script in Firefox's own window. */
@@ -280,6 +260,72 @@ const js = async code => JSON.parse((await this.marionette('WebDriver:ExecuteScr
     }
     const { targetInfos } = await this.cdp('Target.getTargets');
     await this.cdp('Target.closeTarget', { targetId: targetInfos.find(t => t.type === 'service_worker' && t.url === this.worker.url).targetId });
+  }
+
+  /** Drives the page Marionette is switched to. */
+  firefoxPage() {
+    const js = async code => JSON.parse((await this.marionette('WebDriver:ExecuteScript', { script: `return JSON.stringify(${code}) ?? "null"`, args: [] })).value);
+    const find = async selector => (await this.marionette('WebDriver:FindElement', { using: 'css selector', value: selector })).value;
+    return {
+      js,
+      ask: async code => JSON.parse((await this.marionette('WebDriver:ExecuteAsyncScript', { script: `const done = arguments[arguments.length - 1], api = window.wrappedJSObject?.browser ?? browser; (${code}).then(x => done(JSON.stringify(x)), e => done(JSON.stringify(String(e))))`, args: [], sandbox: null })).value),
+      click: async selector => this.marionette('WebDriver:ElementClick', { id: Object.values(await find(selector))[0] }),
+      key: value => this.marionette('WebDriver:PerformActions', { actions: [{ type: 'key', id: 'k', actions: [{ type: 'keyDown', value }, { type: 'keyUp', value }] }] }),
+      shot: async file => fs.writeFileSync(file, Buffer.from((await this.marionette('WebDriver:TakeScreenshot', { full: false })).value, 'base64')),
+      hold: async ms => { // a key that is pressed again without having been let go repeats
+        const down = { type: 'keyDown', value: '\uE007' }, actions = [];
+        for (let t = 0; t < ms; t += 60) actions.push(down, { type: 'pause', duration: 60 });
+        await this.marionette('WebDriver:PerformActions', { actions: [{ type: 'key', id: 'k', actions: [...actions, { type: 'keyUp', value: '\uE007' }] }] });
+      },
+    };
+  }
+  /** Drives a page through the DevTools protocol. */
+  chromiumPage(c, targetId) {
+    const js = async code => { const r = await c('Runtime.evaluate', { expression: `JSON.stringify(${code}) ?? "null"` }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description); return JSON.parse(r.result.value); };
+    return {
+      js, cdp: c,
+      ask: async code => { const r = await c('Runtime.evaluate', { expression: `(api => ${code})(chrome).then(x => JSON.stringify(x))`, awaitPromise: true }); return JSON.parse(r.result.value); },
+      click: async selector => {
+        const [x, y] = await js(`(e => { e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })(document.querySelector(${JSON.stringify(selector)}))`);
+        for (const type of ['mousePressed', 'mouseReleased']) await c('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+      },
+      key: async key => { const code = { Tab: 9, Enter: 13 }[key]; for (const type of ['keyDown', 'keyUp']) await c('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: code, ...(key === 'Enter' && type === 'keyDown' ? { text: '\r' } : {}) }); },
+      hold: async ms => {
+        const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+        for (let t = 0; t < ms; t += 60) { await c('Input.dispatchKeyEvent', { type: 'keyDown', ...enter, text: '\r', autoRepeat: t > 0 }); await sleep(60); }
+        await c('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
+      },
+      shot: async file => fs.writeFileSync(file, Buffer.from((await c('Page.captureScreenshot')).data, 'base64')),
+      close: () => this.cdp('Target.closeTarget', { targetId }).catch(() => {}),
+    };
+  }
+  inWorker = async code => { const r = await this.cdp('Runtime.evaluate', { expression: code, awaitPromise: true }, this.workerSession); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description); return r.result.value; };
+  /** Tells the extension of a click on its notification, as the browser would. */
+  clickNotification(id) {
+    if (this.kind === 'chromium') return this.inWorker(`chrome.notifications.onClicked.dispatch(${JSON.stringify(id)})`);
+    return this.inChrome(`(async () => { const { ExtensionParent } = ChromeUtils.importESModule('resource://gre/modules/ExtensionParent.sys.mjs');
+      const api = await ExtensionParent.apiManager.asyncGetAPI('notifications', WebExtensionPolicy.getByID('agent-sign-in@yggdrasil').extension, 'addon_parent');
+      api.notificationsMap.emit('clicked', ${JSON.stringify(id)}); })().then(() => done(1), e => done(String(e)))`);
+  }
+  /** Drives an open page of the extension. */
+  async attach(tab) {
+    if (this.kind === 'chromium') return this.target(t => t.url === tab.url);
+    this.home ??= (await this.marionette('WebDriver:GetWindowHandle')).value;
+    for (const handle of await this.marionette('WebDriver:GetWindowHandles')) {
+      await this.marionette('WebDriver:SwitchToWindow', { handle, focus: false });
+      if ((await this.marionette('WebDriver:GetCurrentURL')).value === tab.url) return this.firefoxPage();
+    }
+    throw new Error('no window shows ' + tab.url);
+  }
+  async detach() { if (this.home) await this.marionette('WebDriver:SwitchToWindow', { handle: this.home }); }
+  async target(which) {
+    const { targetId } = await until('the page', async () => (await this.cdp('Target.getTargets')).targetInfos.find(t => t.type === 'page' && which(t)));
+    const { sessionId } = await this.cdp('Target.attachToTarget', { targetId, flatten: true });
+    return this.chromiumPage((m, p) => this.cdp(m, p, sessionId), targetId);
+  }
+  async toolbarPopup() {
+    await this.inWorker('chrome.action.openPopup()');
+    return this.target(t => t.url.endsWith('/popup.html'));
   }
 
   /** Every file the browser left behind, and its console output. */

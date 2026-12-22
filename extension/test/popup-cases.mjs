@@ -1,4 +1,5 @@
-// The popup, with real mouse and keyboard events. Runs last: opening it changes tabs.
+// The popup, with real mouse and keyboard events. The build for these tests lets it work in an ordinary tab, where a test can
+// reach it (test-build.mjs); real-popup-cases.mjs checks the package as it is.
 import assert from 'node:assert/strict';
 import { fixture, sleep, until } from './harness.mjs';
 
@@ -26,9 +27,8 @@ test('popup: a question, each kind of answer', b => withPopup(b, async p => {
     ask(b, q);
     await shown(p, 1);
     assert.equal(await p.js(`document.querySelector('article h2').textContent`), 'claude wants to sign in to github.com');
-    const [text, notes] = await p.ask(`Promise.all([api.action.getBadgeText({}), api.notifications.getAll()])`);
-    assert.equal(text, '1');
-    if (b.kind === 'chromium') assert.deepEqual(Object.keys(notes), [q.id]); // a headless Firefox shows none
+    assert.equal(await p.ask(`api.action.getBadgeText({})`), '1');
+    if (b.kind === 'chromium') await until('the notification', async () => Object.keys(await p.ask(`api.notifications.getAll()`)).join() === q.id); // a headless Firefox shows none
     assert.match(await texts(p), /claude wants to sign in to github\.com.*mo@example\.com.*GitHub/);
     await sleep(450);
     const answer = nextAnswer(b);
@@ -42,8 +42,9 @@ test('popup: a question, each kind of answer', b => withPopup(b, async p => {
 test('popup: a command says what it may do', b => withPopup(b, async p => {
   ask(b, command);
   await shown(p, 1);
+  assert.match(await texts(p), /The agent chose this command\. A web page it read may have put it up to that\./);
   assert.match(await texts(p), /It gets: the field api-key as API_TOKEN the user name as API_USER/);
-  assert.match(await texts(p), /codex wants to use a key for api\.example\.com.*Program: curl.*This program can read the key\. Allow only if you trust the agent with it\./);
+  assert.match(await texts(p), /codex wants to use a key for api\.example\.com.*Program: \/usr\/bin\/curl.*This program can read the key\. Allow only if you trust the agent with it\./);
 }));
 
 test('popup: a command says which fields it gets, and the login password stands out', b => withPopup(b, async p => {
@@ -91,6 +92,47 @@ for (const query of ['', '?window']) for (const withId of [true, false]) {
     await until('no notice', () => p.js(`document.getElementById('notice').hidden`));
   }, query));
 }
+
+test('popup: "Always allow" for a command names the program', b => withPopup(b, async p => {
+  ask(b, { ...command, always: true });
+  await shown(p, 1);
+  assert.equal(await p.js(`document.querySelector('[data-decision=allow_always]').textContent`), 'Always allow for /usr/bin/curl');
+  assert.doesNotMatch(await texts(p), /given on the spot/);
+  ask(b, { ...fixture('messages/approvals-inline.json').message.items[0], id: 'inline' });
+  await until('the other question', () => p.js(`!!document.querySelector('[data-id=inline]')`));
+  assert.equal(await p.js(`document.querySelector('[data-decision=allow_always]')`), null);
+  assert.match(await texts(p), /It runs code given on the spot/);
+}));
+
+test('popup: a second click on Remove does not reach the next rule', b => withPopup(b, async p => {
+  const d = b.daemon, rules = ['a', 'b', 'c'].map(x => ({ agent: 'claude', site: x + '.test', use: 'sign_in', action: 'allow' }));
+  const deleted = () => d.seen.filter(m => m.type === 'delete_rule').length, before = deleted();
+  let wait = d.next(m => m.type === 'get_rules', 8000);
+  await sleep(450);
+  await p.click('summary');
+  d.send({ type: 'rules', id: (await wait).id, default: 'ask', rules });
+  const row = n => until(n + ' rows', async () => await p.js(`document.querySelectorAll('#rules li').length`) === n);
+  await row(3); await sleep(450);
+  wait = d.next(m => m.type === 'delete_rule', 8000);
+  await p.click('#rules li button');
+  d.send({ type: 'rules', id: (await wait).id, default: 'ask', rules: rules.slice(1) });
+  await row(2);
+  if (b.kind !== 'chromium') return; // Firefox's driver is slower than the time without effect
+  await p.click('#rules li button');
+  await sleep(300);
+  assert.equal(deleted(), before + 1);
+}));
+
+test('popup: holding Enter answers one question only', b => withPopup(b, async p => {
+  const seen = () => b.daemon.seen.filter(m => m.type === 'answer').length, before = seen();
+  ask(b, ...[1, 2, 3].map(n => ({ ...question, id: 'held' + n })));
+  await shown(p, 3);
+  await sleep(450);
+  await p.hold(1800);
+  await sleep(300);
+  assert.equal(seen(), before + 1);
+  assert.equal(await p.js(`document.activeElement.id`), 'questions-title');
+}));
 
 test('popup: several accounts, one has to be picked', b => withPopup(b, async p => {
   const q = { ...question, id: 'many', accounts: [question.accounts[0], { id: 'keepassxc:2', account: 'work@example.com', name: 'GitHub work' }] };
@@ -152,6 +194,7 @@ test('popup: rules are listed, changed, removed and added', b => withPopup(b, as
   await p.click('summary');
   reply(await wait, rules);
   await rows(2);
+  await sleep(450);
   assert.match(await p.js(`document.getElementById('rules').innerText.replace(/\\s+/g, ' ')`), /claude on github\.com signing in.*any agent on mail\.example\.com authenticator codes/);
   assert.deepEqual(await p.js(`[...document.querySelectorAll('#rules select')].map(s => [s.value, s.options.length])`), [['allow', 3], ['never', 1]]);
 
@@ -161,6 +204,7 @@ test('popup: rules are listed, changed, removed and added', b => withPopup(b, as
   assert.deepEqual(m, { type: 'delete_rule', id: m.id, rule: rules[1] });
   reply(m, rules.slice(0, 1));
   await rows(1);
+  await sleep(450);
 
   wait = next('put_rule');
   await p.js(`document.querySelector('#rules select').focus()`);
@@ -168,6 +212,7 @@ test('popup: rules are listed, changed, removed and added', b => withPopup(b, as
   m = await wait;
   assert.deepEqual(m, { type: 'put_rule', id: m.id, rule: { ...rules[0], action: 'ask' } });
   reply(m, [m.rule]);
+  await sleep(600);
 
   await p.js(`document.getElementById('new-agent').value = '*', document.getElementById('new-site').value = ' Example.COM '`);
   wait = next('put_rule');
@@ -176,6 +221,31 @@ test('popup: rules are listed, changed, removed and added', b => withPopup(b, as
   assert.deepEqual(m.rule, { agent: '*', site: 'example.com', use: 'sign_in', action: 'allow' });
   d.send({ ...fixture('messages/error-rules_invalid.json').message, id: m.id });
   await until('the error', () => p.js(`document.getElementById('rules-note').textContent.includes('mistake')`));
+  // Keys for commands: a rule that allows names the program.
+  const disabled = () => p.js(`[...document.getElementById('new-action').options].map(o => o.disabled)`);
+  const pickUse = async (use, program) => p.js(`(() => { const u = document.getElementById('new-use'), q = document.getElementById('new-program'); u.value = '${use}'; u.dispatchEvent(new Event('change')); q.value = '${program}'; q.dispatchEvent(new Event('input')); return 1; })()`);
+  await pickUse('command', '');
+  assert.deepEqual(await disabled(), [true, false, false]);
+  await pickUse('*', '');
+  assert.deepEqual(await disabled(), [true, false, false]);
+  await pickUse('command', '/usr/bin/gh');
+  assert.deepEqual(await disabled(), [false, false, false]);
+  await p.js(`document.getElementById('new-site').value = 'github.com', document.getElementById('new-agent').value = 'claude', document.getElementById('new-action').value = 'allow'`);
+  wait = next('put_rule');
+  await p.click('#new-save');
+  m = await wait;
+  const named = fixture('messages/put_rule-program.json').message.rule;
+  assert.deepEqual(m.rule, named);
+  reply(m, [named, { agent: '*', site: 'x.test', use: 'command', action: 'ask' }]);
+  await rows(2);
+  assert.match(await p.js(`document.getElementById('rules').innerText`), /in \/usr\/bin\/gh/);
+  assert.deepEqual(await p.js(`[...document.querySelectorAll('#rules select')].map(s => s.options.length)`), [3, 2]);
+  await sleep(450);
+  wait = next('delete_rule');
+  await p.click('#rules li button');
+  m = await wait;
+  assert.deepEqual(m.rule, named);
+  reply(m, []);
   if (process.env.YGG_SHOTS) await p.shot(`${process.env.YGG_SHOTS}/${b.kind}-rules.png`);
 }));
 
@@ -216,6 +286,7 @@ test('popup: says so when the program is missing', async b => {
     await until('no text', () => p.js(`document.getElementById('trouble').hidden`));
   } finally { b.silent = false; await p.close(); }
 });
+
 
 // Last, because the extension is gone afterwards.
 test('the extension stops while a page is filled: the page empties itself', async b => {
