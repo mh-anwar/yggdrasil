@@ -1086,7 +1086,7 @@ func TestSurface(t *testing.T) {
 		surf.send("5", signIn(gh))
 		surf.tabs("exact", at(7, gh), at(8, gh))
 		e := surf.failsWith("5", proto.AmbiguousTab)
-		if e.Tabs[0].Browser != "agentsurf" {
+		if e.Tabs[0].Browser != "agentsurf" || strings.HasPrefix(e.Tabs[0].Choice, "-") {
 			t.Error(e.Tabs)
 		}
 		a.send("5", proto.SignIn{URL: gh, Choice: e.Tabs[1].Choice})
