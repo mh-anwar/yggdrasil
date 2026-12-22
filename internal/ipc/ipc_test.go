@@ -157,6 +157,30 @@ func TestDialKeePassXC(t *testing.T) {
 	}
 }
 
+// Under YGG_HOME, which tests use, only XDG_RUNTIME_DIR counts: the usual
+// place holds the KeePassXC of whoever runs the test. Nothing is connected to
+// here, only the addresses are looked at.
+func TestTestsNeverReachTheRealKeePassXC(t *testing.T) {
+	t.Setenv("YGG_HOME", "/throwaway")
+	for _, runtime := range []string{"", "relative"} {
+		t.Setenv("XDG_RUNTIME_DIR", runtime)
+		for _, folder := range []string{"", "/var/folders/x"} {
+			if got := keepassxcAddresses(folder); len(got) > 0 {
+				t.Errorf("%q, %q: %q", runtime, folder, got)
+			}
+		}
+	}
+	t.Setenv("XDG_RUNTIME_DIR", "/throwaway/run")
+	if got := keepassxcAddresses("/var/folders/x"); len(got) != 2 || !strings.HasPrefix(got[0], "/throwaway/run/") || !strings.HasPrefix(got[1], "/throwaway/run/") {
+		t.Errorf("%q", got)
+	}
+	t.Setenv("YGG_HOME", "")
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	if got := keepassxcAddresses(""); len(got) != 2 || !strings.HasPrefix(got[0], "/run/user/") {
+		t.Errorf("%q", got)
+	}
+}
+
 // serve says hi to everybody until the listener fails.
 func serve(l net.Listener) (over chan struct{}) {
 	over = make(chan struct{})

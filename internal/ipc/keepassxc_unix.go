@@ -3,6 +3,7 @@
 package ipc
 
 import (
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -12,11 +13,17 @@ import (
 const keepassxcName = "org.keepassxc.KeePassXC.BrowserServer"
 
 func keepassxcAddresses(folder string) []string {
-	if folder != "" {
-		return []string{filepath.Join(folder, keepassxcName)}
-	}
 	dir := os.Getenv("XDG_RUNTIME_DIR")
-	if !filepath.IsAbs(dir) {
+	switch {
+	case os.Getenv("YGG_HOME") != "":
+		// A test must never reach the KeePassXC of whoever runs it, so there
+		// is nothing to fall back on.
+		if !filepath.IsAbs(dir) {
+			return nil
+		}
+	case folder != "":
+		return []string{filepath.Join(folder, keepassxcName)}
+	case !filepath.IsAbs(dir):
 		dir = "/run/user/" + strconv.Itoa(os.Getuid())
 	}
 	return []string{filepath.Join(dir, "app", "org.keepassxc.KeePassXC", keepassxcName), filepath.Join(dir, keepassxcName)}
@@ -25,7 +32,7 @@ func keepassxcAddresses(folder string) []string {
 // DialKeePassXC connects to the browser integration of the user's KeePassXC.
 // folder is where its socket is; if it is empty, where Linux has it.
 func DialKeePassXC(folder string) (net.Conn, error) {
-	var err error
+	var err error = fs.ErrNotExist
 	for _, addr := range keepassxcAddresses(folder) {
 		var c *net.UnixConn
 		if c, err = net.DialUnix("unix", nil, &net.UnixAddr{Name: addr, Net: "unix"}); err != nil {
