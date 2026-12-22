@@ -159,30 +159,44 @@ esac
   check(`typing in another window: no key of ${sent.length} was lost, no focus change`, sent.length > 50 && typed === sent && !events.length, `${sent}\n${typed}\n${events}`);
   watch.kill();
 
-  // --- the question is answered in the popup
+  // --- the package as it ships: the popup's page in an ordinary tab, where a browser tool could click, can do nothing
   rig.i3('workspace 2');
-  // With real keys: the page puts the focus on its first button, "Allow once".
-  const xdo = (...a) => rig.sh('xdotool', ...a);
-  xdo('windowfocus', '--sync', xdo('search', '--onlyvisible', '--class', 'firefox').split('\n')[0]);
-  xdo('key', 'ctrl+t'); await sleep(500);
-  xdo('type', `moz-extension://${firefox.uuid}/popup.html`); xdo('key', 'Return');
-  await sleep(2000);
-  xdo('key', 'Return');
+  const xdo = (...a) => rig.sh('xdotool', ...a), focus = name => xdo('windowfocus', '--sync', xdo('search', '--onlyvisible', '--class', name).split('\n')[0]);
+  for (const b of [firefox, chromium]) {
+    const page = await b.popup();
+    const text = await until('the refusal', () => page.js(`document.getElementById('trouble').textContent`));
+    await sleep(1000);
+    check(`${b.kind}: the popup in an ordinary tab is refused`, /only from the toolbar button/.test(text) && await page.js(`document.querySelectorAll('article, button[data-decision]').length`) === 0 && firefox.posts(asked).length === 0, text);
+    await page.close();
+  }
+
+  // --- a question is answered: in Firefox in the window behind the notification, in Chromium in the popup of the toolbar button
+  await firefox.clickNotification('any');
+  const tab = await until('the window of the notification', async () => (await firefox.help('tabs', 'query', {})).find(t => t.url.endsWith('/popup.html?window')));
+  const noticed = await firefox.attach(tab), first = 'article:first-of-type';
+  await until('the question', () => noticed.js(`!!document.querySelector('${first} h2')?.textContent.includes('codex wants to sign in to localhost')`));
+  await sleep(600);
+  await noticed.click(`${first} [data-decision="allow_once"]`);
   r = await question;
   used.push(firefox.posts(asked).at(-1)?.params.code);
-  check('allowed once in the popup: signed in', r.status === 'signed_in' && firefox.posts(asked).length === 2, r);
-  const spotPopup = await chromium.popup();
-  await until('the question about the shell', () => spotPopup.js(`document.querySelector('article')?.textContent.includes('/sh')`));
+  check('allowed once behind the notification: signed in', r.status === 'signed_in' && firefox.posts(asked).length === 2, r);
+
+  const toolbar = async () => { focus('[Cc]hromium'); await sleep(500); return chromium.toolbarPopup(); };
+  const spotPopup = await toolbar();
+  await until('the question about the shell', () => spotPopup.js(`!!document.querySelector('article')?.textContent.includes('/sh')`));
   check('a shell is asked about in spite of the rule, and cannot be allowed for good', await spotPopup.js(`!document.querySelector('button[data-decision="allow_always"]')`));
   await sleep(600);
   await spotPopup.click('button[data-decision="refuse"]');
   r = await spot;
   check('and gets nothing when refused', r.code === 'refused_by_user', r);
   await spotPopup.close();
+  await until('the window of the notification to close', async () => !(await firefox.help('tabs', 'query', {})).some(t => t.url.includes('/popup.html')));
+  await firefox.detach();
   const againUrl = `${chromium.http}/${chromium.mount(PAGES)}/login`;
   await chromium.open(againUrl);
   const second = codex.signIn({ url: againUrl });
-  const popup2 = await chromium.popup();
+  await sleep(1500);
+  const popup2 = await toolbar();
   await until('the second question', () => popup2.js(`!!document.querySelector('article h2')`));
   await sleep(600);
   await popup2.click('button[data-decision="never"]');
