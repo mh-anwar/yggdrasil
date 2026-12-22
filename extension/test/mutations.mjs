@@ -1,5 +1,5 @@
 // Checks the tests: takes one protection at a time out of a copy of the extension and expects the named cases to fail.
-//   node extension/test/mutations.mjs [firefox|chromium] [regexp of names]
+//   node extension/test/mutations.mjs [firefox|chromium] [regexp of names]      YGG_SHARD=1/3: only every third
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -34,7 +34,7 @@ const MUTATIONS = [
   ['frameworks drop their copy', '^React-style controlled', ['page.js', "wipe('always');", 'wipe(false);'], ['page.js', '    wipe(events);', '    wipe(false);']],
   ['values written back are noticed', '^a page that writes the password back', ['page.js', 'ok: before && isClean()', 'ok: isClean()']],
   ['old codes are not sent', '^code (about to|that) expire', ['page.js', '!(Date.now() < m.expires_at - CODE_MARGIN)', 'false']],
-  ['a code is sent once', '^React-style boxes', ['page.js', 'if (sentItself()) return pressed();', '']],
+  ['a code is sent once', '^React-style boxes', ['page.js', 'if (sentItself()) return pressed();', ''], ['page.js', 'else if (movedOn()) pressed();', '']],
   ['listeners survive document.open()', '^written page', ['page.js', 'function listen(field) {', 'let heard = 0; function listen(field) { if (heard++) return;']],
   ['the form is looked at although the event was never seen', 'caught by the window', ['page.js', 'if (really) guard.blocked =', 'if (really && e) guard.blocked ='], ['page.js', 'targetOf(form, found.button).origin !== guard.action', 'false']],
   ['a code field gets a second to send itself', '^one code field', ['page.js', 'if (!guard.codeOnly) return press();', 'return press();']],
@@ -63,9 +63,10 @@ const MUTATIONS = [
 /** Firefox: cannot be told that an update waits; hides clobbered properties and forgets emptied fields by itself; its driver is too slow to click right after a move. */
 const ONLY_CHROMIUM = ['shadowed parentNode', 'an update waits', 'popup: a second click on Remove', 'clobbered properties', 'codes are not remembered by the browser', 'popup: no click right after a move'];
 
+const [shard, shards] = (process.env.YGG_SHARD ?? '1/1').split('/').map(Number);
 let bad = 0;
 MUTATIONS.forEach(([name, cases, ...changes], i) => {
-  if (!only.test(name) || (kind === 'firefox' && ONLY_CHROMIUM.includes(name))) return;
+  if (i % shards !== shard % shards || !only.test(name) || (kind === 'firefox' && ONLY_CHROMIUM.includes(name))) return;
   const dist = path.join(T, String(i));
   fs.cpSync(path.join(HERE, '../dist'), dist, { recursive: true });
   for (const [file, from, to] of changes) {
