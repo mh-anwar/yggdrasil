@@ -54,7 +54,7 @@ func (s *server) signIn(ctx context.Context, c *conn, req proto.SignIn) (res pro
 		return res, proto.NewError(proto.NotHTTPS)
 	}
 
-	h := history.Entry{Agent: agent, Use: rules.SignIn, Site: page.Host(), Browser: b.hello.Browser, Decision: "rule"}
+	h := history.Entry{Agent: agent, Use: rules.SignIn, Site: page.Host(), Browser: b.hello.Browser, Controlled: b.refusal == proto.RemoteControlled, Decision: "rule"}
 	defer func() {
 		if recover() != nil {
 			res, err = proto.SignInResult{}, proto.NewError(proto.Internal)
@@ -117,7 +117,7 @@ func (s *server) signIn(ctx context.Context, c *conn, req proto.SignIn) (res pro
 		p.entry = es[0]
 		if action != rules.Allow { // 5.
 			start := time.Now()
-			yes, why := s.check(ctx, b, agent, way, page, es)
+			yes, why := s.check(ctx, b, agent, way, page, es, req.Account)
 			h.Check, p.check = why, why
 			if yes {
 				p.decision = "model"

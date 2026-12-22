@@ -16,11 +16,12 @@ With "on", a sign-in that no rule covers first goes to Claude Haiku, through
 Claude Code and your own subscription. It allows it once, or you are asked as
 usual. You are always asked:
 
-  - the first time an agent wants anything
+  - the first time an agent wants anything, also through another program such as
+    agentsurf. After that yes, ordinary sites that are new may be allowed, too
   - for money, government and security sites, each time
   - for email, Google and the like, health and servers, until you have said yes
     there once
-  - if one of your rules says to ask, or your last answer there was no
+  - if one of your rules says to ask, or your last answer for the site was no
   - when a command wants an API key
   - when Claude is unsure, slow, offline or out of usage
 

@@ -23,28 +23,31 @@ const MaxBytes = 5_000_000
 
 // Entry is one line. Append sets V and Time.
 type Entry struct {
-	V        int         `json:"v"`
-	Time     string      `json:"time"`
-	Agent    string      `json:"agent,omitempty"`
-	Use      string      `json:"use"`
-	Site     string      `json:"site,omitempty"`
-	Browser  string      `json:"browser,omitempty"`
-	Vault    string      `json:"vault,omitempty"`
-	Entry    string      `json:"entry,omitempty"`
-	Account  string      `json:"account,omitempty"`
-	Decision string      `json:"decision,omitempty"` // rule, asked, or model: the automatic check said yes
-	Answer   string      `json:"answer,omitempty"`   // of the user, if asked: yes or no. Neither means that none came
-	Waited   int         `json:"waited,omitempty"`   // seconds, if none came
-	Check    string      `json:"check,omitempty"`    // what the automatic check said, if it is on
-	Outcome  string      `json:"outcome"`
-	Reason   string      `json:"reason,omitempty"`
-	CodeUsed bool        `json:"code_used,omitempty"`
-	Program  string      `json:"program,omitempty"`
-	Inline   bool        `json:"inline,omitempty"`
-	Names    []string    `json:"names,omitempty"`
-	Via      string      `json:"via,omitempty"`     // browser, file or terminal
-	Removed  bool        `json:"removed,omitempty"` // the rule was deleted
-	Rule     *proto.Rule `json:"rule,omitempty"`
+	V       int    `json:"v"`
+	Time    string `json:"time"`
+	Agent   string `json:"agent,omitempty"`
+	Use     string `json:"use"`
+	Site    string `json:"site,omitempty"`
+	Browser string `json:"browser,omitempty"`
+	// Controlled: a browser under remote control. A yes there is not one for the
+	// user's own browser, nor the other way round.
+	Controlled bool        `json:"controlled,omitempty"`
+	Vault      string      `json:"vault,omitempty"`
+	Entry      string      `json:"entry,omitempty"`
+	Account    string      `json:"account,omitempty"`
+	Decision   string      `json:"decision,omitempty"` // rule, asked, or model: the automatic check said yes
+	Answer     string      `json:"answer,omitempty"`   // of the user, if asked: yes or no. Neither means that none came
+	Waited     int         `json:"waited,omitempty"`   // seconds, if none came
+	Check      string      `json:"check,omitempty"`    // what the automatic check said, if it is on
+	Outcome    string      `json:"outcome"`
+	Reason     string      `json:"reason,omitempty"`
+	CodeUsed   bool        `json:"code_used,omitempty"`
+	Program    string      `json:"program,omitempty"`
+	Inline     bool        `json:"inline,omitempty"`
+	Names      []string    `json:"names,omitempty"`
+	Via        string      `json:"via,omitempty"`     // browser, file or terminal
+	Removed    bool        `json:"removed,omitempty"` // the rule was deleted
+	Rule       *proto.Rule `json:"rule,omitempty"`
 }
 
 // one makes looking at the size, moving the file and writing one step.

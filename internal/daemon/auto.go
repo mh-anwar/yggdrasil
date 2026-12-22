@@ -102,7 +102,7 @@ const (
 // check decides whether a sign-in that the default would ask about may go on
 // without a question. If not, why says so to the user. Both are empty if the
 // check is off.
-func (s *server) check(ctx context.Context, b *conn, agent string, way rules.Way, page site.Site, es []entry) (yes bool, why string) {
+func (s *server) check(ctx context.Context, b *conn, agent string, way rules.Way, page site.Site, es []entry, account string) (yes bool, why string) {
 	if !s.auto.on() {
 		return false, ""
 	}
@@ -129,7 +129,8 @@ func (s *server) check(ctx context.Context, b *conn, agent string, way rules.Way
 	case !plainHost(host):
 		return false, "This address is unusual, so it is left to you."
 	}
-	past, err := lookBack(agent, way.Through, host, es[0])
+	controlled := way.Through == "" && b.refusal == proto.RemoteControlled
+	past, err := lookBack(agent, way.Through, controlled, page, es[0])
 	fresh := past.yesHere == 0
 	recent, recentNew := s.auto.recent()
 	switch {
@@ -138,18 +139,24 @@ func (s *server) check(ctx context.Context, b *conn, agent string, way rules.Way
 	case past.yesHere+past.yesElsewhere == 0:
 		return false, "You have not said yes to this agent before."
 	case past.no:
-		return false, "Your last answer to this was no."
+		return false, "Your last answer for this site was no."
 	case past.rejected:
 		return false, "The site did not accept the last sign-in."
 	case recent >= autoHour || fresh && recentNew >= autoNew:
 		return false, "Many sign-ins were allowed automatically within an hour."
+	}
+	if account != "" && fresh {
+		// The agent has picked one, and the user never has.
+		if all, err := s.find(ctx, page, ""); err != nil || len(all) != 1 {
+			return false, "Several accounts fit, so the choice is yours."
+		}
 	}
 	f := judge.Facts{Agent: agent, Through: way.Through, Site: host, Domain: page.Domain(), Window: ownWindow,
 		YesHere: past.yesHere, YesElsewhere: past.yesElsewhere, LastHour: recent}
 	switch {
 	case way.Through != "":
 		f.Window = otherWindow
-	case b.refusal == proto.RemoteControlled:
+	case controlled:
 		f.Window = remoteWindow
 	}
 	if !fresh {
@@ -228,30 +235,30 @@ type past struct {
 }
 
 // lookBack reads what the user has answered to this agent, coming the same way.
-// Only an explicit yes counts, never one of the model.
-func lookBack(agent, through, host string, e entry) (p past, err error) {
-	account, name := e.label(), clip(e.Name)
+// Only an explicit yes counts, never one of the model. A no, and a password the
+// site did not take, count for the whole site and whichever way they came, until
+// the user says yes to this very host.
+func lookBack(agent, through string, controlled bool, page site.Site, e entry) (p past, err error) {
+	host, account, name := page.Host(), e.label(), clip(e.Name)
 	err = history.Read(func(line []byte) bool {
 		var h history.Entry
 		if json.Unmarshal(line, &h) != nil || h.Use != rules.SignIn || h.Agent != agent || h.Outcome == "started" {
 			return true
 		}
-		if h.Site == host { // whichever way it came
-			switch {
-			case h.Answer == "no":
-				p.no = true
-			case h.Answer == "yes":
-				p.no = false
+		if there, err := site.Named(h.Site); h.Site == host || err == nil && there.Same(page) {
+			if h.Answer == "yes" && h.Site == host {
+				p.no, p.rejected = false, false
 			}
-			if h.Outcome == "failed" && (h.Reason == "rejected" || h.Reason == "code_rejected") {
+			switch {
+			case h.Answer == "no", h.Outcome == proto.DeniedByRule:
+				p.no = true
+			case h.Outcome == "failed" && (h.Reason == "rejected" || h.Reason == "code_rejected"):
 				p.rejected = true
-			} else if h.Outcome == "signed_in" || h.Answer == "yes" {
-				p.rejected = false
 			}
 		}
 		same := h.Browser == through
 		if through == "" {
-			same = !proto.ValidSurface(h.Browser)
+			same = !proto.ValidSurface(h.Browser) && h.Controlled == controlled
 		}
 		at, err := time.Parse(time.RFC3339, h.Time)
 		if h.Answer != "yes" || !same || err != nil || time.Since(at) > autoTrust {

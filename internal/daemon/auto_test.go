@@ -52,6 +52,16 @@ func (h *harness) said(agent, browser, host, entry, account, answer string, ago 
 	f.Close()
 }
 
+func (h *harness) wrote(fields string) {
+	h.Helper()
+	f, err := os.OpenFile(filepath.Join(h.home, "history.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		h.Fatal(err)
+	}
+	fmt.Fprintf(f, `{"v":1,"time":"%s","agent":"claude","use":"sign_in",%s}`+"\n", time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), fields)
+	f.Close()
+}
+
 // goes finishes a sign-in that needs no question.
 func (h *harness) goes(a, b *peer, id, origin string) {
 	h.Helper()
@@ -137,7 +147,19 @@ func TestAutoLeavesToTheUser(t *testing.T) {
 		"yes long ago": {askDefault, func(h *harness) {
 			h.said("claude", "firefox", "github.com", "GitHub", "mo@example.com", "yes", 91*24*time.Hour)
 		}, gh, "You have not said yes to this agent before.", false},
-		"no since":              {askDefault, func(h *harness) { yes(h); h.said("claude", "chrome", "github.com", "", "", "no", 0) }, gh, "Your last answer to this was no.", false},
+		"no since":                 {askDefault, func(h *harness) { yes(h); h.said("claude", "chrome", "github.com", "", "", "no", 0) }, gh, "Your last answer for this site was no.", false},
+		"no to another host of it": {askDefault, func(h *harness) { yes(h); h.said("claude", "firefox", "forum.github.com", "", "", "no", 0) }, gh, "Your last answer for this site was no.", false},
+		"denied there by a rule": {askDefault, func(h *harness) {
+			yes(h)
+			h.wrote(`"site":"www.github.com","browser":"firefox","decision":"rule","outcome":"denied_by_rule"`)
+		}, gh, "Your last answer for this site was no.", false},
+		"rejected on another host": {askDefault, func(h *harness) {
+			yes(h)
+			h.wrote(`"site":"www.github.com","browser":"firefox","decision":"asked","answer":"yes","outcome":"failed","reason":"rejected"`)
+		}, gh, "The site did not accept the last sign-in.", false},
+		"yes under remote control": {askDefault, func(h *harness) {
+			h.wrote(`"site":"pin.org","browser":"firefox","controlled":true,"decision":"asked","answer":"yes","outcome":"signed_in"`)
+		}, gh, "You have not said yes to this agent before.", false},
 		"several accounts":      {askDefault, yes, "https://example.com", "Several accounts fit, so the choice is yours.", false},
 		"this computer":         {askDefault, yes, "http://localhost:8080", "This address is unusual, so it is left to you.", false},
 		"an address of digits":  {askDefault, yes, "https://10.0.0.1", "This address is unusual, so it is left to you.", false},
@@ -374,5 +396,46 @@ func TestQuestionsWithoutABrowser(t *testing.T) {
 		}
 		a.send("2", proto.Cancel{})
 		a.failsWith("2", proto.Cancelled)
+	})
+}
+
+// An agent that names one of several accounts makes the user's choice, unless
+// the user has made the same one before. And a browser under remote control
+// does not inherit what was said in the user's own.
+func TestAutoIsNotTalkedRound(t *testing.T) {
+	const site = "https://example.com"
+	bubble(t, func(h *harness) {
+		h.setRules(askDefault)
+		h.said("claude", "firefox", "github.com", "GitHub", "mo@example.com", "yes", 0)
+		a, b := h.agent("claude"), h.browser("firefox")
+		h.autoOn()
+		pick := func(id string) {
+			a.send(id, proto.SignIn{URL: site, Account: "two"})
+			b.tabs("exact", at(42, site))
+		}
+		pick("1")
+		_, m := want[proto.Approvals](b)
+		if len(m.Items) != 1 || !strings.HasPrefix(m.Items[0].Note, "Several accounts") {
+			t.Error(m)
+		}
+		b.allowed(m)
+		op, _ := want[proto.Start](b)
+		b.send(op, done("signed_in", ""))
+		a.result("1", "signed_in", "")
+		pick("2")
+		op, _ = want[proto.Start](b)
+		b.send(op, done("signed_in", ""))
+		a.result("2", "signed_in", "")
+	})
+	bubble(t, func(h *harness) {
+		h.setRules(askDefault)
+		h.said("claude", "firefox", "github.com", "GitHub", "mo@example.com", "yes", 0)
+		h.refusal = proto.RemoteControlled
+		a, b := h.agent("claude"), h.browser("firefox")
+		h.autoOn()
+		if q := h.asks(a, b, "1", gh); q.Note != "You have not said yes to this agent before." {
+			t.Error(q.Note)
+		}
+		h.logged(`"controlled":true`)
 	})
 }

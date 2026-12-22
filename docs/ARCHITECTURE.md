@@ -857,8 +857,8 @@ It is asked only about a sign-in for which no rule was found and `default` is `a
 1. an `ask` rule that fits (a `never` has ended it before);
 2. not exactly one entry fits;
 3. a host that is no plain name: this computer, an address of digits, `xn--`, fewer than 2 or more than 5 parts, a part of more than 24 characters or with more than two dashes, more than 60 characters in all;
-4. the user has not said yes to this agent, coming the same way (through the same surface, or in a browser), within 90 days. So the model never sees a name of an agent or surface that the user has not approved;
-5. the user's last answer for this agent and host was no, or the site refused the last sign-in;
+4. the user has not said yes to this agent, coming the same way (through the same surface, in a browser, or in one under remote control: `"controlled":true` in the history), within 90 days. A yes for one site is enough: for a surface it says that the user trusts that program like a browser, as the question puts it. So the model never sees a name of an agent or surface that the user has not approved;
+5. the last answer for this agent on any host of the registrable domain was no, or a rule denied it, or the site refused the last sign-in, and the user has not said yes for this very host since. If the agent named one of several accounts, the user has to have said yes for that one before;
 6. 10 automatic yeses in the last hour, or 3 for hosts and accounts new to this agent.
 
 "Said yes" means `"answer":"yes"` in the history, which only an answer of the user writes. A yes of the model has `"decision":"model"` and never counts as one.

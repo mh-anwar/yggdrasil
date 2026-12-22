@@ -96,14 +96,16 @@ You can let a small model of Anthropic, Claude Haiku, decide about ordinary sign
 
 The model can only say "yes, this once" or "ask the user". You are still asked
 
-- the first time an agent wants anything, and the first time it comes through another program such as agentsurf,
+- the first time an agent wants anything, and again the first time it comes through another program such as agentsurf or a browser under remote control,
 - for banks, payments, crypto, authorities and password managers, every time,
 - for email, accounts such as Google or Microsoft, health, and servers and source code, until you have said yes there once in the last 90 days,
-- if a rule of yours says *ask*, if your last answer there was no, or if several accounts fit,
+- if a rule of yours says *ask*, if your last answer for any address of the site was no, or if several accounts fit and you have not picked this one before,
 - for this computer, addresses of digits and names that look unusual, and when a sign-in goes on at another host of the site,
 - if the site did not accept the last sign-in, and after 10 automatic yeses in an hour, or 3 on sites that are new,
 - for every command that wants an API key (*Always allow* is there for those),
 - and whenever the model is unsure, slow, offline or out of usage.
+
+**One yes to agentsurf reaches further with the check on.** agentsurf is handed the password itself. Once you have said yes to an agent through it, for any site, the check may allow it ordinary sites that are new, up to three an hour. If you do not trust it like a browser, leave the check off or make a rule that says *ask* for that agent.
 
 A rule that says **never** always wins, and one that says **allow** needs no check. `ygg history` shows each automatic yes with the model's reason.
 
