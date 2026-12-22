@@ -38,7 +38,7 @@ The browsers pass these arguments themselves ([Chrome](https://developer.chrome.
 - Detached means: `setsid` on Linux and macOS. On Windows `CREATE_BREAKAWAY_FROM_JOB | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`, because the browser [kills the job of its native host](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_messaging#closing_the_native_app); if breaking away is refused, retry without that flag. Standard streams go to the null device. The working directory is the state folder.
 - It ends 5 minutes after its last connection closes, but not while it holds a Bitwarden session key or a 1Password token, since ending would lock those again.
 - Each open browser profile has its own host process and connection, so several browsers are several `browser` connections. A host ends when its browser does; the daemon does not.
-- `ygg stop` ends it. A connected extension reconnects within a minute and starts it again.
+- `ygg stop` and `ygg status` do not start one. `ygg stop` ends it. A connected extension reconnects within a minute and starts it again.
 - It never writes a log. Errors have codes. A panic in one request is recovered as `internal`.
 
 **Socket.** No TCP, ever.
@@ -113,18 +113,19 @@ Every request gets exactly one `result` or `error` with its id. Requests on one 
 ```
 agent     {"type":"sign_in","id":"1","url":"https://github.com/login","tab_id":42,"account":"mo@example.com"}
 agent     {"type":"sign_in","id":"1","url":"https://github.com/login"}
+agent     {"type":"sign_in","id":"1","url":"https://github.com/login","choice":"k3f9-42"}
 daemon    {"type":"result","id":"1","result":{"status":"signed_in","message":"No sign-in form is left, so the site seems to have accepted it. Look at the page to confirm.","site":"github.com","account":"mo@example.com","browser":"firefox","tab_id":42}}
 daemon    {"type":"result","id":"1","result":{"status":"needs_code","reason":"none_in_vault","message":"The page asks for an authenticator code and the entry has none. The tab is waiting. Ask the user to finish this step there, then call sign_in again.","site":"github.com","account":"mo@example.com","browser":"firefox","tab_id":42}}
 daemon    {"type":"result","id":"1","result":{"status":"needs_code","reason":"forbidden_by_rule","message":"The user's rules keep authenticator codes for this site to the user. The tab is waiting. Ask the user to finish this step there, then call sign_in again.","site":"github.com","account":"mo@example.com","browser":"firefox","tab_id":42}}
 daemon    {"type":"result","id":"1","result":{"status":"needs_user","reason":"text_message","message":"The site sent a code by text message or phone call. The tab is waiting. Ask the user to finish this step there, then call sign_in again.","site":"github.com","account":"mo@example.com","browser":"firefox","tab_id":42}}
 daemon    {"type":"result","id":"1","result":{"status":"failed","reason":"rejected","message":"The site did not accept the sign-in. Do not retry: repeated failures can lock the account. Tell the user.","site":"github.com","account":"mo@example.com","browser":"firefox","tab_id":42}}
-daemon    {"type":"error","id":"1","code":"ambiguous_tab","message":"Several tabs show that address. Call again with one of these tab ids.","tabs":[{"tab_id":42,"browser":"firefox"},{"tab_id":57,"browser":"chrome"}]}
-daemon    {"type":"error","id":"1","code":"ambiguous_account","message":"Several accounts fit. Call again with one of these account names.","accounts":[{"account":"mo@example.com","name":"GitHub","vault":"keepassxc"},{"account":"work@example.com","name":"GitHub work","vault":"keepassxc"}]}
+daemon    {"type":"error","id":"1","code":"ambiguous_tab","message":"Several tabs show that address. Call again with the choice of one of these tabs.","tabs":[{"tab_id":42,"browser":"firefox","choice":"k3f9-42"},{"tab_id":57,"browser":"chrome","choice":"q81x-57"}]}
+daemon    {"type":"error","id":"1","code":"ambiguous_account","message":"Several accounts fit. Call again with one of these account names or ids.","accounts":[{"id":"keepassxc:5f1c0000000000000000000000000001","account":"mo@example.com","name":"GitHub","vault":"keepassxc"},{"id":"keepassxc:5f1c0000000000000000000000000003","account":"work@example.com","name":"GitHub work","vault":"keepassxc"}]}
 daemon    {"type":"error","id":"1","code":"denied_by_rule","message":"The user's rules do not allow this. Do not try again."}
 agent     {"type":"cancel","id":"1"}
 ```
 
-A `result` means the form was reached and the outcome is known. An `error` means nothing was submitted by this call. `account` in a request matches an entry's user name or title without regard to case, or its id exactly.
+A `result` means the form was reached and the outcome is known. An `error` means nothing was submitted by this call. `account` in a request matches an entry's user name or title without regard to case, or its id exactly; the ids in an `ambiguous_account` error tell apart entries with the same name.
 
 | `status` | `reason` | `message` |
 |---|---|---|
@@ -241,11 +242,15 @@ Two tools. There is no tool to list entries, read rules or read history.
     },
     "tab_id": {
      "type": "integer",
-     "description": "The browser's own tab id, if your browser tool gives one. Needed only when several tabs show the same address."
+     "description": "The browser's own tab id, if your browser tool gives one. Helps when several tabs show the same address."
+    },
+    "choice": {
+     "type": "string",
+     "description": "Only after an ambiguous_tab error: the choice of the tab you want, copied from that list. Picks exactly that tab."
     },
     "account": {
      "type": "string",
-     "description": "Only when told that several accounts fit."
+     "description": "Only after an ambiguous_account error: an account name, or an id from that list if the names are the same."
     }
    }
   },
@@ -331,7 +336,8 @@ Two tools. There is no tool to list entries, read rules or read history.
         "description": "Site the key belongs to, e.g. github.com"
        },
        "account": {
-        "type": "string"
+        "type": "string",
+        "description": "Only after an ambiguous_account error: an account name, or an id from that list if the names are the same."
        },
        "field": {
         "type": "string",
@@ -421,7 +427,7 @@ MCP changed its opening in revision [2026-07-28](https://modelcontextprotocol.io
 ← {"jsonrpc":"2.0","id":3,"result":{"resultType":"complete","content":[{"type":"text","text":"{\"status\":\"needs_user\",\"reason\":\"text_message\",\"message\":\"The site sent a code by text message or phone call. The tab is waiting. Ask the user to finish this step there, then call sign_in again.\",\"site\":\"github.com\",\"account\":\"mo@example.com\",\"browser\":\"firefox\",\"tab_id\":42}"}],"structuredContent":{"status":"needs_user","reason":"text_message","message":"The site sent a code by text message or phone call. The tab is waiting. Ask the user to finish this step there, then call sign_in again.","site":"github.com","account":"mo@example.com","browser":"firefox","tab_id":42},"isError":false}}
 # sign_in, error
 → {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"sign_in","arguments":{"url":"https://github.com/login"}}}
-← {"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"{\"status\":\"error\",\"code\":\"ambiguous_tab\",\"message\":\"Several tabs show that address. Call again with one of these tab ids.\",\"tabs\":[{\"tab_id\":42,\"browser\":\"firefox\"},{\"tab_id\":57,\"browser\":\"chrome\"}]}"}],"structuredContent":{"status":"error","code":"ambiguous_tab","message":"Several tabs show that address. Call again with one of these tab ids.","tabs":[{"tab_id":42,"browser":"firefox"},{"tab_id":57,"browser":"chrome"}]},"isError":true}}
+← {"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"{\"status\":\"error\",\"code\":\"ambiguous_tab\",\"message\":\"Several tabs show that address. Call again with the choice of one of these tabs.\",\"tabs\":[{\"tab_id\":42,\"browser\":\"firefox\",\"choice\":\"k3f9-42\"},{\"tab_id\":57,\"browser\":\"chrome\",\"choice\":\"q81x-57\"}]}"}],"structuredContent":{"status":"error","code":"ambiguous_tab","message":"Several tabs show that address. Call again with the choice of one of these tabs.","tabs":[{"tab_id":42,"browser":"firefox","choice":"k3f9-42"},{"tab_id":57,"browser":"chrome","choice":"q81x-57"}]},"isError":true}}
 # run_with_secrets
 → {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"run_with_secrets","arguments":{"argv":["sh","-c","echo \"token: $GH_TOKEN\""],"secrets":{"GH_TOKEN":{"url":"github.com","field":"api-key"}}}}}
 ← {"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":"{\"status\":\"exited\",\"exit_code\":0,\"stdout\":\"token: [redacted by yggdrasil]\\n\",\"stderr\":\"\",\"truncated\":false}"}],"structuredContent":{"status":"exited","exit_code":0,"stdout":"token: [redacted by yggdrasil]\n","stderr":"","truncated":false},"isError":false}}
@@ -476,8 +482,8 @@ One closed list. Texts are fixed; text from a password manager, a page or the sy
 | `internal` | recovered panic, unexpected I/O error | Something went wrong inside Yggdrasil. Nothing secret is in this message. |
 | `cancelled` | cancel message, or the client closed its connection | The request was cancelled. |
 | `no_browser` | sign_in with no browser connection | No browser with the Yggdrasil extension is connected. |
-| `no_tab` | no candidate, or tab_id is on another origin than url | No open tab shows that address. |
-| `ambiguous_tab` | more than one candidate; carries tabs | Several tabs show that address. Call again with one of these tab ids. |
+| `no_tab` | no candidate, tab_id is on another origin than url, or choice is no longer valid | No open tab shows that address. |
+| `ambiguous_tab` | more than one candidate; carries tabs | Several tabs show that address. Call again with the choice of one of these tabs. |
 | `tab_busy` | second sign_in for the same tab | A sign-in is already running in that tab. |
 | `not_https` | scheme check on the origin the browser reports | Passwords are only filled on https pages, or on localhost. |
 | `no_site_access` | host permission missing, or a page extensions may not touch | The user has not given the extension access to this site. |
@@ -487,7 +493,7 @@ One closed list. Texts are fixed; text from a password manager, a page or the sy
 | `no_submit` | nothing to submit with, or the button stayed disabled for 2 s | The form has no button that can be pressed. The values were cleared. |
 | `no_entry` | no provider returned an entry | The password manager has no entry for this site. |
 | `no_field` | run_with_secrets names a field the entry lacks | The entry has no such field. |
-| `ambiguous_account` | more than one entry, rule is allow; carries accounts | Several accounts fit. Call again with one of these account names. |
+| `ambiguous_account` | more than one entry, rule is allow; carries accounts | Several accounts fit. Call again with one of these account names or ids. |
 | `denied_by_rule` | a never rule | The user's rules do not allow this. Do not try again. |
 | `refused_by_user` | answer refuse or never | The user refused. |
 | `no_answer` | 120 s passed, or no browser is connected to show the question | The user did not answer in time, so this counts as a refusal. |
@@ -509,7 +515,8 @@ One closed list. Texts are fixed; text from a password manager, a page or the sy
 
 1. The extension compares `url` with all its tabs: equal; equal without fragment; equal without query and fragment. The first group with a tab is the answer.
 2. With `tab_id`, only that tab counts and the same origin is enough (`match: "origin"`), since pages redirect.
-3. The daemon takes the best group over all browsers. One tab: go on. None: `no_tab`. More: `ambiguous_tab` with ids.
+3. The daemon takes the best group over all browsers. One tab: go on. None: `no_tab`. More: `ambiguous_tab`.
+4. Tab ids of two browsers can be equal, so each listed tab has a `choice`: a short token made by the daemon, valid while that browser is connected. A `sign_in` with `choice` asks only that browser for only that tab, as in 2, and ignores `tab_id`; the origin of `url` must still be the tab's.
 
 Host permissions are enough to [read the address of a tab](https://developer.chrome.com/docs/extensions/reference/api/tabs); the `tabs` permission is not requested. Private windows are not visible unless the user allows the extension there.
 
@@ -911,7 +918,7 @@ The prototype in `src/`, `bin/`, `test/` and `spike/` stays untouched. No file b
 
 ```go
 package proto // structs for every message, field names as in testdata/protocol
-type SignIn struct { URL string; TabID *int; Account string }
+type SignIn struct { URL string; TabID *int; Choice, Account string }
 type SignInResult struct { Status, Reason, Message, Site, Account, Browser string; TabID int }
 type SecretRef struct { URL, Account, Field string }
 type SecretsRequest struct { Program string; Secrets map[string]SecretRef }
@@ -921,8 +928,8 @@ type Error struct { Code, Message, Vault, Name string; Tabs []Tab; Accounts []Ac
 const Protocol = 1; const MaxMessage = 1 << 20
 
 package client
-type Options struct { Role, Agent, Version string }
-func Dial(ctx context.Context, o Options) (*Client, error) // starts the daemon if needed, sends hello
+type Options struct { Role, Agent, Version string; NoStart bool } // NoStart: no daemon is daemon_unavailable
+func Dial(ctx context.Context, o Options) (*Client, error) // starts the daemon if needed and allowed, sends hello
 func (c *Client) SignIn(ctx context.Context, r proto.SignIn) (proto.SignInResult, error)
 func (c *Client) Secrets(ctx context.Context, r proto.SecretsRequest) (map[string]vault.Secret, error)
 func (c *Client) Status(ctx context.Context) (proto.Status, error)
@@ -933,6 +940,13 @@ func (c *Client) Stop(ctx context.Context) error
 func (c *Client) Close() error
 // DialRaw is for the native host: connected, daemon started, no hello sent.
 func DialRaw(ctx context.Context) (io.ReadWriteCloser, error)
+
+package ipc // only this package imports net
+var ErrInUse error                    // another daemon holds the lock
+func Listen() (net.Listener, error)   // takes daemon.lock, removes a stale socket, checks peers; for the daemon and for fakes of it
+func Dial() (net.Conn, error)         // connects to a running daemon after checking it is ours
+func ReadLine(r *bufio.Reader) ([]byte, error) // one message without its line end; proto.ErrMalformed if longer than proto.MaxMessage
+func WriteLine(w io.Writer, line []byte) error // one write
 
 package daemon
 func Run(ctx context.Context, version string) error

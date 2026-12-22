@@ -10,7 +10,11 @@ import (
 )
 
 // Options is what goes into hello. Agent is set for role agent only.
-type Options struct{ Role, Agent, Version string }
+type Options struct {
+	Role, Agent, Version string
+	// NoStart makes a missing daemon a daemon_unavailable error.
+	NoStart bool
+}
 
 // Client is one connection. Its methods may be called at the same time from
 // several goroutines. They return *proto.Error for an error message, and
@@ -19,7 +23,7 @@ type Client struct{}
 
 var errTODO = proto.NewError(proto.Internal) // nothing here is written yet
 
-// Dial starts the daemon if needed and sends hello.
+// Dial starts the daemon if needed and allowed, and sends hello.
 func Dial(ctx context.Context, o Options) (*Client, error) { return nil, errTODO }
 
 func (c *Client) SignIn(ctx context.Context, r proto.SignIn) (proto.SignInResult, error) {

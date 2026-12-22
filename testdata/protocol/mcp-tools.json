@@ -16,11 +16,15 @@
         },
         "tab_id": {
           "type": "integer",
-          "description": "The browser's own tab id, if your browser tool gives one. Needed only when several tabs show the same address."
+          "description": "The browser's own tab id, if your browser tool gives one. Helps when several tabs show the same address."
+        },
+        "choice": {
+          "type": "string",
+          "description": "Only after an ambiguous_tab error: the choice of the tab you want, copied from that list. Picks exactly that tab."
         },
         "account": {
           "type": "string",
-          "description": "Only when told that several accounts fit."
+          "description": "Only after an ambiguous_account error: an account name, or an id from that list if the names are the same."
         }
       }
     },
@@ -113,7 +117,8 @@
                 "description": "Site the key belongs to, e.g. github.com"
               },
               "account": {
-                "type": "string"
+                "type": "string",
+                "description": "Only after an ambiguous_account error: an account name, or an id from that list if the names are the same."
               },
               "field": {
                 "type": "string",

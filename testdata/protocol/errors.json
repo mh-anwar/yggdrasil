@@ -29,10 +29,10 @@
   },
   "no_tab": {
     "message": "No open tab shows that address.",
-    "when": "no candidate, or tab_id is on another origin than url"
+    "when": "no candidate, tab_id is on another origin than url, or choice is no longer valid"
   },
   "ambiguous_tab": {
-    "message": "Several tabs show that address. Call again with one of these tab ids.",
+    "message": "Several tabs show that address. Call again with the choice of one of these tabs.",
     "when": "more than one candidate; carries tabs"
   },
   "tab_busy": {
@@ -72,7 +72,7 @@
     "when": "run_with_secrets names a field the entry lacks"
   },
   "ambiguous_account": {
-    "message": "Several accounts fit. Call again with one of these account names.",
+    "message": "Several accounts fit. Call again with one of these account names or ids.",
     "when": "more than one entry, rule is allow; carries accounts"
   },
   "denied_by_rule": {

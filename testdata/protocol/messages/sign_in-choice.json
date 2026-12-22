@@ -1,0 +1,9 @@
+{
+  "from": "agent",
+  "message": {
+    "type": "sign_in",
+    "id": "1",
+    "url": "https://github.com/login",
+    "choice": "k3f9-42"
+  }
+}

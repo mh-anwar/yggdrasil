@@ -186,21 +186,23 @@
         "content": [
           {
             "type": "text",
-            "text": "{\"status\":\"error\",\"code\":\"ambiguous_tab\",\"message\":\"Several tabs show that address. Call again with one of these tab ids.\",\"tabs\":[{\"tab_id\":42,\"browser\":\"firefox\"},{\"tab_id\":57,\"browser\":\"chrome\"}]}"
+            "text": "{\"status\":\"error\",\"code\":\"ambiguous_tab\",\"message\":\"Several tabs show that address. Call again with the choice of one of these tabs.\",\"tabs\":[{\"tab_id\":42,\"browser\":\"firefox\",\"choice\":\"k3f9-42\"},{\"tab_id\":57,\"browser\":\"chrome\",\"choice\":\"q81x-57\"}]}"
           }
         ],
         "structuredContent": {
           "status": "error",
           "code": "ambiguous_tab",
-          "message": "Several tabs show that address. Call again with one of these tab ids.",
+          "message": "Several tabs show that address. Call again with the choice of one of these tabs.",
           "tabs": [
             {
               "tab_id": 42,
-              "browser": "firefox"
+              "browser": "firefox",
+              "choice": "k3f9-42"
             },
             {
               "tab_id": 57,
-              "browser": "chrome"
+              "browser": "chrome",
+              "choice": "q81x-57"
             }
           ]
         },

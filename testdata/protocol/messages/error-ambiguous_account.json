@@ -4,14 +4,16 @@
     "type": "error",
     "id": "1",
     "code": "ambiguous_account",
-    "message": "Several accounts fit. Call again with one of these account names.",
+    "message": "Several accounts fit. Call again with one of these account names or ids.",
     "accounts": [
       {
+        "id": "keepassxc:5f1c0000000000000000000000000001",
         "account": "mo@example.com",
         "name": "GitHub",
         "vault": "keepassxc"
       },
       {
+        "id": "keepassxc:5f1c0000000000000000000000000003",
         "account": "work@example.com",
         "name": "GitHub work",
         "vault": "keepassxc"

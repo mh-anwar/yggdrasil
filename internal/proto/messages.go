@@ -58,12 +58,13 @@ func (m Welcome) valid() bool { return m.Protocol != 0 }
 type SignIn struct {
 	URL     string `json:"url"`
 	TabID   *int   `json:"tab_id,omitempty"`
+	Choice  string `json:"choice,omitempty"` // from an ambiguous_tab error; TabID is then ignored
 	Account string `json:"account,omitempty"`
 }
 
 func (SignIn) Type() string { return "sign_in" }
 func (m SignIn) valid() bool {
-	return within(m.URL, MaxURL) && (m.Account == "" || within(m.Account, MaxAccount))
+	return within(m.URL, MaxURL) && len(m.Choice) <= MaxID && (m.Account == "" || within(m.Account, MaxAccount))
 }
 
 type SignInResult struct {
@@ -182,12 +183,12 @@ func (Stop) valid() bool  { return true }
 type Tab struct {
 	TabID   int    `json:"tab_id"`
 	Browser string `json:"browser"`
+	Choice  string `json:"choice"` // picks this tab in the next sign_in, while the browser is connected
 }
 
-// Account is one choice: in an ambiguous_account error with Vault, in a
-// question with ID.
+// Account is one of several that fit. Vault is left out in a question.
 type Account struct {
-	ID      string `json:"id,omitempty"`
+	ID      string `json:"id"`
 	Account string `json:"account"`
 	Name    string `json:"name"`
 	Vault   string `json:"vault,omitempty"`

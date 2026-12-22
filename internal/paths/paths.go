@@ -3,6 +3,7 @@
 package paths
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -53,4 +54,55 @@ func home(rel string) string {
 		return ""
 	}
 	return filepath.Join(dir, filepath.FromSlash(rel))
+}
+
+var errNoHome = errors.New("paths: the home folder is unknown")
+
+// MakePrivate creates dir with access for the user only, and takes other
+// people's access away if it exists.
+func MakePrivate(dir string) error {
+	if dir == "" {
+		return errNoHome
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	i, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if i.IsDir() && i.Mode().Perm() != 0o700 {
+		return os.Chmod(dir, 0o700)
+	}
+	return nil
+}
+
+// WriteFile replaces a file of the user's own as a whole: a reader sees the
+// old or the new content. The folder is created if needed.
+func WriteFile(name string, data []byte) error {
+	dir := filepath.Dir(name)
+	if name == "" {
+		return errNoHome
+	}
+	if err := MakePrivate(dir); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".tmp-*") // mode 0600
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), name)
+	}
+	if err != nil {
+		os.Remove(f.Name())
+	}
+	return err
 }
