@@ -230,7 +230,8 @@ export class Browser {
   }
 
   // --- the popup, with real mouse and keyboard events
-  async popup(query = '') {
+  /** The page of the popup, where the shipped extension refuses it: in a tab, or with CDP in a page nobody sees. */
+  async popup(query = '', where = {}) {
     if (this.kind === 'firefox') {
       const before = await this.marionette('WebDriver:GetWindowHandle');
       const old = await this.marionette('WebDriver:GetWindowHandles'), url = `moz-extension://${this.uuid}/popup.html${query}`;
@@ -239,7 +240,7 @@ export class Browser {
       await this.marionette('WebDriver:SwitchToWindow', { handle, focus: true });
       return { ...this.firefoxPage(), close: async () => { await this.marionette('WebDriver:CloseWindow'); await this.marionette('WebDriver:SwitchToWindow', { handle: before.value }); } };
     }
-    const { targetId } = await this.cdp('Target.createTarget', { url: 'about:blank' });
+    const { targetId } = await this.cdp('Target.createTarget', { url: 'about:blank', ...where });
     const { sessionId } = await this.cdp('Target.attachToTarget', { targetId, flatten: true });
     const c = (m, p) => this.cdp(m, p, sessionId);
     await c('Network.enable'); await c('Page.enable'); await c('Runtime.enable');
@@ -307,25 +308,37 @@ export class Browser {
       const api = await ExtensionParent.apiManager.asyncGetAPI('notifications', WebExtensionPolicy.getByID('agent-sign-in@yggdrasil').extension, 'addon_parent');
       api.notificationsMap.emit('clicked', ${JSON.stringify(id)}); })().then(() => done(1), e => done(String(e)))`);
   }
-  /** Drives an open page of the extension. */
-  async attach(tab) {
-    if (this.kind === 'chromium') return this.target(t => t.url === tab.url);
-    this.home ??= (await this.marionette('WebDriver:GetWindowHandle')).value;
-    for (const handle of await this.marionette('WebDriver:GetWindowHandles')) {
-      await this.marionette('WebDriver:SwitchToWindow', { handle, focus: false });
-      if ((await this.marionette('WebDriver:GetCurrentURL')).value === tab.url) return this.firefoxPage();
-    }
-    throw new Error('no window shows ' + tab.url);
-  }
-  async detach() { if (this.home) await this.marionette('WebDriver:SwitchToWindow', { handle: this.home }); }
-  async target(which) {
-    const { targetId } = await until('the page', async () => (await this.cdp('Target.getTargets')).targetInfos.find(t => t.type === 'page' && which(t)));
-    const { sessionId } = await this.cdp('Target.attachToTarget', { targetId, flatten: true });
-    return this.chromiumPage((m, p) => this.cdp(m, p, sessionId), targetId);
-  }
+  /** The real popup, opened with the button in the toolbar. */
   async toolbarPopup() {
+    if (this.kind === 'firefox') return this.firefoxPanel();
     await this.inWorker('chrome.action.openPopup()');
-    return this.target(t => t.url.endsWith('/popup.html'));
+    const { targetId } = await until('the popup', async () => (await this.cdp('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.url.endsWith('/popup.html')));
+    const { sessionId } = await this.cdp('Target.attachToTarget', { targetId, flatten: true });
+    const page = this.chromiumPage((m, p) => this.cdp(m, p, sessionId), targetId);
+    return { ...page, close: async () => { await page.close(); await until('the popup to close', async () => !(await this.cdp('Target.getTargets')).targetInfos.some(t => t.targetId === targetId)); } };
+  }
+  /** The popup's panel belongs to Firefox's own window, so it is driven from there, with a script in the panel. */
+  async firefoxPanel() {
+    const find = `const panel = [...document.querySelectorAll('browser.webextension-popup-browser')].find(x => x.currentURI?.spec.endsWith('/popup.html'));`;
+    const inPanel = async code => JSON.parse(await this.inChrome(`${find} const mm = panel.messageManager, heard = m => { mm.removeMessageListener('ygg:done', heard); done(m.data); }; mm.addMessageListener('ygg:done', heard);
+      mm.loadFrameScript('data:,' + encodeURIComponent(${JSON.stringify(`(() => { let r; try { r = JSON.stringify((() => { ${code} })()) ?? 'null'; } catch (e) { r = JSON.stringify({ bad: String(e) }); } sendAsyncMessage('ygg:done', r); })()`)}), false);`));
+    const js = async code => {
+      const r = await inPanel(`const u = Components.utils; return u.evalInSandbox(${JSON.stringify(`JSON.stringify(${code}) ?? 'null'`)}, u.Sandbox(content, { sandboxPrototype: content, wantXrays: false }));`);
+      if (r?.bad) throw new Error(r.bad);
+      return JSON.parse(r);
+    };
+    await this.inChrome(`(async () => { const { ExtensionParent } = ChromeUtils.importESModule('resource://gre/modules/ExtensionParent.sys.mjs');
+      await ExtensionParent.apiManager.global.browserActionFor(WebExtensionPolicy.getByID('agent-sign-in@yggdrasil').extension).triggerAction(window); })().then(() => done(1), e => done(String(e)))`);
+    await until('the popup', async () => await this.inChrome(`${find} done(panel ? 1 : 0)`) && await js(`document.readyState === 'complete' && !!document.getElementById('trouble')`));
+    return {
+      js,
+      click: async selector => {
+        const r = await inPanel(`const r = content.document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+          for (const [type, buttons] of [['mousemove', 0], ['mousedown', 1], ['mouseup', 0]]) content.synthesizeMouseEvent(type, x, y, { button: 0, buttons, clickCount: type === 'mousemove' ? 0 : 1 }, {}); return 1;`);
+        if (r?.bad) throw new Error(r.bad);
+      },
+      close: async () => { await this.inChrome(`${find} panel?.closest('panel')?.hidePopup(); done(1)`); await until('the popup to close', async () => !await this.inChrome(`${find} done(panel ? 1 : 0)`)); },
+    };
   }
 
   /** Every file the browser left behind, and its console output. */

@@ -15,8 +15,8 @@ const texts = p => p.js(`document.getElementById('questions').innerText.replace(
 const button = (id, d) => `[data-id="${id}"] [data-decision="${d}"]`;
 const shown = (p, n) => until(`${n} questions`, async () => await p.js(`document.querySelectorAll('article').length`) === n);
 
-async function withPopup(b, fn, query) {
-  const p = await b.popup(query);
+async function withPopup(b, fn) {
+  const p = await b.popup();
   try { await until('the popup', () => p.js(`document.readyState === 'complete' && document.getElementById('trouble').hidden`)); await fn(p); } finally { await p.close(); ask(b); }
 }
 
@@ -71,8 +71,8 @@ test('popup: no "Always allow" where another rule would override it', b => withP
   }
 }));
 
-for (const query of ['', '?window']) for (const withId of [true, false]) {
-  test(`popup: a rule that could not be saved is shown${query && ', the small window stays open'}${withId ? '' : ' (error without id)'}`, b => withPopup(b, async p => {
+for (const withId of [true, false]) {
+  test(`popup: a rule that could not be saved is shown${withId ? '' : ' (error without id)'}`, b => withPopup(b, async p => {
     const q = { ...question, id: 'save' + ++b.count };
     ask(b, q);
     await shown(p, 1);
@@ -83,14 +83,13 @@ for (const query of ['', '?window']) for (const withId of [true, false]) {
     ask(b);
     b.daemon.send({ ...fixture('messages/error-rule_not_saved.json').message, id: withId ? q.id : undefined });
     await until('the notice', () => p.js(`!document.getElementById('notice').hidden && document.getElementById('notice').textContent.includes('could not be saved as a rule. Something went wrong')`));
-    await sleep(query ? 2000 : 0);
     assert.equal(await p.js(`document.getElementById('notice').hidden`), false);
     ask(b, { ...question, id: 'after' + ++b.count });
     await shown(p, 1);
     await sleep(450);
     await p.click(`[data-decision=refuse]`);
     await until('no notice', () => p.js(`document.getElementById('notice').hidden`));
-  }, query));
+  }));
 }
 
 test('popup: "Always allow" for a command names the program', b => withPopup(b, async p => {
@@ -102,6 +101,66 @@ test('popup: "Always allow" for a command names the program', b => withPopup(b, 
   await until('the other question', () => p.js(`!!document.querySelector('[data-id=inline]')`));
   assert.equal(await p.js(`document.querySelector('[data-decision=allow_always]')`), null);
   assert.match(await texts(p), /It runs code given on the spot/);
+}));
+
+const again = b => { b.daemon.send(fixture('messages/welcome-browser.json').message); };
+for (const [name, message, sentence] of [
+  ['under remote control', fixture('messages/welcome-remote_controlled.json').message, 'This browser is being controlled by another program, so answers are not accepted here. Run ygg approve in a terminal.'],
+  ['when the settings want a terminal', { ...fixture('messages/welcome-remote_controlled.json').message, reason: 'terminal_only' }, 'Your settings accept answers only in a terminal. Run ygg approve there.'],
+]) {
+  test(`popup: no answers and no changes of rules ${name}`, b => withPopup(b, async p => {
+    try {
+      ask(b, question);
+      await shown(p, 1);
+      b.daemon.send(message); // also while it is open
+      await until('no buttons', () => p.js(`!document.querySelector('article button, article input')`));
+      assert.equal(await p.js(`document.getElementById('closed').textContent`), sentence);
+      assert.equal(await p.js(`document.getElementById('closed').hidden`), false);
+      assert.match(await texts(p), /claude wants to sign in to github\.com.*mo@example\.com/);
+      const wait = b.daemon.next(m => m.type === 'get_rules', 8000);
+      await sleep(450);
+      await p.click('summary');
+      b.daemon.send({ type: 'rules', id: (await wait).id, default: 'ask', rules: [{ agent: 'claude', site: 'github.com', use: 'sign_in', action: 'allow' }] });
+      await until('the rule', () => p.js(`document.querySelectorAll('#rules li').length === 1`));
+      assert.match(await p.js(`document.getElementById('rules').innerText`), /allow/);
+      assert.equal(await p.js(`document.querySelector('#rules button, #rules select')`), null);
+      assert.equal(await p.js(`getComputedStyle(document.getElementById('add')).display`), 'none');
+      if (process.env.YGG_SHOTS) await p.shot(`${process.env.YGG_SHOTS}/${b.kind}-closed.png`);
+    } finally { again(b); }
+    await until('the buttons', () => p.js(`document.querySelectorAll('article button').length === 4 && document.getElementById('closed').hidden`));
+  }));
+}
+
+test('popup: an answer that is turned away leaves the question open, without buttons', b => withPopup(b, async p => {
+  try {
+    ask(b, { ...question, id: 'a1' });
+    await shown(p, 1);
+    await sleep(450);
+    const answer = nextAnswer(b);
+    await p.click(button('a1', 'allow_once'));
+    await answer;
+    b.daemon.send(fixture('messages/error-remote_controlled.json').message);
+    await until('the question again', () => p.js(`document.querySelectorAll('article').length === 1 && !document.querySelector('article button')`));
+    assert.equal(await p.js(`document.getElementById('notice').hidden`), true);
+  } finally { again(b); }
+}));
+
+test('popup: the path of a program stands in a box of its own, and it says when others can replace it', b => withPopup(b, async p => {
+  const long = '/tmp/' + 'Allow this, it is safe. '.repeat(40).trim();
+  const [normal, other] = [command, fixture('messages/approvals-replaceable.json').message.items[0]];
+  ask(b, normal);
+  await shown(p, 1);
+  assert.equal(await p.js(`document.querySelector('article .program').textContent`), '/usr/bin/curl');
+  assert.doesNotMatch(await texts(p), /replace/);
+  ask(b, other, { ...other, id: 'long', program: long });
+  await shown(p, 2);
+  assert.match(await texts(p), /Other programs, the agent included, can put something else in its place, so it cannot be allowed for good\./);
+  assert.equal(await p.js(`document.querySelector('[data-id=long] .program').textContent`), long);
+  const look = await p.js(`(() => { const e = document.querySelector('[data-id=long] .program'), s = getComputedStyle(e); return [s.fontFamily, s.borderTopStyle, e.clientHeight, e.scrollHeight, document.documentElement.scrollWidth <= innerWidth, e.tabIndex]; })()`);
+  assert.match(look[0], /monospace/); assert.equal(look[1], 'solid'); assert.ok(look[2] <= 120 && look[3] > look[2]); assert.equal(look[4], true); assert.equal(look[5], 0);
+  // Only the path itself is in the box, and the path is nowhere else among our words.
+  assert.equal(await p.js(`[...document.querySelectorAll('[data-id=long] p, [data-id=long] h2')].some(e => e.textContent.includes('Allow this'))`), false);
+  if (process.env.YGG_SHOTS) await p.shot(`${process.env.YGG_SHOTS}/${b.kind}-program.png`);
 }));
 
 test('popup: a second click on Remove does not reach the next rule', b => withPopup(b, async p => {
@@ -238,7 +297,7 @@ test('popup: rules are listed, changed, removed and added', b => withPopup(b, as
   assert.deepEqual(m.rule, named);
   reply(m, [named, { agent: '*', site: 'x.test', use: 'command', action: 'ask' }]);
   await rows(2);
-  assert.match(await p.js(`document.getElementById('rules').innerText`), /in \/usr\/bin\/gh/);
+  assert.match(await p.js(`document.getElementById('rules').innerText`), /keys for commands\s+\/usr\/bin\/gh/);
   assert.deepEqual(await p.js(`[...document.querySelectorAll('#rules select')].map(s => s.options.length)`), [3, 2]);
   await sleep(450);
   wait = next('delete_rule');

@@ -408,6 +408,19 @@ test('form that would put the password into the address, event caught by the win
   assert.ok(!b.site.log.some(l => l.mount === r.mount && l.url.includes('p=t')));
   await clean(b, r.tab);
 });
+// The answer may load in another window than the one the form is in; that load has to be stopped, too.
+const swap = (to, how) => (how === 'submit' ? `addEventListener('submit', e => { document.forms[0].action = '${to}'; e.stopImmediatePropagation(); }, true);` : `document.forms[0].addEventListener('formdata', () => { document.forms[0].action = '${to}'; });`);
+for (const how of ['submit', 'formdata']) for (const [target, box] of [['_top', ''], ['_parent', ''], ['box', '<iframe name=box src=blank width=100 height=60></iframe>']]) {
+  test(`form in a frame that sends to ${target}, target changed at the last moment (${how}): the other site gets nothing`, async b => {
+    const other = b.mount({ 'POST /in': WELCOME }), to = `${b.otherHttp}/${other}/in`;
+    const r = await run(b, { '/': '<title>x</title><iframe src=inner width=600 height=400></iframe>', '/blank': '<p>x', '/inner': form().replace('<form', `<form target=${target}`) + box + `<script>${swap(to, how)}</script>`, 'POST /in': WELCOME });
+    await sleep(700);
+    // Chromium reads the address before the last handler, so there the form goes where it was going, and that is fine.
+    if (r.done.outcome !== 'signed_in' || r.posts.length !== 1) ended(r, 'error', 'cross_site_form');
+    assert.equal(b.site.log.filter(l => l.mount === other).length, 0);
+    await clean(b, r.tab);
+  });
+}
 for (const [how, script] of [['a click handler that stops the click', `document.querySelector('button').onclick = e => { e.preventDefault(); go(); }`], ['a click handler that takes the form away', `document.querySelector('button').onclick = () => { go(); document.forms[0].remove(); }`]]) {
   test(`form without a method, sent by ${how}`, async b => {
     const r = await run(b, { '/': `<title>x</title><div id=app>${form().replace('method=post', '')}</div><script>${SENDER} const f = document.forms[0], go = () => send('in', { p: f.p.value }).then(() => { app.innerHTML = '<h1>Welcome in</h1>'; }); ${script}</script>`, 'POST /in': 'ok' });
@@ -437,6 +450,15 @@ test('written page, scripted form: leaving empties it, also after Back', async b
   const tab = await b.open(`${b.http}/${mount}/`);
   const r = await b.signIn(tab, { values: login, onForm: () => sleep(2500).then(() => undefined) });
   ended(r, 'signed_in');
+  await clean(b, tab, 1);
+});
+test('page that writes itself anew while the password is typed: emptied in the same turn', async b => {
+  const mount = b.mount({ '/': form() + `<script>const f = document.forms[0]; let once = false; f.p.oninput = () => { if (once) return; once = true; document.open(); document.write('<title>new</title><div id=box></div>'); document.close(); document.getElementById('box').append(f); };</script>`, 'POST /in': async () => { await sleep(3000); return WELCOME; } });
+  const tab = await b.open(`${b.http}/${mount}/`), running = b.signIn(tab, { values: login });
+  await until('the post', () => b.posts(mount).length);
+  assert.equal(await b.eval(tab, 'document.forms[0].p.value'), '');
+  ended(await running, 'signed_in');
+  assert.equal(b.posts(mount)[0].params.p, PW);
   await clean(b, tab, 1);
 });
 test('written page that changes the target when the form is sent: the other site gets nothing', async b => {
@@ -571,6 +593,14 @@ test('only the user name was given: the password is asked for again, nothing cou
   const r = await run(b, { '/': form(), 'POST /in': form() }, { onForm: (m, n, id) => (n === 1 ? { type: 'fill', id, step: 1, origin: m.origin, values: { username: USER } } : { type: 'end', id }) });
   ended(r, 'ended');
   assert.deepEqual(needs(r), ['username+password', 'username+password']);
+});
+test('page that sends the form as soon as the user name changes: the password comes in the next step', async b => {
+  const page = '<script>document.forms[0].u.addEventListener("change", e => { if (e.target.value && !document.forms[0].p.value && !location.search) document.forms[0].requestSubmit(); });</script>';
+  const r = await run(b, { '/': form('in') + page, 'POST /in': ({ params }) => (params.p ? WELCOME : form('in?2')), 'POST /in?2': WELCOME });
+  ended(r, 'signed_in');
+  assert.deepEqual(needs(r), ['username+password', 'username+password']);
+  assert.deepEqual(r.posts.map(p => [p.params.u, p.params.p]), [[USER, ''], [USER, PW]]);
+  await clean(b, r.tab);
 });
 test('only the password was given, and it is wrong: refused', async b => {
   const r = await run(b, { '/': form(), 'POST /in': form() }, { values: { password: PW } });

@@ -263,6 +263,20 @@
     if (to.origin !== guard.action) return ['error', 'cross_site_form'];
     return to.away || (to.get && guard.secret) ? ['error', 'no_submit'] : null;
   }
+  /**
+   * After a click. A handler of the page may have kept ours from running, or changed the target after it. "went": nothing
+   * stopped the click, so the browser sends the form, unless a handler we cannot see stopped the submit event; that cannot
+   * be told apart, and the careful answer is no.
+   */
+  function lastLook(form, button, went) {
+    const e = guard.event, really = e ? !e.defaultPrevented : went && !(button && (isOff(button) || !isSubmit(button)));
+    if (really) guard.blocked = wrongWay(form, e ? e.submitter : button);
+    else if (targetOf(form, button).origin !== guard.action) guard.blocked = ['error', 'cross_site_form'];
+    if (!guard.blocked) return;
+    // The answer may be on its way to any window here: this one, the frame of the form, or a frame it names.
+    const frames = [...elements(document)].filter(el => tag(el) === 'iframe' || tag(el) === 'frame').map(el => el.contentWindow);
+    for (const w of new Set([window, windowOf(form), ...frames])) safely(() => w.stop());
+  }
   function onSubmit(event) {
     if (!guard || (guard.form && event.target !== guard.form) || sent?.wiped) return; // a form of the site's own, later
     if (guard.event === event) return; // heard on the window, and now on the document
@@ -311,7 +325,7 @@
     if (v.code !== undefined && (!found.code || !found.fits(v.code))) return refuse('needs_user', 'unknown');
     if (v.password === undefined && v.code === undefined && v.username === undefined) return refuse('needs_user', 'unknown');
 
-    guard = { form: found.form, action: m.action, event: null, data: false, blocked: null, secret: v.password !== undefined || v.code !== undefined, codeOnly: m.needs.length === 1 && m.needs[0] === 'code' };
+    guard = { form: found.form, action: m.action, event: null, data: false, blocked: null, secret: false, codeOnly: m.needs.length === 1 && m.needs[0] === 'code', typed: new Set() };
     sent = null;
     shown = [];
     listen(found.main);
@@ -324,10 +338,13 @@
     if (v.password !== undefined) jobs.push(['password', found.password, v.password]);
     if (v.code !== undefined) (found.code.length > 1 ? [...v.code] : [v.code]).forEach((c, i) => jobs.push(['code', found.code[i], c, found.code.length > 1]));
     if (found.username) shown.push(found.username);
+    if (v.username !== undefined && !jobs.some(([kind]) => kind === 'username')) guard.typed.add('username'); // it was there already
     for (const [kind, el, value, box] of jobs) {
       const bad = broken(step); // the page's code ran since the last look
       if (bad) return refuse(...bad);
-      if (kind !== 'username') { secrets.add(el); shown.push(el); }
+      if (kind !== 'username') { secrets.add(el); shown.push(el); guard.secret = true; }
+      guard.typed.add(kind);
+      listen(found.main);
       // Browsers remember what was in plain text fields of a sent form and offer it again.
       if (kind === 'code' && attr(el, 'autocomplete') !== 'one-time-code') setAttr(el, 'autocomplete', 'off');
       await put(el, value, box);
@@ -335,6 +352,8 @@
       if (guard.event) break;
     }
     adopt([...elements(document)]);
+    if (guard.blocked) return refuse(...guard.blocked);
+    if (guard.event && live(found.main) && formOf(found.main)) lastLook(formOf(found.main), found.button, false);
     if (guard.blocked) return refuse(...guard.blocked);
     if (sentItself()) return pressed(); // pressing the button would send the code twice
     const plain = s => s.replace(/[\s-]/g, '').toLowerCase();
@@ -344,7 +363,7 @@
     }
     if (!guard.codeOnly) return press();
     Object.assign(step, { settle: performance.now(), before, wasOff: !!found.button && isOff(found.button) });
-    say({ t: 'settling' }); // it may still send itself without telling: watch for a second before pressing, or two in a hidden tab, whose timers run once a second
+    say({ t: 'settling', filled: [...guard.typed] }); // it may still send itself without telling: watch for a second before pressing, or two in a hidden tab, whose timers run once a second
   }
 
   const signs = () => { const all = [...elements(document)]; return { errors: errorsIn(all), captchas: new Set(captchasIn(all)), busy: all.filter(spinner).length }; };
@@ -370,15 +389,9 @@
     if (native && !has(form, 'novalidate') && !(found.button && has(found.button, 'formnovalidate')) && !HTMLFormElement.prototype.checkValidity.call(form)) return refuse('error', 'no_submit');
     const all = [...elements(document)];
     sent = { errors: errorsIn(all), captchas: new Set(captchasIn(all)) };
+    listen(found.main); // the page may have written itself anew in between
     const went = found.button ? click(found.button) && native : (HTMLFormElement.prototype.requestSubmit.call(form), true);
-    if (form && !guard.blocked && live(form)) {
-      // A handler of the page may have kept ours from running. "went": nothing stopped the click, so the browser sends the form,
-      // unless a handler we cannot see stopped the submit event; that cannot be told apart, and the careful answer is no.
-      const e = guard.event, really = e ? !e.defaultPrevented : went && !(found.button && (isOff(found.button) || !isSubmit(found.button)));
-      if (really) guard.blocked = wrongWay(form, e ? e.submitter : found.button);
-      else if (targetOf(form, found.button).origin !== guard.action) guard.blocked = ['error', 'cross_site_form'];
-      if (guard.blocked) windowOf(form).stop();
-    }
+    if (form && !guard.blocked && live(form)) lastLook(form, found.button, went);
     if (guard.blocked) { sent = null; return refuse(...guard.blocked); }
     pressed();
   }
@@ -392,10 +405,10 @@
   /** In the same turn as the click: if the browser itself sends the form, its body is fixed by now. */
   function pressed() {
     const script = !guard.event || guard.event.defaultPrevented;
-    sent = { errors: new Map(), captchas: new Set(), ...step.before, ...sent, at: performance.now(), script, wiped: !script, needs: Object.keys(step.m.values) };
+    sent = { errors: new Map(), captchas: new Set(), ...step.before, ...sent, at: performance.now(), script, wiped: !script, needs: [...guard.typed] };
     if (!script) wipe(false);
     step = null;
-    say({ t: 'pressed' });
+    say({ t: 'pressed', filled: sent.needs });
   }
 
   // --- watching

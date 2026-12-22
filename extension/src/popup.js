@@ -1,13 +1,16 @@
 // The questions and the rules. Names of entries and sites are only ever set as text.
 const api = globalThis.browser ?? globalThis.chrome;
 const $ = id => document.getElementById(id);
-const inWindow = location.search === '?window';
 const GUARD = 400; // ms without effect after the page moved under the pointer
 
 const TROUBLE = {
   no_host: 'Yggdrasil is not connected. Install the program and run "ygg install".',
   daemon_unavailable: 'Yggdrasil could not start.',
   version_mismatch: 'The program and this extension speak different versions. Please update Yggdrasil.',
+};
+const CLOSED = {
+  remote_controlled: 'This browser is being controlled by another program, so answers are not accepted here. Run ygg approve in a terminal.',
+  terminal_only: 'Your settings accept answers only in a terminal. Run ygg approve there.',
 };
 const USES = { sign_in: 'signing in', command: 'keys for commands', code: 'authenticator codes', '*': 'everything' };
 
@@ -19,6 +22,8 @@ function make(tag, attributes, ...children) {
   return el;
 }
 const name = s => make('bdi', null, s);
+/** Paths are picked by the agent, so they never stand among our own words. */
+const path = s => make('div', { class: 'program', tabindex: 0, role: 'textbox', 'aria-readonly': 'true', 'aria-label': 'Path of the program' }, s);
 
 let port, movedAt = 0;
 // A key that is held down must not answer one question after the other.
@@ -31,7 +36,7 @@ function press(el, type, act) {
 
 // --- questions
 const cards = new Map(), answered = new Set();
-let latest = [], closing = 0; // the last list from the daemon; the timer that closes the small window
+let latest = [], closed = null; // the last list from the daemon; why no answers are taken from here
 
 function card(q) {
   const command = q.use === 'command', several = q.accounts.length > 1, one = q.accounts[0];
@@ -39,7 +44,7 @@ function card(q) {
   const title = command ? ['', name(q.agent), ' wants to use a key for ', name(q.site)] : ['', name(q.agent), ' wants to sign in to ', name(q.site)];
   const label = a => [name(a.account || a.name || 'no user name'), a.account && a.name ? make('span', { class: 'quiet' }, ' (', name(a.name), ')') : ''];
   const always = q.always !== false;
-  const allow = [['allow_once', 'Allow once', 'main'], ...(always ? [['allow_always', command ? make('span', null, 'Always allow for ', name(q.program)) : 'Always allow', '']] : [])];
+  const allow = [['allow_once', 'Allow once', 'main'], ...(always ? [['allow_always', command ? make('span', null, 'Always allow for ', make('code', null, q.program)) : 'Always allow', '']] : [])];
   const buttons = [...allow, ['refuse', 'Not now', ''], ['never', 'Never', 'never']].map(([decision, text, cls]) => {
     const b = make('button', { class: cls || undefined, 'data-decision': decision }, text);
     b.disabled = several && decision.startsWith('allow');
@@ -51,22 +56,30 @@ function card(q) {
       $('questions-title').focus();
     });
   });
-  const accounts = several
+  const accounts = several && !closed
     ? make('fieldset', null, make('legend', null, 'Which account?'), ...q.accounts.map(a => {
       const radio = make('input', { type: 'radio', name: 'account-' + q.id });
       radio.addEventListener('change', () => { account = a.id; for (const b of buttons) b.disabled = false; });
       return make('label', null, radio, make('span', null, ...label(a)));
     }))
-    : one ? make('p', null, 'Account: ', ...label(one)) : '';
+    : make('div', null, ...q.accounts.map(a => make('p', null, 'Account: ', ...label(a))));
   const what = { password: () => make('strong', { class: 'password' }, 'the login password'), username: () => 'the user name' };
   const keys = (command && q.keys) || [];
   const wanted = keys.length ? [make('p', null, 'It gets:'), make('ul', { class: 'keys' }, ...keys.map(k => make('li', null, what[k.field]?.() ?? make('span', null, 'the field ', name(k.field)), ' as ', name(k.variable))))] : [];
-  const program = command ? [...wanted, make('p', null, 'Program: ', name(q.program)), make('p', null, 'The agent chose this command. A web page it read may have put it up to that.'), make('p', null, 'This program can read the key. Allow only if you trust the agent with it.')] : [];
+  const program = command ? [...wanted, make('p', null, 'Program:'), path(q.program), make('p', null, 'The agent chose this command. A web page it read may have put it up to that.'), make('p', null, 'This program can read the key. Allow only if you trust the agent with it.')] : [];
+  const why = [
+    ...(q.inline ? ['It runs code given on the spot, so it cannot be allowed for good.'] : []),
+    ...(q.replaceable ? ['Other programs, the agent included, can put something else in its place, so it cannot be allowed for good.'] : []),
+  ];
+  if (!always && !why.length) why.push('Another rule asks every time, or this address is shared by many owners, so it cannot be allowed for good.');
   const h = make('h2', { id: 'title-' + q.id }, ...title);
-  return { q, el: make('article', { 'aria-labelledby': h.id, 'data-id': q.id }, h, accounts, ...program, ...(always ? [] : [make('p', { class: 'quiet' }, q.inline ? 'It runs code given on the spot, so it cannot be allowed for good.' : 'Another rule asks every time, or this address is shared by many owners, so it cannot be allowed for good.')]), make('div', { class: 'answers' }, ...buttons)) };
+  return { q, el: make('article', { 'aria-labelledby': h.id, 'data-id': q.id }, h, accounts, ...program, ...why.map(t => make('p', { class: 'quiet' }, t)), closed ? '' : make('div', { class: 'answers' }, ...buttons)) };
 }
 
 function show(list) {
+  $('closed').textContent = CLOSED[closed] ?? '';
+  $('closed').hidden = !closed;
+  $('add').hidden = !!closed;
   const open = list.filter(q => !answered.has(q.id));
   let moved = false;
   for (const [id, c] of cards) if (!open.some(q => q.id === id)) { c.el.remove(); cards.delete(id); moved = true; }
@@ -74,9 +87,6 @@ function show(list) {
   if (!moved) return;
   movedAt = performance.now();
   $('none').hidden = open.length > 0;
-  clearTimeout(closing);
-  // Not at once: the daemon may still say that a rule could not be saved.
-  if (!open.length && inWindow && answered.size) closing = setTimeout(() => window.close(), 1500);
   if (!document.activeElement || document.activeElement === document.body) $('questions').querySelector('input, button:enabled')?.focus();
 }
 
@@ -91,11 +101,11 @@ function showRules({ rules, default: other }) {
   movedAt = performance.now();
   $('rules-note').textContent = `Everything without a rule: ${other === 'never' ? 'never' : 'ask'}.`;
   $('rules').replaceChildren(...rules.map(r => {
-    const use = (USES[r.use] ?? r.use) + (r.program ? ` in ${r.program}` : ''), what = `${r.agent}, ${r.site}, ${use}`;
+    const use = USES[r.use] ?? r.use, what = `${r.agent}, ${r.site}, ${use}${r.program ? ', ' + r.program : ''}`;
     const select = make('select', { 'aria-label': 'Answer for ' + what }, ...actionsFor(r).map(a => make('option', { value: a, selected: a === r.action }, a)));
     press(select, 'change', () => put({ ...r, action: select.value }));
     const remove = press(make('button', { 'aria-label': 'Remove the rule for ' + what }, 'Remove'), 'click', () => port.postMessage({ t: 'delete_rule', rule: r }));
-    return make('li', null, make('span', null, name(r.agent === '*' ? 'any agent' : r.agent), ' on ', name(r.site === '*' ? 'any site' : r.site), make('span', { class: 'quiet' }, name(use))), select, remove);
+    return make('li', null, make('span', null, name(r.agent === '*' ? 'any agent' : r.agent), ' on ', name(r.site === '*' ? 'any site' : r.site), make('span', { class: 'quiet' }, use), r.program ? path(r.program) : ''), ...(closed ? [make('span', null, r.action)] : [select, remove]));
   }));
 }
 $('rules-box').addEventListener('toggle', () => { if ($('rules-box').open) askRules(); });
@@ -125,7 +135,6 @@ $('grant').addEventListener('click', () => { api.permissions.request(everywhere)
 checkAccess();
 
 // --- connection
-if (inWindow) $('rules-box').hidden = true;
 function open() {
   port = api.runtime.connect({ name: 'popup' });
   let refused = false;
@@ -139,10 +148,16 @@ function open() {
       $('trouble').textContent = m.connected ? '' : TROUBLE[m.trouble] ?? 'Connecting…';
       $('trouble').hidden = m.connected;
       if (m.connected && $('rules-box').open && !$('rules').childElementCount) askRules();
+      if (m.closed !== closed) { // every card is made anew, with or without buttons
+        closed = m.closed;
+        answered.clear();
+        for (const c of cards.values()) c.el.remove();
+        cards.clear();
+        if ($('rules-box').open) askRules();
+      }
       $('notice').textContent = m.notice ?? '';
       $('notice').hidden = !m.notice;
       show(latest = m.approvals);
-      if (m.notice) clearTimeout(closing);
     } else if (m.t === 'rules') showRules(m);
     else if (m.t === 'error') { $('rules-note').textContent = m.message; if (m.code !== 'rules_invalid') askRules(); }
   });

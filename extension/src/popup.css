@@ -21,6 +21,9 @@ button.main { background: var(--main); color: var(--on-main); border-color: tran
 button.never { color: var(--bad); }
 :focus-visible { outline: 2px solid var(--main); outline-offset: 2px; }
 #trouble, #notice, .password { color: var(--bad); }
+.program { font: 12.5px/1.4 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: 4px; background: light-dark(#f3f4f6, #26282c); padding: 6px 8px; margin: 0 0 8px; max-height: 96px; overflow-y: auto; }
+button code { font: 12px ui-monospace, monospace; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+#closed { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
 .keys { margin: 0 0 8px; padding-left: 20px; overflow-wrap: anywhere; }
 #access { border-bottom: 1px solid var(--line); padding-bottom: 12px; margin-bottom: 12px; }
 summary { cursor: pointer; font-weight: 600; padding: 6px 0; }

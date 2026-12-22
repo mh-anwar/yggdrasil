@@ -10,7 +10,7 @@ const FILES = ['words.js', 'fields.js', 'page.js'];
 
 // --- connection
 
-let host = null, welcome = false, trouble = null; // trouble: a code from the closed list, for the popup
+let host = null, welcome = false, closed = null, trouble = null; // closed: why no answers are taken from here; trouble: why there is no connection
 
 function browserName() {
   if (api.runtime.getURL('').startsWith('moz-')) return 'firefox';
@@ -40,7 +40,7 @@ function send(m) { try { host?.postMessage(m); } catch { /* disconnected; the al
 
 async function receive(m) {
   switch (m?.type) {
-    case 'welcome': welcome = true; trouble = null; tellPopups(); break;
+    case 'welcome': welcome = true; trouble = null; closed = m.may_answer === false ? m.reason ?? 'remote_controlled' : null; tellPopups(); break;
     case 'ping': send({ type: 'pong' }); break;
     case 'find_tabs': await findTabs(m); break;
     case 'start': await start(m); break;
@@ -55,6 +55,7 @@ async function receive(m) {
 function failed(m) {
   if (asked.has(m.id)) return answerPopup(m);
   if (!welcome) { trouble = m.code; return tellPopups(); }
+  if (['remote_controlled', 'terminal_only'].includes(m.code)) { closed = m.code; return tellPopups(); }
   // It names a question: the rule of an "Always allow" or "Never" was not saved.
   notice = `Your answer counts this once, but it could not be saved as a rule. ${m.message}`;
   tellPopups();
@@ -159,8 +160,8 @@ function fromPage(op, m) {
   if (op.phase === 'ending') return;
   if (m.t === 'refused') return op.phase === 'watch' ? finish(op, 'failed', 'unclear') : finish(op, m.outcome, m.reason);
   if (m.t === 'stale' && op.phase === 'filling') return ask(op, { stale: true });
-  if (m.t === 'settling') { op.settling = true; return; }
-  if (m.t === 'pressed' && op.phase === 'filling') return submitted(op);
+  if (m.t === 'settling') { op.settling = true; op.sending = m.filled; return; }
+  if (m.t === 'pressed' && op.phase === 'filling') { op.sending = m.filled; return submitted(op); } // the page may have sent itself before all was typed
   if (m.t === 'seen' && op.phase === 'probe') return offered(op, m);
   if (m.t === 'seen' && op.phase === 'watch') return watched(op, m);
 }
@@ -231,7 +232,7 @@ function fill(m) {
     op.phase = 'probe'; op.streak = { key: '', n: 0 };
     return tick(op);
   }
-  op.phase = 'filling'; op.settling = false; op.sending = Object.keys(m.values);
+  op.phase = 'filling'; op.settling = false; op.sending = [];
   op.filledDoc = op.doc; op.filledOrigin = op.docOrigin;
   try { op.port.postMessage({ t: 'fill', origin: m.origin, action: op.action, needs: op.needs, values: m.values, expires_at: m.expires_at }); } catch { finish(op, 'failed', 'page_closed'); }
 }
@@ -291,8 +292,8 @@ function setApprovals(items) {
   api.action.setBadgeBackgroundColor({ color: '#b3261e' }).catch(() => {});
   for (const a of items) {
     if (known.has(a.id)) continue;
-    const message = a.use === 'command' ? `${a.agent} wants to use a key for ${a.site} in ${a.program}` : `${a.agent} wants to sign in to ${a.site}`;
-    notify(a.id, message);
+    const message = a.use === 'command' ? `${a.agent} wants to use a key for ${a.site} in a command` : `${a.agent} wants to sign in to ${a.site}`;
+    notify(a.id, `${message}. To answer, ${closed ? 'run "ygg approve" in a terminal' : 'click the Yggdrasil button in the toolbar, or run "ygg approve"'}.`);
   }
   tellPopups();
   updateWhenQuiet();
@@ -300,41 +301,41 @@ function setApprovals(items) {
 function notify(id, message) {
   try { api.notifications.create(id, { type: 'basic', iconUrl: api.runtime.getURL('icon128.png'), title: 'Yggdrasil', message }).catch(() => {}); } catch { /* switched off by the user */ }
 }
-// The user clicked, so a window may open. Firefox cannot open the popup itself from here.
-api.notifications.onClicked.addListener(id => {
-  api.notifications.clear(id).catch(() => {});
-  ownWindows.add(api.windows.create({ url: api.runtime.getURL('popup.html?window'), type: 'popup', width: 420, height: 560 })
-    .then(async w => (w.tabs ?? await api.tabs.query({ windowId: w.id }))[0]?.id, () => null));
-});
+api.notifications.onClicked.addListener(id => { api.notifications.clear(id).catch(() => {}); });
 
-// Browser tools can open popup.html in a tab and click there like a user. The real popup is in no tab, so a tab is refused,
-// except once the one of a window that was opened here. That window can answer questions, but not change rules.
-const ownWindows = new Set(); // promises of tab ids that have not connected yet
-async function isOwnWindow(tabId) {
-  for (const w of ownWindows) if (await w === tabId) return ownWindows.delete(w);
+// Browser tools can open popup.html in a tab, or in a page nobody sees, and click there like a user. The real popup is in no
+// tab, and the browser lists it as a popup.
+async function isToolbarPopup() {
+  for (let i = 0; i < 10; i++) {
+    const open = await api.runtime.getContexts({ contextTypes: ['POPUP'] }).catch(() => null);
+    if (open && open.length > popups.size) return true;
+    await wait(100); // one that was just closed may still be in our list, or a new one not yet in the browser's
+  }
   return false;
 }
 function refusePopup(port) { try { port.postMessage({ t: 'refused' }); port.disconnect(); } catch { /* closed */ } }
 
-const state = () => ({ t: 'state', connected: welcome, trouble, approvals, notice });
+const state = () => ({ t: 'state', connected: welcome, trouble, closed, approvals, notice });
 function tellPopups() { for (const p of popups) { try { p.postMessage(state()); } catch { popups.delete(p); } } }
 function answerPopup(m) {
   const p = asked.get(m.id);
   asked.delete(m.id);
+  if (['remote_controlled', 'terminal_only'].includes(m.code)) { closed = m.code; tellPopups(); }
   try { p?.postMessage(m.type === 'rules' ? { t: 'rules', default: m.default, rules: m.rules } : { t: 'error', code: m.code, message: m.message }); } catch { /* closed */ }
 }
 
 async function popupConnected(port) {
-  const s = port.sender;
-  if (s.tab && !await isOwnWindow(s.tab.id)) return refusePopup(port);
+  let gone = false;
+  port.onDisconnect.addListener(() => { gone = true; popups.delete(port); });
+  if (port.sender.tab || !await isToolbarPopup()) return refusePopup(port);
+  if (gone) return;
   popups.add(port);
-  port.onDisconnect.addListener(() => popups.delete(port));
   port.onMessage.addListener(m => {
     if (m.t === 'answer') {
       notice = null;
       send({ type: 'answer', id: m.id, decision: m.decision, ...(m.account_id ? { account_id: m.account_id } : {}) });
     } else if (['get_rules', 'put_rule', 'delete_rule'].includes(m.t)) {
-      if (!welcome || (s.tab && s.url.endsWith('?window'))) return;
+      if (!welcome) return;
       const id = 'r' + ++requests;
       asked.set(id, port);
       send({ type: m.t, id, ...(m.rule ? { rule: m.rule } : {}) });
