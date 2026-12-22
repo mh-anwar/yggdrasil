@@ -1015,3 +1015,59 @@ func TestThingsBreak(t *testing.T) {
 		<-over
 	})
 }
+
+// A page that sends itself after the user name never got the password, so it
+// may be given in the next step. One that got it never gets it again.
+func TestPasswordThatWasNotFilled(t *testing.T) {
+	again := func(step int, filled []string) proto.Form {
+		f := form(step, "username", "password")
+		f.Filled = filled
+		return f
+	}
+	for name, c := range map[string]struct {
+		forms []proto.Form // after the first
+		fills int
+	}{
+		"only the user name":               {[]proto.Form{again(2, []string{"username"})}, 2},
+		"nothing":                          {[]proto.Form{again(2, []string{})}, 2},
+		"both":                             {[]proto.Form{again(2, []string{"username", "password"})}, 1},
+		"not said":                         {[]proto.Form{again(2, nil)}, 1},
+		"said too late":                    {[]proto.Form{again(2, []string{"username"}), again(3, []string{"username", "password"}), again(4, []string{"username"})}, 2},
+		"a step without a password before": {[]proto.Form{form(2, "username"), again(3, []string{"username"})}, 1},
+		"stale":                            {[]proto.Form{func() proto.Form { f := again(2, []string{}); f.Stale = true; return f }()}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bubble(t, func(h *harness) {
+				a, b := h.agent("claude"), h.browser("firefox")
+				op := h.begin(a, b, "1")
+				b.send(op, form(1, "username", "password"))
+				want[proto.Fill](b)
+				fills := 1
+				for _, f := range c.forms {
+					b.send(op, f)
+					m := b.next()
+					if m.Type == "end" {
+						b.send(op, done("ended", ""))
+						if f.Stale {
+							a.result("1", "needs_user", "unknown")
+						} else {
+							a.result("1", "failed", "rejected")
+						}
+						if fills != c.fills {
+							t.Errorf("%d fills", fills)
+						}
+						return
+					}
+					if fill := m.Message.(proto.Fill); fill.Values.Password != (vault.Secret{}) {
+						fills++
+					}
+				}
+				b.send(op, done("signed_in", ""))
+				a.result("1", "signed_in", "")
+				if fills != c.fills {
+					t.Errorf("%d fills", fills)
+				}
+			})
+		})
+	}
+}

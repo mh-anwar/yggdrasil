@@ -217,6 +217,7 @@ func TestDecodeRefuses(t *testing.T) {
 		`{"type":"form","id":"1","step":1,"origin":"o","action_origin":"o","needs":[]}`,
 		`{"type":"form","id":"1","step":1,"origin":"o","action_origin":"o","needs":["code","code"]}`,
 		`{"type":"form","id":"1","step":1,"origin":"o","needs":["code"]}`,
+		`{"type":"form","id":"1","step":2,"origin":"o","action_origin":"o","needs":["code"],"filled":["seed"]}`,
 		`{"type":"form","id":"1","step":0,"origin":"o","action_origin":"o","needs":["code"]}`,
 		`{"type":"done","id":"1","outcome":"failed","cleared":true}`,
 		`{"type":"done","id":"1","outcome":"needs_code","reason":"none_in_vault","cleared":true}`,

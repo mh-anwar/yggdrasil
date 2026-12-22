@@ -271,10 +271,17 @@ type Form struct {
 	Needs        []string `json:"needs"` // of username, password, code
 	Rejected     bool     `json:"rejected"`
 	Stale        bool     `json:"stale,omitempty"`
+	// Filled is what of the last fill got into the page; nil means all.
+	Filled []string `json:"filled,omitzero"`
 }
 
 func (Form) Type() string { return "form" }
 func (m Form) valid() bool {
+	for _, n := range m.Filled {
+		if n != "username" && n != "password" && n != "code" {
+			return false
+		}
+	}
 	for i, n := range m.Needs {
 		if n != "username" && n != "password" && n != "code" || slices.Contains(m.Needs[:i], n) {
 			return false

@@ -301,10 +301,11 @@ type filling struct {
 	started bool // the history has a line
 
 	step         int
-	sent         bool // something was filled
-	sentPassword bool // never a second time
-	sentCode     bool // in the last fill
-	codeAlone    bool // and nothing but the user name with it
+	sent         bool   // something was filled
+	sentPassword bool   // never a second time
+	undo         func() // forgets the password of the last fill, if that had one
+	sentCode     bool   // in the last fill
+	codeAlone    bool   // and nothing but the user name with it
 	rejections   int
 	window       int64 // of the last code
 }
@@ -372,7 +373,10 @@ func (f *filling) run(ctx context.Context) *verdict {
 			}
 			f.b.send(id, fill.Fill)
 			f.sent = true
+			f.undo = nil
 			if fill.Values.Password != (vault.Secret{}) {
+				again := f.again
+				f.undo = func() { f.sentPassword, f.again = false, again }
 				f.sentPassword, f.again = true, false
 			}
 			f.sentCode = fill.Values.Code != vault.Secret{}
@@ -554,6 +558,12 @@ func (f *filling) form(ctx context.Context, m proto.Form, page <-chan proto.Mess
 	}
 
 	password, code := slices.Contains(m.Needs, "password"), slices.Contains(m.Needs, "code")
+	// Only the form right after a fill can say that its password never got
+	// into the page, and not one that comes because of that password.
+	if f.undo != nil && m.Filled != nil && !slices.Contains(m.Filled, "password") && !m.Rejected && !m.Stale {
+		f.undo()
+	}
+	f.undo = nil
 	if m.Rejected && f.sentCode {
 		if f.rejections++; f.rejections > 1 || !f.codeAlone {
 			return nil, result("failed", "code_rejected")

@@ -95,7 +95,7 @@ async function start(m) {
   if (ops.has(m.id)) return;
   const op = {
     id: m.id, tabId: m.tab_id, origin: m.origin, step: 0, phase: 'probe', since: Date.now(), port: null, doc: 0, docOrigin: null, filledDoc: -1,
-    given: new Set(), sending: [], settling: false, needs: [], action: null, submitAt: 0, moved: Date.now(), route: 0, gone: false, loading: false,
+    given: new Set(), sending: [], values: [], filled: null, settling: false, needs: [], action: null, submitAt: 0, moved: Date.now(), route: 0, gone: false, loading: false,
     streak: { key: '', n: 0 }, injecting: 0, blocked: false, weak: null, waiter: null, unseen: false,
   };
   const busy = [...ops.values()].some(o => o.tabId === op.tabId);
@@ -168,6 +168,7 @@ function fromPage(op, m) {
 
 function submitted(op) {
   for (const n of op.sending) op.given.add(n);
+  op.filled = [...op.sending];
   if (op.needs.includes('username')) op.given.add('username'); // an entry without one: asking again would not help
   op.settling = false;
   op.phase = 'watch'; op.submitAt = Date.now(); op.streak = { key: '', n: 0 }; op.weak = null;
@@ -221,7 +222,8 @@ function ask(op, { form, rejected = false, stale = false }) {
   }
   op.phase = 'ask';
   op.step++;
-  send({ type: 'form', id: op.id, step: op.step, origin: op.docOrigin, action_origin: op.action, needs: op.needs, rejected, ...(stale ? { stale: true } : {}) });
+  send({ type: 'form', id: op.id, step: op.step, origin: op.docOrigin, action_origin: op.action, needs: op.needs, rejected, ...(stale ? { stale: true } : op.filled && op.values.some(k => !op.filled.includes(k)) ? { filled: op.filled } : {}) }); // only if something is missing
+  op.filled = null;
 }
 
 function fill(m) {
@@ -229,8 +231,9 @@ function fill(m) {
   if (!op || op.phase !== 'ask' || m.step !== op.step) return;
   if (!m.values || typeof m.values !== 'object' || !Object.entries(m.values).every(([k, v]) => op.needs.includes(k) && typeof v === 'string' && v)) return finish(op, 'error', 'bad_request');
   if (m.origin !== op.docOrigin) return finish(op, 'failed', 'page_closed');
-  op.since = Date.now();
+  op.since = Date.now(); op.values = Object.keys(m.values);
   if (!op.port) { // the page was replaced while the daemon was busy: look again and ask anew
+    op.filled = [];
     op.phase = 'probe'; op.streak = { key: '', n: 0 };
     return tick(op);
   }

@@ -36,7 +36,7 @@ await test('in browsers', { concurrency: 2 }, all => Promise.all(runs.map(([titl
   await t.test('no message to the daemon carried a secret or text of a page', () => {
     const all = b.everything.join('\n');
     for (const s of [...SECRETS, ...SECRETS.map(x => JSON.stringify(x).slice(1, -1)), 'mo@example.com', 'Welcome', 'Login', 'notification']) assert.ok(!all.includes(s), 'found in a message');
-    for (const m of b.everything.map(x => JSON.parse(x))) if (m.type === 'form') assert.deepEqual(Object.keys(m).filter(k => k !== 'stale'), ['type', 'id', 'step', 'origin', 'action_origin', 'needs', 'rejected']);
+    for (const m of b.everything.map(x => JSON.parse(x))) if (m.type === 'form') assert.deepEqual(Object.keys(m).filter(k => k !== 'stale' && !(k === 'filled' && m.filled.every(f => ['username', 'password', 'code'].includes(f)))), ['type', 'id', 'step', 'origin', 'action_origin', 'needs', 'rejected']);
   });
   if (kind === 'chromium') await t.test('the extension made no request except for its own files', () => {
     assert.deepEqual(b.requests.filter(u => !u.startsWith('chrome-extension://')), []);

@@ -200,6 +200,7 @@ extension {"type":"form","id":"op1","step":1,"origin":"https://github.com","acti
 daemon    {"type":"fill","id":"op1","step":1,"origin":"https://github.com","values":{"username":"mo@example.com","password":"test-Passw0rd \"é\""}}
 extension {"type":"form","id":"op1","step":2,"origin":"https://github.com","action_origin":"https://github.com","needs":["code"],"rejected":false}
 daemon    {"type":"fill","id":"op1","step":2,"origin":"https://github.com","values":{"code":"492039"},"expires_at":1767225630000}
+extension {"type":"form","id":"op1","step":2,"origin":"https://github.com","action_origin":"https://github.com","needs":["username","password"],"rejected":false,"filled":["username"]}
 extension {"type":"form","id":"op1","step":3,"origin":"https://github.com","action_origin":"https://github.com","needs":["code"],"rejected":true}
 extension {"type":"form","id":"op1","step":3,"origin":"https://github.com","action_origin":"https://github.com","needs":["code"],"rejected":false,"stale":true}
 daemon    {"type":"end","id":"op1"}
@@ -212,7 +213,7 @@ extension {"type":"done","id":"op1","outcome":"error","reason":"no_form","cleare
 
 - `find_tabs` goes to every connected browser. `match` is the best group that has a tab: `exact`, `no_fragment`, `no_query`, `origin`, or `none` (section 3.1).
 - `start` begins a sign-in, `id` names it from then on. At most one per tab.
-- `form` says what the page asks for now. `needs` is a non-empty subset of `username`, `password`, `code`. `action_origin` is where the form would be sent. `rejected`: the last code was refused. `stale`: the code got too old before it was submitted. `step` counts up from 1; after 6 the daemon ends with `failed`/`unclear`.
+- `form` says what the page asks for now. `needs` is a non-empty subset of `username`, `password`, `code`. `action_origin` is where the form would be sent. `rejected`: the last code was refused. `stale`: the code got too old before it was submitted. `filled`: what of the last `fill` really got into the page, for a page may send itself after the user name; missing means all of it. `step` counts up from 1; after 6 the daemon ends with `failed`/`unclear`.
 - `fill` answers one `form` with the same `step`, and only with values in its `needs`. A name the vault does not have is left out; if `password` or `code` is missing the daemon sends `end` instead. `expires_at` (milliseconds since 1970) is present exactly when `code` is.
 - `end` stops at any point. The extension clears and answers `done`. The daemon waits 3 s for that, then treats the browser as gone.
 - `done` is always last. `outcome` is `signed_in`, `needs_user`, `failed`, `ended` or `error`; `reason` is a reason of section 2.2, or for `error` an error code. `cleared` is false only if a filled field could not be emptied; the daemon then returns `failed`/`unclear`.
@@ -564,7 +565,7 @@ Host permissions are enough to [read the address of a tab](https://developer.chr
 4. `Find` in all providers. No entry: `no_entry`, or the lock error if a provider was locked. `account` narrows. If the rule is `allow` and several remain: `ambiguous_account`.
 5. If the rule is `ask`: a question that lists the accounts, so the user picks one and the agent learns no account names first.
 6. `start`. On each `form`: check again that the origin is allowed as in 1; that its registrable domain is that of step 1; the rule for its host, as below; that the chosen entry is still found for it; that `action_origin` is https (or localhost) with the same registrable domain, else `cross_site_form`. A later step on another domain ends as `needs_user`/`other_site`.
-7. Write the `started` line of the history. Fetch only what `needs` lists, at that moment. Check the rule once more, since the vault and the wait for a code take time, and send `fill`. The password is sent once per sign-in. If it is needed again after a pause and the rule is `ask`, the user is asked again.
+7. Write the `started` line of the history. Fetch only what `needs` lists, at that moment. Check the rule once more, since the vault and the wait for a code take time, and send `fill`. The password is sent once per sign-in, unless the extension says in `filled` that the last one never got into the page. If it is needed again after a pause and the rule is `ask`, the user is asked again.
 
 The rule for the host of a form: `never` stops. `ask` asks, unless the user has already allowed this host in this sign-in. For a later step on another host of the same domain, only an `ask` rule that covers that host and not the one already allowed asks; the default does not, since such steps are common and the entry has to fit anyway.
 

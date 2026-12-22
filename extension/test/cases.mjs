@@ -728,6 +728,7 @@ test('only the user name was given: the password is asked for again, nothing cou
   const r = await run(b, { '/': form(), 'POST /in': form() }, { onForm: (m, n, id) => (n === 1 ? { type: 'fill', id, step: 1, origin: m.origin, values: { username: USER } } : { type: 'end', id }) });
   ended(r, 'ended');
   assert.deepEqual(needs(r), ['username+password', 'username+password']);
+  assert.deepEqual(r.forms.map(f => f.filled), [undefined, undefined]); // all of what was given went out
 });
 test('page that sends the form as soon as the user name changes: the password comes in the next step', async b => {
   const page = '<script>document.forms[0].u.addEventListener("change", e => { if (e.target.value && !document.forms[0].p.value && !location.search) document.forms[0].requestSubmit(); });</script>';
@@ -735,6 +736,7 @@ test('page that sends the form as soon as the user name changes: the password co
   ended(r, 'signed_in');
   assert.deepEqual(needs(r), ['username+password', 'username+password']);
   assert.deepEqual(r.posts.map(p => [p.params.u, p.params.p]), [[USER, ''], [USER, PW]]);
+  assert.deepEqual(r.forms.map(f => f.filled), [undefined, ['username']]); // or the daemon would not give the password again
   await clean(b, r.tab);
 });
 test('only the password was given, and it is wrong: refused', async b => {
