@@ -32,14 +32,17 @@ type Entry struct {
 	Vault    string      `json:"vault,omitempty"`
 	Entry    string      `json:"entry,omitempty"`
 	Account  string      `json:"account,omitempty"`
-	Decision string      `json:"decision,omitempty"` // rule or asked
+	Decision string      `json:"decision,omitempty"` // rule, asked, or model: the automatic check said yes
+	Answer   string      `json:"answer,omitempty"`   // of the user, if asked: yes or no. Neither means that none came
+	Waited   int         `json:"waited,omitempty"`   // seconds, if none came
+	Check    string      `json:"check,omitempty"`    // what the automatic check said, if it is on
 	Outcome  string      `json:"outcome"`
 	Reason   string      `json:"reason,omitempty"`
 	CodeUsed bool        `json:"code_used,omitempty"`
 	Program  string      `json:"program,omitempty"`
 	Inline   bool        `json:"inline,omitempty"`
 	Names    []string    `json:"names,omitempty"`
-	Via      string      `json:"via,omitempty"`     // browser or file
+	Via      string      `json:"via,omitempty"`     // browser, file or terminal
 	Removed  bool        `json:"removed,omitempty"` // the rule was deleted
 	Rule     *proto.Rule `json:"rule,omitempty"`
 }

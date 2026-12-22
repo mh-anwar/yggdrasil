@@ -87,3 +87,43 @@ func TestReadOurselves(t *testing.T) {
 		t.Error("a test is no browser")
 	}
 }
+
+func TestByHand(t *testing.T) {
+	p := func(exe string, args ...string) process { return process{exe: exe, args: args} }
+	zsh, window, session := p("/usr/bin/zsh", "zsh"), p("/usr/libexec/gnome-terminal-server", "x"), p("/usr/lib/systemd/systemd", "systemd", "--user")
+	sshd := p("", "sshd-session: mo@pts/3")
+	for name, c := range map[string]struct {
+		above     []process
+		near, far bool
+	}{
+		"typed":                       {[]process{zsh, window, session}, true, true},
+		"typed in a shell in a shell": {[]process{p("/usr/bin/dash", "sh"), zsh, window}, true, true},
+		"opened by the notification":  {[]process{p("/usr/bin/xterm", "xterm"), session}, true, true},
+		"text console":                {[]process{zsh, p("", "/bin/login -p --")}, true, true},
+		"ssh":                         {[]process{zsh, sshd, p("", "sshd: mo [priv]")}, false, true},
+		"no window":                   {[]process{zsh, session}, false, false},
+		"nothing above":               {nil, false, false},
+		"an agent":                    {[]process{zsh, p("/home/mo/.local/share/claude/versions/2.1.3", "/home/mo/.local/bin/claude"), zsh, window}, false, false},
+		"an agent with node":          {[]process{zsh, p("/usr/bin/node", "node", "/usr/bin/codex"), window}, false, false},
+		"an agent opened the window":  {[]process{zsh, p("/usr/bin/xterm", "xterm"), p("/opt/codex/bin/codex", "codex")}, false, false},
+		"script":                      {[]process{zsh, p("/usr/bin/script", "script"), zsh, window}, false, false},
+		"python":                      {[]process{p("/usr/bin/python3.12", "xterm"), window}, false, false},
+		"tmux":                        {[]process{zsh, p("/usr/bin/tmux", "tmux: server"), session}, false, false},
+		"an editor":                   {[]process{zsh, p("/usr/share/code/code", "code")}, false, false},
+	} {
+		all := map[int]process{100: {parent: 101}}
+		for i, a := range c.above {
+			a.parent = 102 + i
+			if i == len(c.above)-1 {
+				a.parent = 1
+			}
+			all[101+i] = a
+		}
+		if c.above == nil {
+			all[100] = process{parent: 1}
+		}
+		if near, far := byHand(100, false, reader(all)), byHand(100, true, reader(all)); near != c.near || far != c.far {
+			t.Errorf("%s: %v %v", name, near, far)
+		}
+	}
+}

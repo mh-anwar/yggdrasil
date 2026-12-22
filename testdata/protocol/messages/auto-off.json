@@ -1,0 +1,8 @@
+{
+  "from": "user",
+  "message": {
+    "type": "auto",
+    "id": "11",
+    "on": false
+  }
+}

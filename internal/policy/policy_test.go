@@ -120,9 +120,9 @@ func checkLinked(root, goos, overlay string) ([]string, error) {
 var importers = map[string][]string{
 	"net":                           {"internal/ipc"},
 	"github.com/Microsoft/go-winio": {"internal/ipc"},
-	"os/exec":                       {"internal/run", "internal/program", "internal/vault/child", "internal/client", "internal/install"},
+	"os/exec":                       {"internal/run", "internal/program", "internal/vault/child", "internal/client", "internal/install", "internal/notify"},
 	module + "internal/run":         {"internal/cli", "internal/mcpserver"},
-	module + "internal/vault/child": {"internal/vault"},
+	module + "internal/vault/child": {"internal/vault", "internal/judge"},
 	"unsafe":                        {"internal/remote"}, // and there only in read_windows.go
 }
 
@@ -156,8 +156,13 @@ var allowedNames = map[string][]string{
 var calls = map[string][]string{
 	"internal/run/run.go":           {`exec.CommandContext(limited, s.Program, s.Argv[1:]...)`},
 	"internal/vault/child/child.go": {`exec.CommandContext(ctx, program, args...)`},
-	"internal/client/start.go":      {`exec.Command(exe, "daemon")`},
-	"internal/install/system.go":    {`exec.CommandContext(ctx, name, args...)`},
+	"internal/judge/judge.go": { // the only way to the network: a program of the user's, and only after ygg auto on
+		`child.Run(ctx, command, args, environment(command), in)`,
+		`child.Run(ctx, command, []string{"auth", "status", "--json"}, environment(command), nil)`,
+	},
+	"internal/notify/notify_linux.go": {`exec.CommandContext(ctx, send, args...)`, `exec.Command(argv[0], argv[1:]...)`},
+	"internal/client/start.go":        {`exec.Command(exe, "daemon")`},
+	"internal/install/system.go":      {`exec.CommandContext(ctx, name, args...)`},
 	"internal/install/agents.go": {
 		`s.Command(ctx, at(agent, home), exe, "mcp", "list", "--json")`,
 		`s.Command(ctx, at(agent, home), exe, removeArgs(agent)...)`,

@@ -138,6 +138,21 @@ var environment = []string{
 	"APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
 }
 
+// desktop is what a program needs to show something on the user's screen.
+var desktop = []string{"DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"}
+
+// Desktop returns those of them that are set. The daemon gets them to tell the
+// user of a question; the programs of password managers do not.
+func Desktop() []string {
+	var env []string
+	for _, name := range desktop {
+		if v := os.Getenv(name); v != "" {
+			env = append(env, name+"="+v)
+		}
+	}
+	return env
+}
+
 // Environment returns the few variables that a background program gets.
 func Environment() []string {
 	var env []string

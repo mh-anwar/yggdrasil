@@ -157,6 +157,13 @@ func (c *conn) handle(f proto.Frame, work *sync.WaitGroup) {
 			return
 		}
 	}
+	if c.hello.Role == proto.RoleUser {
+		a, turns := f.Message.(proto.Auto)
+		if (f.Type == "answer" || turns && a.On) && !c.s.byHand(c.rw, !turns) {
+			c.send(f.ID, proto.NewError(proto.NotByHand))
+			return
+		}
+	}
 	s := c.s
 	agent := c.hello.Agent
 	switch m := f.Message.(type) {
@@ -179,6 +186,8 @@ func (c *conn) handle(f proto.Frame, work *sync.WaitGroup) {
 		c.request(work, f.ID, func(ctx context.Context) (any, error) { return nil, s.unlock(ctx, m) })
 	case proto.AddCode:
 		c.request(work, f.ID, func(ctx context.Context) (any, error) { return nil, s.addCode(ctx, m) })
+	case proto.Auto:
+		c.request(work, f.ID, func(ctx context.Context) (any, error) { return nil, s.setAuto(ctx, m) })
 	case proto.Stop:
 		c.sendResult(f.ID, nil)
 		s.quit()

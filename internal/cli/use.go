@@ -282,7 +282,7 @@ func historyCmd(ctx context.Context, _ *command, args []string) error {
 var outcomes = map[string]string{
 	"signed_in": "signed in", "needs_code": "stopped, you had to enter the code", "needs_user": "stopped, you had to go on",
 	"failed": "failed", "released": "allowed", "changed": "changed", "stored": "stored", "paired": "connected", "unlocked": "unlocked",
-	proto.DeniedByRule: "refused by a rule", proto.RefusedByUser: "refused by you", proto.NoAnswer: "refused, nobody answered",
+	proto.DeniedByRule: "refused by a rule", proto.RefusedByUser: "refused by you", proto.NoAnswer: "refused, because you did not answer in time",
 	proto.RulesInvalid: "refused, the rules file has a mistake",
 }
 
@@ -313,6 +313,8 @@ func historyLine(b []byte) string {
 		} else if u.Removed {
 			out = "deleted"
 		}
+	case "auto":
+		who, what, out = "you", "automatic check", "turned "+u.Outcome
 	case "add_code":
 		who, what = "you", "authenticator code for "+u.Site
 	default:
@@ -339,8 +341,19 @@ func historyLine(b []byte) string {
 	if u.CodeUsed {
 		out += ", with a code"
 	}
-	if u.Decision == "asked" && u.Outcome != proto.RefusedByUser && u.Outcome != proto.NoAnswer {
+	switch {
+	case u.Decision == "model":
+		out += ", allowed by the automatic check"
+	case u.Decision != "asked" || u.Outcome == proto.RefusedByUser:
+	case u.Answer == "yes":
+		out += ", you said yes"
+	case u.Waited > 0:
+		out += fmt.Sprintf(" (the question was open for %d seconds)", u.Waited)
+	case u.Outcome != proto.NoAnswer: // written by an older version
 		out += ", you were asked"
+	}
+	if u.Check != "" {
+		out += " [" + u.Check + "]"
 	}
 	return line(fmt.Sprintf("%s  %-10s %s: %s", when.Local().Format("2006-01-02 15:04"), who, strings.TrimSpace(what), out))
 }

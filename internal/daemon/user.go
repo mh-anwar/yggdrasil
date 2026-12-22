@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/mh-anwar/yggdrasil/internal/history"
@@ -24,7 +25,9 @@ type wanted struct {
 	ref      proto.SecretRef
 	page     site.Site
 	entry    entry
-	decision string // rule, or asked once the user has allowed it
+	decision string // rule, or asked once the user has been asked
+	answer   string
+	waited   int
 	value    vault.Secret
 }
 
@@ -171,10 +174,12 @@ func (s *server) choose(ctx context.Context, set *rules.Set, agent string, prog 
 	if len(qs) == 0 {
 		return nil
 	}
+	since := time.Now()
 	got, err := s.ask(ctx, nil, nil, qs...)
+	answer, waited := answered(err, since)
 	for i, q := range qs {
 		for _, w := range members[q] {
-			w.decision = "asked"
+			w.decision, w.answer, w.waited = "asked", answer, waited
 			if err == nil {
 				w.entry = got[i]
 			}
@@ -202,7 +207,7 @@ func forbidden(set *rules.Set, agent string, prog rules.Way, e entry) bool {
 func recordSecrets(agent string, prog rules.Way, outcome string, ws []*wanted) error {
 	var lines []*history.Entry
 	for _, w := range ws {
-		h := history.Entry{Agent: agent, Use: rules.Command, Site: w.page.Host(), Decision: w.decision, Outcome: outcome, Program: prog.Path, Inline: prog.Inline}
+		h := history.Entry{Agent: agent, Use: rules.Command, Site: w.page.Host(), Decision: w.decision, Answer: w.answer, Waited: w.waited, Outcome: outcome, Program: prog.Path, Inline: prog.Inline}
 		if w.entry.from != nil {
 			h.Vault, h.Entry, h.Account = w.entry.from.Name(), clip(w.entry.Name), w.entry.label()
 		}
@@ -240,6 +245,7 @@ func (s *server) status(ctx context.Context) proto.Status {
 		out.Browsers = append(out.Browsers, proto.Browser{Browser: b.hello.Browser, Version: b.hello.Version, MayAnswer: b.refusal == ""})
 	}
 	s.mu.Unlock()
+	out.Auto = s.auto.on()
 	if set, err := s.rules(); err == nil {
 		out.Rules = proto.RulesState{OK: true, Count: len(set.Rules)}
 	}

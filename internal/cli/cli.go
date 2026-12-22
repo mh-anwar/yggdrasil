@@ -68,6 +68,7 @@ func init() { // not a literal, since help refers back to the list
 		{"add-code", "<site> [--account NAME] [--image FILE]", "move an authenticator code from your phone", addCodeHelp, addCodeCmd},
 		{"run", "[--agent NAME] NAME=<site>[#field] ... -- command", "run a command with API keys", runHelp, runCmd},
 		{"approve", "", "answer the questions of agents here instead of in the browser", approveHelp, approveCmd},
+		{"auto", "[on|off]", "let a small Claude model allow ordinary sign-ins without asking you", autoHelp, autoCmd},
 		{"rules", "", "show what agents may do, and check the rules file", rulesHelp, rulesCmd},
 		{"history", "[--clear]", "show what agents did", historyHelp, historyCmd},
 		{"stop", "", "stop the background process", stopHelp, stopCmd},

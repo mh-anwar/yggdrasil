@@ -6,6 +6,7 @@ package remote
 import (
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 )
 
@@ -87,4 +88,63 @@ func controlled(p process) bool {
 		}
 	}
 	return false
+}
+
+// Programs that may stand between ygg and the window it was typed in.
+var shells = regexp.MustCompile(`^(sh|bash|rbash|dash|ash|zsh|ksh|mksh|fish|nu|elvish|xonsh|csh|tcsh)$`)
+
+// Terminal windows, and the login on a text console. tmux and screen are not
+// among them: whoever can start one can type into it. Nor are the terminals
+// inside editors, which their agents use as well.
+var windowNames = regexp.MustCompile(`^(gnome-terminal-(server)?|kgx|gnome-console|ptyxis(-agent)?|konsole|yakuake|xterm|uxterm|lxterm|u?rxvt[a-z-]*|st|alacritty|kitty|foot|footclient|wezterm-gui|ghostty|tilix|xfce4-terminal|mate-terminal(-server)?|lxterminal|qterminal|deepin-terminal|terminology|contour|rio|blackbox(-terminal)?|cosmic-term|login)$`)
+
+var faraway = regexp.MustCompile(`^sshd(-session)?$`)
+
+// Agents, by the names of their programs or the folders these are in.
+var agents = regexp.MustCompile(`(^|/)(claude|codex|gemini|aider|goose|opencode|cursor|cursor-agent|windsurf|t3code|t3)([-./]|$)`)
+
+// ByHand reports whether the ygg with this pid was started in a terminal
+// window, with nothing but shells in between and no agent above. An agent that
+// makes a terminal of its own is refused. ssh counts only if far is true. It
+// is read on Linux only; elsewhere the check of ygg itself has to do, that
+// there is a terminal at all.
+func ByHand(pid int, far bool) bool { return runtime.GOOS != "linux" || byHand(pid, far, read) }
+
+func byHand(pid int, far bool, read func(int) (process, error)) bool {
+	p, err := read(pid)
+	if err != nil {
+		return false
+	}
+	found := false
+	for range 40 {
+		if pid = p.parent; pid <= 1 {
+			break
+		}
+		if p, err = read(pid); err != nil {
+			return false
+		}
+		arg := ""
+		if len(p.args) > 0 {
+			arg = strings.ToLower(p.args[0])
+		}
+		if agents.MatchString(strings.ToLower(p.exe)) || agents.MatchString(arg) {
+			return false
+		}
+		if found {
+			continue // above the window only agents matter
+		}
+		// Of a program of another user, such as sshd, only the arguments show.
+		name := strings.TrimSuffix(p.exe, " (deleted)")
+		if name == "" {
+			name, _, _ = strings.Cut(strings.TrimPrefix(arg, "-"), " ")
+			name = strings.TrimSuffix(name, ":")
+		}
+		switch name = strings.ToLower(filepath.Base(name)); {
+		case windowNames.MatchString(name), far && faraway.MatchString(name):
+			found = true
+		case !shells.MatchString(name):
+			return false
+		}
+	}
+	return found
 }

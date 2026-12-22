@@ -5,10 +5,14 @@ package daemon
 import (
 	"context"
 	"io"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/mh-anwar/yggdrasil/internal/ipc"
+	"github.com/mh-anwar/yggdrasil/internal/judge"
+	"github.com/mh-anwar/yggdrasil/internal/notify"
 	"github.com/mh-anwar/yggdrasil/internal/proto"
 	"github.com/mh-anwar/yggdrasil/internal/remote"
 	"github.com/mh-anwar/yggdrasil/internal/vault"
@@ -40,6 +44,11 @@ type server struct {
 	// refusal says why a browser may not answer questions and change rules:
 	// "", remote_controlled or terminal_only.
 	refusal func(io.ReadWriteCloser) string
+	// byHand reports whether the user typed this ygg into a terminal window.
+	byHand func(rw io.ReadWriteCloser, far bool) bool
+	// tell shows a notification until its context ends.
+	tell func(ctx context.Context, title, text string)
+	auto auto
 
 	conns    sync.WaitGroup
 	requests sync.WaitGroup // Add only while mu is held and closing is false
@@ -61,7 +70,8 @@ type server struct {
 
 func newServer(version string, providers []vault.Provider, terminal bool, quit func()) *server {
 	s := &server{
-		version: version, providers: providers, quit: quit, refusal: refusal(terminal),
+		version: version, providers: providers, quit: quit, refusal: refusal(terminal), byHand: byHand, tell: tell,
+		auto: auto{one: make(chan struct{}, 1), ready: judge.Ready, ask: judge.Ask},
 		open: map[*conn]bool{}, busy: map[tabKey]bool{}, paused: map[tabKey]paused{},
 	}
 	s.idle = time.AfterFunc(idleTime, s.idled)
@@ -78,6 +88,17 @@ func refusal(terminal bool) func(io.ReadWriteCloser) string {
 			return proto.RemoteControlled
 		}
 		return ""
+	}
+}
+
+func byHand(rw io.ReadWriteCloser, far bool) bool {
+	pid, err := ipc.PeerPID(rw)
+	return err == nil && remote.ByHand(pid, far)
+}
+
+func tell(ctx context.Context, title, text string) {
+	if exe, err := os.Executable(); err == nil {
+		notify.Question(ctx, title, text, strings.TrimSuffix(exe, " (deleted)"))
 	}
 }
 
@@ -138,6 +159,9 @@ func (s *server) serve(rw io.ReadWriteCloser) {
 }
 
 func (s *server) idled() {
+	if s.auto.on() {
+		return // ending would turn it off
+	}
 	for _, p := range s.providers {
 		if u, ok := p.(vault.Unlocker); ok && u.HoldsKey() {
 			return // ending would lock it; the next connection sets the timer again

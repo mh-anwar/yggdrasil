@@ -76,6 +76,7 @@ func (s *server) ask(ctx context.Context, b *conn, page <-chan proto.Message, qs
 		return nil, err
 	}
 	defer s.withdraw(qs)
+	defer s.notify(ctx, qs)()
 
 	late := time.NewTimer(askTime)
 	defer late.Stop()
@@ -119,6 +120,28 @@ func (s *server) ask(ctx context.Context, b *conn, page <-chan proto.Message, qs
 		}
 	}
 	return got, nil
+}
+
+// notify tells the user on the desktop, unless a browser that may answer shows
+// the question already. The returned function takes the notification away.
+func (s *server) notify(ctx context.Context, qs []*question) func() {
+	s.mu.Lock()
+	shown := slices.ContainsFunc(s.browsers, func(b *conn) bool { return b.refusal == "" })
+	s.mu.Unlock()
+	if shown {
+		return func() {}
+	}
+	q := qs[0]
+	who, what := q.Agent, "sign in to "+q.Site
+	if q.Through != "" {
+		who += " through " + q.Through
+	}
+	if q.Use == rules.Command {
+		what = "use a key for " + q.Site
+	}
+	ctx, stop := context.WithTimeout(ctx, askTime)
+	go s.tell(ctx, "Yggdrasil: "+who+" wants to "+what, "To answer, run in a terminal: ygg approve")
+	return stop
 }
 
 // show adds the questions to the list, all or none.

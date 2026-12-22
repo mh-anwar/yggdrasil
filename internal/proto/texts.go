@@ -29,6 +29,8 @@ const (
 	RemoteControlled  = "remote_controlled"
 	TerminalOnly      = "terminal_only"
 	QuestionClosed    = "question_closed"
+	NotByHand         = "not_by_hand"
+	NoJudge           = "no_judge"
 	RulesInvalid      = "rules_invalid"
 	VaultNotRunning   = "vault_not_running"
 	VaultNotPaired    = "vault_not_paired"
@@ -65,10 +67,12 @@ var errorTexts = map[string]string{
 	"ambiguous_account":  "Several accounts fit. Call again with one of these account names or ids.",
 	"denied_by_rule":     "The user's rules do not allow this. Do not try again.",
 	"refused_by_user":    "The user refused.",
-	"no_answer":          "The user did not answer in time, so this counts as a refusal.",
+	"no_answer":          "The user did not answer in time, so this counts as a refusal. They can answer in a terminal: ygg approve, which also waits for the next question. Tell them, and try again when they are there.",
 	"remote_controlled":  "This browser is under remote control, or Yggdrasil cannot tell. So it cannot answer questions or change rules. The user can run in a terminal: ygg approve",
 	"terminal_only":      "The settings allow answers and new rules only in a terminal. The user can run there: ygg approve",
 	"question_closed":    "This question is not open any more, or it does not offer that account.",
+	"not_by_hand":        "Only the user can do this, in a terminal window on their own screen. Ask them to do it.",
+	"no_judge":           "Claude Code could not be used for the automatic check, so it stays off.",
 	"rules_invalid":      "The rules file has a mistake, so everything is refused until the user fixes it.",
 	"vault_not_running":  "The password manager is not running, or its browser integration is off.",
 	"vault_not_paired":   "The user has to connect Yggdrasil to the password manager once: ygg pair.",

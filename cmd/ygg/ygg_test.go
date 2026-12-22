@@ -328,11 +328,16 @@ func TestHistory(t *testing.T) {
 	write(t, file, string(b)+`{"v":1,"time":"2026-01-01T00:05:00.000Z","agent":"claude","use":"sign_in","site":"a.example.com","entry":"\u001b[2Jx\ny","outcome":"no_entry"}
 {"v":1,"time":"2026-01-01T00:06:00.000Z","use":"pair","vault":"keepassxc","outcome":"paired"}
 {"v":1,"time":"2026-01-01T00:07:00.000Z","use":"rules","outcome":"changed","via":"file"}
+{"v":1,"time":"2026-01-01T00:08:00.000Z","agent":"claude","use":"sign_in","site":"a.example.com","browser":"agentsurf","decision":"asked","outcome":"failed","reason":"browser_gone"}
+{"v":1,"time":"2026-01-01T00:08:00.000Z","agent":"claude","use":"sign_in","site":"a.example.com","browser":"agentsurf","decision":"asked","waited":90,"check":"Claude: not sure","outcome":"no_answer"}
+{"v":1,"time":"2026-01-01T00:08:00.000Z","agent":"claude","use":"sign_in","site":"a.example.com","decision":"asked","answer":"yes","outcome":"signed_in"}
+{"v":1,"time":"2026-01-01T00:08:00.000Z","agent":"claude","use":"sign_in","site":"a.example.com","decision":"model","check":"Claude: harmless","outcome":"signed_in"}
+{"v":1,"time":"2026-01-01T00:08:00.000Z","use":"auto","outcome":"on","via":"terminal"}
 {broken
 `)
 	o := do(t, "", "history")
 	lines := strings.Split(strings.TrimSpace(o.out), "\n")
-	if o.code != 0 || len(lines) != 9 || strings.Contains(o.out, "\x1b") {
+	if o.code != 0 || len(lines) != 14 || strings.Contains(o.out, "\x1b") {
 		t.Errorf("%+v", o)
 	}
 	for i, want := range []string{
@@ -344,6 +349,11 @@ func TestHistory(t *testing.T) {
 		"claude     sign in to a.example.com (\uFFFD[2Jx y): no entry",
 		"you        pair keepassxc: connected",
 		"someone    rules file: changed",
+		"claude     sign in to a.example.com in agentsurf: failed (browser gone), you were asked",
+		"claude     sign in to a.example.com in agentsurf: refused, because you did not answer in time (the question was open for 90 seconds) [Claude: not sure]",
+		"claude     sign in to a.example.com: signed in, you said yes",
+		"claude     sign in to a.example.com: signed in, allowed by the automatic check [Claude: harmless]",
+		"you        automatic check: turned on",
 		"(a line that cannot be read)",
 	} {
 		if !strings.HasSuffix(lines[i], want) {
@@ -689,9 +699,21 @@ func TestApprove(t *testing.T) {
 	if s := strings.Join(got, ", "); s != "a1 allow_always keepassxc:2, a2 allow_once keepassxc:1, a3 refuse , a4 allow_once keepassxc:1, a5 never " {
 		t.Error(s)
 	}
+	// Started too early, it waits.
 	p = atTerminal(t, ygg, "approve")
-	p.waitFor("Nothing is waiting for you.")
-	p.end()
+	p.waitFor("No question is open yet. This waits for the next one.")
+	mu.Lock()
+	open = []proto.Approval{{ID: "a6", Agent: "claude", Use: "sign_in", Site: "late.example", Accounts: accounts[:1], Note: "Claude: not \x1bsure"}}
+	mu.Unlock()
+	p.waitFor("claude wants to sign in to late.example")
+	p.waitFor("in spite of the automatic check: Claude: not \uFFFDsure")
+	p.waitFor("(1-3)")
+	time.Sleep(100 * time.Millisecond)
+	p.types("1\n")
+	p.waitFor("Done.")
+	if p.end() != 0 {
+		t.Error(p.screen())
+	}
 	for _, h := range d.helloed() {
 		if h.Role != proto.RoleUser {
 			t.Error(h)
@@ -781,3 +803,97 @@ func TestWhichBrowserMayAnswer(t *testing.T) {
 type slowEnd struct{}
 
 func (slowEnd) Read([]byte) (int, error) { time.Sleep(3 * time.Second); return 0, io.EOF }
+
+// Turning the automatic check on: what it says first, and that only yes counts.
+func TestAuto(t *testing.T) {
+	dir := home(t)
+	if o := do(t, "yes\n", "auto", "on"); o.code != 1 || !strings.Contains(o.errOut, "terminal") {
+		t.Errorf("without a terminal: %+v", o)
+	}
+	if o := do(t, "", "auto"); o.code != 0 || !strings.Contains(o.out, "is off") {
+		t.Errorf("%+v", o)
+	}
+	if o := do(t, "", "auto", "off"); o.code != 0 {
+		t.Errorf("%+v", o)
+	}
+	claude := filepath.Join(dir, "bin", "claude")
+	write(t, claude, "#!/bin/sh\n")
+	os.Chmod(claude, 0o700)
+	t.Setenv("PATH", filepath.Dir(claude)+":"+os.Getenv("PATH"))
+	refuse := true
+	d := startDaemon(t, func(h proto.Hello, f proto.Frame) proto.Message {
+		if _, ok := f.Message.(proto.Auto); ok && refuse {
+			return proto.NewError(proto.NotByHand)
+		}
+		return result(nil)
+	})
+	p := atTerminal(t, ygg, "auto", "on")
+	p.waitFor("THIS SENDS DATA TO ANTHROPIC")
+	p.waitFor("Type yes to turn it on: ")
+	p.types("y\n")
+	p.waitFor("Nothing was changed.")
+	if p.end() != 1 || len(d.requests()) != 0 {
+		t.Error(d.requests())
+	}
+	p = atTerminal(t, ygg, "auto", "on")
+	p.waitFor("Type yes to turn it on: ")
+	p.types("yes\n")
+	p.waitFor("in an ordinary terminal window on this computer")
+	p.end()
+	refuse = false
+	p = atTerminal(t, ygg, "auto", "on")
+	p.waitFor("Type yes to turn it on: ")
+	p.types("yes\n")
+	p.waitFor("It works, and is on now.")
+	p.end()
+	if m := d.requests()[1].Message; m != (proto.Auto{On: true, Command: claude}) {
+		t.Errorf("%+v", m)
+	}
+}
+
+// The real daemon looks at who types: a terminal that a program has made is
+// refused, one of a terminal window is not.
+func TestOnlyAWindowCounts(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("reads /proc")
+	}
+	dir := home(t)
+	defer do(t, "", "stop")
+	claude := filepath.Join(dir, "bin", "claude")
+	write(t, claude, `#!/bin/sh
+cat > /dev/null
+case "$1" in
+auth) echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}';;
+*) echo '{"type":"result","subtype":"success","is_error":false,"structured_output":{"kind":"ordinary","decision":"allow","reason":"x"}}';;
+esac
+`)
+	os.Chmod(claude, 0o700)
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip(err)
+	}
+	code, _ := os.ReadFile(bash)
+	xterm := filepath.Join(dir, "xterm") // a program with the name of a window, which is as good as one here
+	os.WriteFile(xterm, code, 0o700)
+	t.Setenv("PATH", filepath.Dir(claude)+":"+os.Getenv("PATH"))
+	p := atTerminal(t, ygg, "auto", "on")
+	p.waitFor("Type yes to turn it on: ")
+	p.types("yes\n")
+	p.waitFor("in an ordinary terminal window on this computer")
+	p.end()
+	if o := do(t, "", "auto"); !strings.Contains(o.out, "is off") {
+		t.Errorf("%+v", o)
+	}
+	p = atTerminal(t, xterm, "-c", `"$0" auto on; true`, ygg)
+	p.waitFor("Type yes to turn it on: ")
+	p.types("yes\n")
+	p.waitFor("It works, and is on now.")
+	p.end()
+	if o := do(t, "", "auto"); !strings.Contains(o.out, "is on") {
+		t.Errorf("%+v", o)
+	}
+	do(t, "", "stop")
+	if o := do(t, "", "auto"); !strings.Contains(o.out, "is off") {
+		t.Errorf("a new daemon has it on: %+v", o)
+	}
+}

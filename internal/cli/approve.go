@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/mh-anwar/yggdrasil/internal/proto"
 )
@@ -15,7 +16,15 @@ for two minutes. It shows in the Yggdrasil extension and here. Use this where no
 browser can answer: none is open, or it is under remote control, as the browsers
 of some agent tools are.
 
-It works only in a terminal where you type yourself.`
+If nothing is open yet, it waits for the next question, for up to ten minutes.
+To stop it, press Ctrl-C.
+
+It works only in a terminal window where you type yourself.`
+
+const (
+	approveWait = 10 * time.Minute
+	approveLook = time.Second
+)
 
 func approveCmd(ctx context.Context, _ *command, args []string) error {
 	if err := noArgs(args); err != nil {
@@ -24,26 +33,43 @@ func approveCmd(ctx context.Context, _ *command, args []string) error {
 	if !atTerminal() {
 		return errors.New("Only you can answer, so this works only in a terminal where you type yourself, without redirecting input or output.")
 	}
-	c, err := dialUser(ctx, false)
-	if errors.Is(err, proto.NewError(proto.DaemonUnavailable)) {
-		fmt.Println("Nothing is waiting for you.")
-		return nil
-	}
+	c, err := dialUser(ctx, true)
 	if err != nil {
 		return err
 	}
 	defer c.Close()
-	for n := 0; ; n++ {
+	began := time.Now()
+	for n, waiting := 0, false; ; {
 		open, err := c.Questions(ctx)
 		if err != nil {
+			if ctx.Err() != nil {
+				return errStopped
+			}
 			return err
 		}
 		if len(open) == 0 {
-			if n == 0 {
-				fmt.Println("Nothing is waiting for you.")
+			if n > 0 {
+				return nil
 			}
-			return nil
+			if !waiting {
+				waiting = true
+				fmt.Println("No question is open yet. This waits for the next one. To stop, press Ctrl-C.")
+			}
+			if time.Since(began) > approveWait {
+				fmt.Println("No question came in ten minutes.")
+				return nil
+			}
+			select {
+			case <-time.After(approveLook):
+			case <-ctx.Done():
+				return errStopped
+			}
+			continue
 		}
+		if waiting && n == 0 {
+			fmt.Println()
+		}
+		n++
 		m, err := decide(ctx, open[0], len(open))
 		if err != nil {
 			return err
@@ -147,6 +173,9 @@ func describe(q proto.Approval) string {
 		say("Program: %s", line(q.Program))
 		say("The agent chose this command. A web page it read may have put it up to that.")
 		say("This program can read the key. Allow only if you trust the agent with it.")
+	}
+	if q.Note != "" {
+		say("Why you are asked in spite of the automatic check: %s", line(q.Note))
 	}
 	switch {
 	case q.Always:

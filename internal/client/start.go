@@ -24,7 +24,7 @@ func startDaemon() error {
 	for _, attr := range detached {
 		cmd := exec.Command(exe, "daemon") // standard streams go to the null device
 		cmd.Dir = dir
-		cmd.Env = paths.Environment()
+		cmd.Env = append(paths.Environment(), paths.Desktop()...)
 		cmd.SysProcAttr = attr
 		if last = cmd.Start(); last == nil {
 			go cmd.Wait() // leaves no zombie if it ends before us

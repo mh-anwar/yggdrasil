@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mh-anwar/yggdrasil/internal/ipc"
+	"github.com/mh-anwar/yggdrasil/internal/judge"
 	"github.com/mh-anwar/yggdrasil/internal/paths"
 	"github.com/mh-anwar/yggdrasil/internal/proto"
 	"github.com/mh-anwar/yggdrasil/internal/redact"
@@ -151,6 +152,11 @@ type harness struct {
 	quit    atomic.Bool
 	refusal string // of browsers that connect from now on
 	peers   []*peer
+
+	notByHand, far, noClaude bool
+	told                     []string // titles of notifications
+	facts                    []judge.Facts
+	judge                    func(context.Context, judge.Facts) (judge.Verdict, error)
 }
 
 const allowAll = `{"version":1,"default":"ask","rules":[{"agent":"*","site":"*","use":"sign_in","action":"allow"},{"agent":"*","site":"*","use":"command","program":"/usr/bin/gh","action":"allow"}]}`
@@ -169,6 +175,16 @@ func bubble(t *testing.T, f func(h *harness), providers ...vault.Provider) {
 		}
 		h.s = newServer("0.1.0", providers, false, func() { h.quit.Store(true) })
 		h.s.refusal = func(io.ReadWriteCloser) string { return h.refusal }
+		h.s.byHand = func(_ io.ReadWriteCloser, far bool) bool { return !h.notByHand && (far || !h.far) }
+		h.s.tell = func(ctx context.Context, title, _ string) { h.told = append(h.told, title); <-ctx.Done() }
+		h.s.auto.ready = func(context.Context, string) bool { return !h.noClaude }
+		h.s.auto.ask = func(ctx context.Context, _ string, f judge.Facts) (judge.Verdict, error) {
+			h.facts = append(h.facts, f)
+			if h.judge == nil {
+				return judge.Verdict{Allow: true, Kind: "ordinary", Reason: "looks fine"}, nil
+			}
+			return h.judge(ctx, f)
+		}
 		defer func() {
 			h.s.shutdown()
 			for _, p := range h.peers {

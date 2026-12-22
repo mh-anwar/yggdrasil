@@ -27,6 +27,7 @@ type paused struct {
 	page         site.Site
 	entry        entry
 	decision     string
+	check        string          // what the automatic check said
 	asked        map[string]bool // hosts for which the user has allowed it
 	sentPassword bool
 	until        time.Time
@@ -98,6 +99,9 @@ func (s *server) signIn(ctx context.Context, c *conn, req proto.SignIn) (res pro
 	p := &paused{agent: agent, page: page, decision: "rule", asked: map[string]bool{}}
 	var asked time.Duration
 	// 2. An unfinished sign-in.
+	if old.decision == "model" && !s.auto.on() { // its yes ends with it
+		waiting = false
+	}
 	resumed := waiting && old.agent == agent && old.page.Same(page) && time.Now().Before(old.until) && old.entry.named(req.Account) &&
 		(action == rules.Allow || old.asked[page.Host()])
 	if resumed {
@@ -112,22 +116,38 @@ func (s *server) signIn(ctx context.Context, c *conn, req proto.SignIn) (res pro
 		}
 		p.entry = es[0]
 		if action != rules.Allow { // 5.
-			p.decision, h.Decision = "asked", "asked"
 			start := time.Now()
-			got, err := s.ask(ctx, b, nil, newQuestion(set, agent, rules.SignIn, page.Host(), way, es))
+			yes, why := s.check(ctx, b, agent, way, page, es)
+			h.Check, p.check = why, why
+			if yes {
+				p.decision = "model"
+			} else {
+				p.decision, h.Decision = "asked", "asked"
+				q := newQuestion(set, agent, rules.SignIn, page.Host(), way, es)
+				q.Note = why
+				waited := time.Now()
+				got, err := s.ask(ctx, b, nil, q)
+				h.Answer, h.Waited = answered(err, waited)
+				if err == errBrowserGone && way.Through != "" {
+					// The program that shows the page is also the one that asked, and it
+					// has given up waiting. Nothing happened to any browser.
+					err = proto.NewError(proto.NoAnswer)
+				}
+				if err == errBrowserGone {
+					return proto.NewSignInResult("failed", "browser_gone"), nil
+				}
+				if err != nil {
+					return res, err
+				}
+				p.entry = got[0]
+			}
 			asked = time.Since(start)
-			if err == errBrowserGone {
-				return proto.NewSignInResult("failed", "browser_gone"), nil
-			}
-			if err != nil {
-				return res, err
-			}
-			p.entry = got[0]
 			p.asked[page.Host()] = true
 		} else if len(es) > 1 {
 			return res, ambiguous(es)
 		}
 	}
+	h.Check = p.check
 	h.Decision, h.Vault, h.Entry, h.Account = p.decision, p.entry.from.Name(), clip(p.entry.Name), p.entry.label()
 
 	f := &filling{
@@ -155,6 +175,17 @@ func (s *server) signIn(ctx context.Context, c *conn, req proto.SignIn) (res pro
 		return res, e
 	}
 	return v.res, nil
+}
+
+// answered is what the history says of a question that ended with err.
+func answered(err error, since time.Time) (answer string, waited int) {
+	switch {
+	case err == nil:
+		return "yes", 0
+	case errors.Is(err, proto.NewError(proto.RefusedByUser)):
+		return "no", 0
+	}
+	return "", max(1, int(time.Since(since).Round(time.Second)/time.Second))
 }
 
 var ranks = map[string]int{"exact": 4, "no_fragment": 3, "no_query": 2, "origin": 1}
@@ -485,13 +516,16 @@ func (f *filling) permit(ctx context.Context, host string, password bool, page <
 	case rules.Allow:
 		return set, false, nil
 	}
-	if !password || !f.again { // else what the user allowed is used up
+	// What the automatic check has allowed counts while it is on and no rule says
+	// to ask, and not for a step on another host.
+	model := f.p.decision == "model"
+	if (!password || !f.again) && !(model && (!f.s.auto.on() || set.AsksFor(f.agent, host, "", f.way))) { // else what was allowed is used up
 		if f.p.asked[host] {
 			return set, false, nil
 		}
 		// A step on another host of the site asks only because of a rule that
 		// does not cover a host allowed before.
-		if host != f.page.Host() {
+		if host != f.page.Host() && !model {
 			covered := !set.AsksFor(f.agent, host, "", f.way)
 			for allowed := range f.p.asked {
 				covered = covered || !set.AsksFor(f.agent, host, allowed, f.way)
@@ -503,7 +537,13 @@ func (f *filling) permit(ctx context.Context, host string, password bool, page <
 	}
 	f.clock.Stop()
 	f.left -= time.Since(f.since)
+	waited := time.Now()
 	_, err = f.s.ask(ctx, f.b, page, newQuestion(set, f.agent, rules.SignIn, host, f.way, []entry{f.p.entry}))
+	var i *interrupted
+	if !errors.As(err, &i) {
+		f.h.Decision, f.h.Check, f.p.check = "asked", "", ""
+		f.h.Answer, f.h.Waited = answered(err, waited)
+	}
 	f.since = time.Now()
 	f.clock.Reset(f.left)
 	if err != nil {

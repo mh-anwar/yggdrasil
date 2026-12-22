@@ -145,6 +145,7 @@ type Status struct {
 	Browsers  []Browser       `json:"browsers"`
 	Providers []ProviderState `json:"providers"`
 	Rules     RulesState      `json:"rules"`
+	Auto      bool            `json:"auto,omitempty"` // the automatic check is on
 }
 
 type Browser struct {
@@ -188,6 +189,16 @@ func (AddCode) Type() string { return "add_code" }
 func (m AddCode) valid() bool {
 	return SignIn{URL: m.URL, Account: m.Account}.valid() && validSecret(m.OTPAuth)
 }
+
+// Auto turns the automatic check of sign-ins on or off. Its result is {}.
+type Auto struct {
+	On bool `json:"on"`
+	// Command is the full path of the claude program, to turn it on.
+	Command string `json:"command,omitempty"`
+}
+
+func (Auto) Type() string  { return "auto" }
+func (m Auto) valid() bool { return m.On == within(m.Command, MaxProgram) }
 
 type Stop struct{}
 
@@ -351,6 +362,8 @@ type Approval struct {
 	Accounts    []Account `json:"accounts"`
 	Always      bool      `json:"always"`     // whether "Always allow" would work
 	ExpiresAt   int64     `json:"expires_at"` // ms since 1970
+	// Note is why the automatic check left this to the user, if it is on.
+	Note string `json:"note,omitempty"`
 }
 
 // Key is one value a command asks for.

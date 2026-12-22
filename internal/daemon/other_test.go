@@ -190,14 +190,14 @@ func TestAsk(t *testing.T) {
 		}
 		b.send(op, done("signed_in", ""))
 		a.result("1", "signed_in", "")
-		h.logged(`"account":"two","decision":"asked","outcome":"signed_in"`)
+		h.logged(`"account":"two","decision":"asked","answer":"yes","outcome":"signed_in"`)
 
 		// Refused.
 		q = h.askSignIn(a, b, "2", gh, 2)
 		b.send(q.ID, proto.Answer{Decision: "refuse"})
 		want[proto.Approvals](b)
 		a.failsWith("2", proto.RefusedByUser)
-		h.logged(`"decision":"asked","outcome":"refused_by_user"`)
+		h.logged(`"decision":"asked","answer":"no","outcome":"refused_by_user"`)
 
 		// Never writes a rule, which is used the next time.
 		q = h.askSignIn(a, b, "3", gh, 2)
@@ -808,7 +808,7 @@ func TestPrograms(t *testing.T) {
 		b.send(q.ID, proto.Answer{Decision: "allow_always"})
 		want[proto.Approvals](b)
 		want[proto.Result](a)
-		h.logged(`"decision":"asked","outcome":"released","program":"/opt/tool"`)
+		h.logged(`"decision":"asked","answer":"yes","outcome":"released","program":"/opt/tool"`)
 		a.send("7", proto.SecretsRequest{Program: "/opt/tool", Secrets: refs})
 		want[proto.Result](a)
 		q = ask("8", "/opt/other", false)

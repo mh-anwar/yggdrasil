@@ -251,6 +251,9 @@ func statusCmd(ctx context.Context, _ *command, args []string) error {
 		}
 		row("Browser", "%s connected, extension %s%s", b.Browser, b.Version, note)
 	}
+	if st.Auto {
+		row("Automatic", "on: ordinary sign-ins may be allowed without asking you. Run: ygg auto")
+	}
 	for _, p := range st.Providers {
 		row("Passwords", "%s: %s", p.Name, providerState(p))
 	}
