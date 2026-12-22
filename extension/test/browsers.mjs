@@ -37,7 +37,14 @@ await test('in browsers', { concurrency: 2 }, all => Promise.all(kinds.map(kind 
     const files = b.leftovers();
     assert.ok(files.length > 20);
     const found = new Set();
-    for (const [name, data] of files) for (const s of SECRETS) for (const form of [Buffer.from(s), Buffer.from(s, 'utf16le'), Buffer.from(JSON.stringify(s).slice(1, -1)), Buffer.from(encodeURIComponent(s))]) if (data.includes(form)) found.add(`${name}: secret ${SECRETS.indexOf(s)}`);
+    // The part without special characters as well: a console writes those in its own way.
+    const wanted = [...SECRETS, 'test-Passw0rd'];
+    for (const [name, data] of files) for (const s of wanted) for (const form of [Buffer.from(s), Buffer.from(s, 'utf16le'), Buffer.from(JSON.stringify(s).slice(1, -1)), Buffer.from(encodeURIComponent(s))]) for (let at = -1; (at = data.indexOf(form, at + 1)) >= 0;) {
+      // Six digits also turn up by chance inside the many long numbers and time stamps of a profile.
+      const digit = i => data[i] >= 48 && data[i] <= 57;
+      if (/^\d+$/.test(s) && (digit(at - 1) || digit(at + form.length))) continue;
+      found.add(`${name}: secret ${wanted.indexOf(s)} in ${JSON.stringify(data.subarray(Math.max(0, at - 30), at + form.length + 30).toString('latin1'))}`);
+    }
     assert.deepEqual([...found], []);
   });
 }))));

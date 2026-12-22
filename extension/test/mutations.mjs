@@ -49,9 +49,12 @@ const MUTATIONS = [
   ['popup: an account has to be picked', '^popup: several', ['popup.js', "b.disabled = several && decision.startsWith('allow');", '']],
 ];
 
+/** Firefox: hides clobbered properties and forgets emptied fields by itself; its driver is too slow to click right after a move. */
+const ONLY_CHROMIUM = ['clobbered properties', 'codes are not remembered by the browser', 'popup: no click right after a move'];
+
 let bad = 0;
 MUTATIONS.forEach(([name, cases, ...changes], i) => {
-  if (!only.test(name)) return;
+  if (!only.test(name) || (kind === 'firefox' && ONLY_CHROMIUM.includes(name))) return;
   const dist = path.join(T, String(i));
   fs.cpSync(path.join(HERE, '../dist'), dist, { recursive: true });
   for (const [file, from, to] of changes) {
