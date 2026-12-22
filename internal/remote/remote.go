@@ -62,6 +62,7 @@ var switches = map[string]bool{
 	"silent-debugger-extension-api": true, "extensions-on-chrome-urls": true, "extensions-on-extension-urls": true,
 	// Firefox.
 	"marionette": true, "start-debugger-server": true, "remote-allow-hosts": true, "remote-allow-system-access": true,
+	"juggler": true, "juggler-pipe": true, "foxdriver": true, // Playwright and Puppeteer builds
 	"jsdebugger": true, "wait-for-jsdebugger": true, "screenshot": true,
 }
 

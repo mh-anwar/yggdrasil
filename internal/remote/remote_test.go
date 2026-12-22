@@ -21,6 +21,7 @@ func TestJudge(t *testing.T) {
 		"msedge.exe": true, "/nix/store/x/.firefox-wrapped": true, "/usr/bin/firefox-esr": true,
 		"/usr/lib/firefox/firefox --marionette":                         false,
 		"/usr/lib/firefox/firefox -marionette":                          false,
+		"/opt/pw/firefox/firefox -no-remote -headless=no -juggler-pipe": false,
 		"/usr/lib/firefox/firefox --remote-debugging-port":              false,
 		"/usr/lib/firefox/firefox -start-debugger-server 6000":          false,
 		"/usr/lib/firefox/firefox --HEADLESS":                           false,
