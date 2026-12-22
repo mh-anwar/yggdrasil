@@ -1,0 +1,31 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "approvals",
+    "items": [
+      {
+        "id": "a3",
+        "agent": "codex",
+        "use": "command",
+        "site": "api.example.com",
+        "program": "/usr/bin/bash",
+        "accounts": [
+          {
+            "id": "keepassxc:5f1c0000000000000000000000000002",
+            "account": "svc",
+            "name": "Example API"
+          }
+        ],
+        "expires_at": 1767225720000,
+        "keys": [
+          {
+            "variable": "API_TOKEN",
+            "field": "api-key"
+          }
+        ],
+        "always": false,
+        "inline": true
+      }
+    ]
+  }
+}

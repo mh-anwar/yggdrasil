@@ -8,7 +8,7 @@
         "agent": "codex",
         "use": "command",
         "site": "api.example.com",
-        "program": "curl",
+        "program": "/usr/bin/curl",
         "accounts": [
           {
             "id": "keepassxc:5f1c0000000000000000000000000002",
@@ -27,7 +27,7 @@
             "field": "username"
           }
         ],
-        "always": false
+        "always": true
       }
     ]
   }

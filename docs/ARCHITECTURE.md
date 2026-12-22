@@ -6,8 +6,8 @@ Marks used here: **[tried]** was observed on 2026-12-21 with Firefox 162.0.1 and
 
 ## 0. Limits to know first
 
-- **R1 holds for an agent that uses its tools normally, not for one that attacks.** Three ways remain. (a) A command that receives a key can print it scrambled or send it away, so `allow` for commands means trusting that agent with the key. (b) A tool that runs scripts in the same page can plant a listener before the sign-in and read what is typed. (c) A tool that records network traffic can show the request that carried the password, even after it is gone from the page. Section 3.8 says what is done about each.
-- **R5: rules bind honest agents.** Any program running as the user can name itself anything, edit the rules file, or ask the password manager directly.
+- **R1 holds for an agent that uses its tools normally, not for one that attacks.** Three ways remain. (a) A command that receives a key can print it scrambled or send it away. So `allow` for commands names one program, and shells and interpreters are always asked about; but the program gets whatever arguments the agent chooses, and allowing it means trusting it with the key for all of them (section 6). (b) A tool that runs scripts in the same page can plant a listener before the sign-in and read what is typed. (c) A tool that records network traffic can show the request that carried the password, even after it is gone from the page. Section 3.8 says what is done about each.
+- **R5: rules bind honest agents.** Any program running as the user can name itself anything, edit the rules file, or ask the password manager directly. It can also pose as a browser on our socket: it says `role: browser`, answers `find_tabs` with any address, and gets the password and the current code in `fill`, wherever a rule says `allow`; and it can answer questions and change rules. That is as easy as asking the password manager, and no harder.
 - **R11 depends on one KeePassXC setting.** KeePassXC shows its own dialog for an entry it has not released before, unless "Never ask before accessing credentials" is on (Settings > Browser Integration > Advanced). We cannot see or suppress that dialog. `ygg install` and `ygg pair` tell the user; our own rules take over its job.
 - **R8 and R13 are partly manual.** Only Bitwarden can take a code from us; with KeePassXC and 1Password the user enters it in their app (section 5). Bitwarden gives out codes only on a paid plan.
 - **R8: 1Password works only through a service account**, which cannot open the Personal, Private, Employee or default Shared vault. The user has to keep the agents' logins in another vault.
@@ -147,10 +147,11 @@ A `result` means the form was reached and the outcome is known. An `error` means
 | `failed` | `browser_gone` | The browser or its extension stopped during the sign-in. |
 | `failed` | `timeout` | The sign-in took too long and was stopped. |
 
-Secrets for a command. The keys of one command stand or fall together: each key that needs asking is its own question, all shown at once, and any refusal refuses the command and withdraws the rest. `url` may omit `https://`. `field` is `password` (default), `username` or a custom field. `code` is refused with `no_field`: codes are for sign-ins only. Names of fields and variables have at most 128 characters, the program 256. `program` is the full path of what would run, shortened in the middle if needed, with `, running code typed on the spot` after it for a shell or interpreter that does not get its code from a file. A `url` whose host is below no public suffix, no IP address and not `localhost` is `bad_request` and is not recorded: it may be a key typed in the wrong place.
+Secrets for a command. The keys of one command stand or fall together: each key that needs asking is its own question, all shown at once, and any refusal refuses the command and withdraws the rest. `url` may omit `https://`. `field` is `password` (default), `username` or a custom field. `code` is refused with `no_field`: codes are for sign-ins only. Names of fields and variables have at most 128 characters, the program 1024. `program` is the full path of the file that will be started, found once by the `ygg` process that then starts exactly that path; a longer one is refused. `inline` is true if that program runs code or other programs that it is told on the spot (section 6). A `url` whose host is below no public suffix, no IP address and not `localhost` is `bad_request` and is not recorded: it may be a key typed in the wrong place.
 
 ```
-agent     {"type":"secrets","id":"2","program":"gh","secrets":{"GH_TOKEN":{"url":"https://github.com","account":"mo@example.com","field":"api-key"}}}
+agent     {"type":"secrets","id":"2","program":"/usr/bin/gh","secrets":{"GH_TOKEN":{"url":"https://github.com","account":"mo@example.com","field":"api-key"}}}
+agent     {"type":"secrets","id":"2","program":"/usr/bin/bash","inline":true,"secrets":{"GH_TOKEN":{"url":"https://github.com","account":"mo@example.com","field":"api-key"}}}
 daemon    {"type":"result","id":"2","result":{"values":{"GH_TOKEN":"test-value-0123456789"}}}
 ```
 
@@ -207,19 +208,21 @@ Questions and rules:
 
 ```
 daemon    {"type":"approvals","items":[{"id":"a1","agent":"claude","use":"sign_in","site":"github.com","accounts":[{"id":"keepassxc:5f1c0000000000000000000000000001","account":"mo@example.com","name":"GitHub"}],"expires_at":1767225720000,"always":true}]}
-daemon    {"type":"approvals","items":[{"id":"a2","agent":"codex","use":"command","site":"api.example.com","program":"curl","accounts":[{"id":"keepassxc:5f1c0000000000000000000000000002","account":"svc","name":"Example API"}],"expires_at":1767225720000,"keys":[{"variable":"API_TOKEN","field":"api-key"},{"variable":"API_USER","field":"username"}],"always":false}]}
+daemon    {"type":"approvals","items":[{"id":"a2","agent":"codex","use":"command","site":"api.example.com","program":"/usr/bin/curl","accounts":[{"id":"keepassxc:5f1c0000000000000000000000000002","account":"svc","name":"Example API"}],"expires_at":1767225720000,"keys":[{"variable":"API_TOKEN","field":"api-key"},{"variable":"API_USER","field":"username"}],"always":true}]}
+daemon    {"type":"approvals","items":[{"id":"a3","agent":"codex","use":"command","site":"api.example.com","program":"/usr/bin/bash","accounts":[{"id":"keepassxc:5f1c0000000000000000000000000002","account":"svc","name":"Example API"}],"expires_at":1767225720000,"keys":[{"variable":"API_TOKEN","field":"api-key"}],"always":false,"inline":true}]}
 daemon    {"type":"approvals","items":[]}
 extension {"type":"answer","id":"a1","decision":"allow_always","account_id":"keepassxc:5f1c0000000000000000000000000001"}
 extension {"type":"answer","id":"a1","decision":"refuse"}
 daemon    {"type":"error","id":"a1","code":"internal","message":"Something went wrong inside Yggdrasil. Nothing secret is in this message."}
 extension {"type":"get_rules","id":"r1"}
 extension {"type":"put_rule","id":"r2","rule":{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}}
+extension {"type":"put_rule","id":"r4","rule":{"agent":"claude","site":"github.com","use":"command","program":"/usr/bin/gh","action":"allow"}}
 extension {"type":"delete_rule","id":"r3","rule":{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}}
 daemon    {"type":"rules","id":"r1","default":"ask","rules":[{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}]}
 daemon    {"type":"error","id":"r1","code":"rules_invalid","message":"The rules file has a mistake, so everything is refused until the user fixes it."}
 ```
 
-`approvals` is always the complete list and goes to every browser on connecting and on each change. `decision` is `allow_once`, `allow_always`, `refuse` or `never`; the first answer counts, later ones are ignored. `account_id` is required with an allowing answer when several accounts were offered. For a command, `keys` lists what it gets; all keys from the same site and account are one question. `always` is false when a rule for this agent and host would not lead to `allow`, because an `ask` or `never` rule that covers more wins, or the host is a public suffix: the popup then offers no *Always allow* and says why. If the rule of an *Always allow* or *Never* cannot be saved, the answer still counts this once and the browser gets an `error` with the id of the question. `get_rules`, `put_rule` and `delete_rule` answer with `rules`; `put_rule` replaces the rule with the same agent, site and use.
+`approvals` is always the complete list and goes to every browser on connecting and on each change. `decision` is `allow_once`, `allow_always`, `refuse` or `never`; the first answer counts, later ones are ignored. `account_id` is required with an allowing answer when several accounts were offered. For a command, `program` and `inline` are as in the request, and `keys` lists what it gets; all keys from the same site and account are one question. `always` is false when a rule for this agent and host would not lead to `allow`, because an `ask` or `never` rule that covers more wins, the host is a public suffix, or the command is `inline`: the popup then offers no *Always allow* and says why. If the rule of an *Always allow* or *Never* cannot be saved, the answer still counts this once and the browser gets an `error` with the id of the question. `get_rules`, `put_rule` and `delete_rule` answer with `rules`; `put_rule` replaces the rule with the same agent, site, use and program.
 
 Sequences for the common cases are in `testdata/protocol/conversations/`.
 
@@ -767,25 +770,36 @@ QR reading uses `gozxing`. It read codes of 80 to 900 characters, skewed by 3 %;
       "site": "mail.example.com",
       "use": "code",
       "action": "never"
+    },
+    {
+      "agent": "codex",
+      "site": "api.example.com",
+      "use": "command",
+      "program": "/usr/bin/curl",
+      "action": "allow"
     }
   ]
 }
 ```
 
-- `agent`: a name or `*`. `site`: a host in lower case (punycode) that covers itself and its subdomains, or `*`. No address or port. A public suffix (`co.uk`, `netlify.app`) only with `never`: anybody can own a host below it, so `allow` or `ask` for it would let strangers in. `use`: `sign_in`, `command`, `code` or `*`. `action`: `allow`, `ask`, `never`.
+- `agent`: a name or `*`. `site`: a host in lower case (punycode) that covers itself and its subdomains, or `*`. No address or port. A public suffix (`co.uk`, `netlify.app`) only with `never`: anybody can own a host below it, so `allow` or `ask` for it would let strangers in. `use`: `sign_in`, `command`, `code` or `*`. `action`: `allow`, `ask`, `never`. `program`: only with `use: "command"`, the full path of a program in its simplest form.
+- **`allow` for commands must name the program.** Without that, a web page could talk an agent into running any program with the key. So `use: "command"` with `allow` and no `program`, and `use: "*"` with `allow`, make the file invalid, with a message that says what to add. `ask` and `never` may leave `program` out and then cover all programs.
 - `use: "code"` may only be `never`. It keeps codes for that site to the user while passwords still work. `Decide` for `code` answers `never` if a `never` rule for `code` or `*` matches, else `allow`: the sign-in itself was already decided.
 - `default` is `ask` or `never`; a missing file means `{"version":1,"default":"ask","rules":[]}`. So nothing is released before the user said so once.
 - **Of all rules that match, the strictest wins: `never`, then `ask`, then `allow`.** Order and detail do not matter. No match: `default`. An `allow` for one agent works beside the default, but not beside an `ask` that also covers it.
 - For commands, a `never` rule that matches any address of the entry also refuses, where the provider tells the addresses (KeePassXC does not). An address of which no host can be read, such as a pattern, counts as matching if the agent has any `never` rule for commands.
 - Unknown fields or values make the file invalid. An invalid file refuses everything (`rules_invalid`); `ygg rules` shows the mistake.
+- **`inline` never matches an `allow`.** It is true for every shell and interpreter and for programs whose work is to start others or run recipes (`env`, `xargs`, `find`, `make`, `npm`, `jq`, `busybox` and the like; the list is in `internal/program`), whatever their arguments are: also for `python3 script.py`, since the agent picks the file. A script that is itself the program, `./deploy.sh`, is not inline. The name counts, and the name of what a link leads to.
+- The path in a rule is the one found in `PATH`, with links left as they are: `/snap/bin/gh` and all other snaps lead to the same file, and Homebrew's links lead to a new one after each update.
+- **What naming a program does not do.** It is allowed with all arguments and in every folder: `curl` can send its key anywhere, `git` can start a shell, `gh auth token` prints the token (which is then taken out of the output, unless `gh` is made to change it). Anything that can write to the file, or to a folder above it, decides what the rule allows; that includes the agent itself for a program in the user's home folder or under Homebrew. `ygg rules` marks such programs. Checking the file right before starting it would change nothing, because it can be replaced before that. A copy of a shell under another name is not recognised, but it is another path, which no rule allows yet. A `never` or `ask` for one program is easy to get around by a copy; without `program` it is not.
 - The file is read anew for each decision, and all rules are checked again right before a secret is released, so a `never` set while a request runs still stops it.
 
 `rules/decisions.json` and `rules/invalid.json` are the test cases.
 
 **Asking.** The question appears in the extension: a number on its toolbar button and a system notification ("claude wants to sign in to github.com"). Neither takes focus. The notification needs an icon from the package; without one Chromium refuses it. A click on the button opens the popup; a click on the notification opens the same page in a small window, which is the user's doing. Firefox has [no buttons in notifications](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/notifications/NotificationOptions), so the decision is always made in the popup: *Allow once*, *Always allow*, *Not now*, *Never*. This works the same on every system and browser, needs no port and no desktop toolkit.
 
-- The page shows agent, site, account and, for commands, the program's name and: "This program can read the key. Allow only if you trust the agent with it."
-- *Always allow* and *Never* write a rule for this agent, the exact host and this use.
+- The page shows agent, site, account and, for commands, the program's path, whether it runs what the agent gives it, and: "This program can read the key. Allow only if you trust the agent with it."
+- *Always allow* and *Never* write a rule for this agent, the exact host and this use; *Always allow* for a command also names the program, *Never* covers all programs.
 - No browser connected: `no_answer` at once. An `ask` for a command therefore needs an open browser; unattended runs need `allow`.
 - At most 5 open questions for one agent and 20 in all; more are refused.
 
@@ -799,28 +813,28 @@ QR reading uses `gozxing`. It read codes of 80 to 900 characters, skewed by 3 %;
 {"v":1,"time":"2026-01-01T00:00:00.000Z","agent":"claude","use":"sign_in","site":"github.com","browser":"firefox","vault":"keepassxc","entry":"GitHub","account":"mo@example.com","decision":"rule","outcome":"started"}
 {"v":1,"time":"2026-01-01T00:00:00.000Z","agent":"claude","use":"sign_in","site":"github.com","browser":"firefox","vault":"keepassxc","entry":"GitHub","account":"mo@example.com","decision":"rule","outcome":"signed_in","code_used":true}
 {"v":1,"time":"2026-01-01T00:01:00.000Z","agent":"codex","use":"sign_in","site":"mybank.example","browser":"chrome","decision":"rule","outcome":"denied_by_rule"}
-{"v":1,"time":"2026-01-01T00:02:00.000Z","agent":"claude","use":"command","site":"api.example.com","vault":"keepassxc","entry":"Example API","account":"svc","decision":"asked","outcome":"released","program":"curl","names":["API_TOKEN"]}
+{"v":1,"time":"2026-01-01T00:02:00.000Z","agent":"claude","use":"command","site":"api.example.com","vault":"keepassxc","entry":"Example API","account":"svc","decision":"asked","outcome":"released","program":"/usr/bin/curl","names":["API_TOKEN"]}
 {"v":1,"time":"2026-01-01T00:03:00.000Z","use":"rules","outcome":"changed","via":"browser","rule":{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}}
 {"v":1,"time":"2026-01-01T00:04:00.000Z","use":"add_code","site":"github.com","vault":"bitwarden","entry":"GitHub","outcome":"stored"}
 {"v":1,"time":"2026-01-01T00:05:00.000Z","use":"rules","outcome":"changed","via":"browser","removed":true,"rule":{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}}
 {"v":1,"time":"2026-01-01T00:06:00.000Z","use":"unlock","vault":"bitwarden","outcome":"unlocked"}
 ```
 
-`decision` is `rule` or `asked`. `outcome` is a result status with `reason` where there is one, an error code, or `started`, `released` for a command, `changed` (with `removed` for a deleted rule), `stored`, `paired`, `unlocked`. For commands `program` and the variable names are kept, not the arguments. A refusal is recorded too.
+`decision` is `rule` or `asked`. `outcome` is a result status with `reason` where there is one, an error code, or `started`, `released` for a command, `changed` (with `removed` for a deleted rule), `stored`, `paired`, `unlocked`. For commands `program`, `inline` and the variable names are kept, not the arguments. A refusal is recorded too.
 
 At 5 MB the file becomes `history.old.jsonl`, replacing the previous one, so about 25,000 uses are kept and nothing grows without end. `ygg history` prints, `ygg history --clear` deletes both.
 
 **Redaction (R7)** is needed only for command output: sign-in replies contain no page text at all. Port `src/redact.js` with its list of encodings, checked by `redaction.json`. What changes in Go:
 
 - Work on bytes; make text valid UTF-8 only afterwards.
-- Text forms are not listed but matched character by character: each character of the secret may stand as itself, percent-encoded, escaped with backslashes (JSON, shell, Python, JavaScript, once or nested), as an HTML entity, or in a shell's quote splice (`'\''`). So every choice of which characters an encoder leaves alone is covered. Hex and base64 (at three offsets, both alphabets) may be broken over lines.
+- Text forms are not listed but matched character by character: each character of the secret may stand as itself, percent-encoded, escaped with backslashes (JSON, shell, Python, JavaScript, once or nested), as an HTML entity, or in a shell's quote splice (`'\''`). So every choice of which characters an encoder leaves alone is covered. Hex, base64 (at three offsets, both alphabets) and base32 (at five) may be broken over lines, with or without padding. The secret written backwards is found, too.
 - White space around the secret is not part of it, since programs trim it. White space inside also matches when collapsed to one space. Of a secret with several lines, each line of 8 bytes or more is a secret of its own; line ends may be LF, CRLF or a space, and lines may be indented.
 - **Streaming.** `redact.NewWriter` holds back only an end that could be the beginning of a secret in one of these forms, until more arrives or `Close`. So a prompt appears at once. Secrets that overlap in the output become one mark.
 - The output limit (200,000 bytes per stream for MCP) applies after redaction; the rest is read and dropped so that the command does not block.
 - A secret under 4 bytes without the white space around it refuses the command instead of passing through silently.
 - User names are not redacted.
 
-Not caught: a secret that is reversed, cut into pieces, compressed or encrypted, a line under 8 bytes shown alone, and encodings not named here.
+Not caught: a secret that is cut into pieces, compressed or encrypted, a line under 8 bytes shown alone, and encodings not named here.
 
 **Running** (in the `ygg mcp` or `ygg run` process): no shell, its own process group (a job object on Windows), the caller's environment plus the secrets, killed as a group on timeout or cancel. On a terminal the command gets the foreground, and Ctrl-Z and `fg` work as for any command.
 
@@ -938,7 +952,7 @@ package proto // structs for every message, field names as in testdata/protocol
 type SignIn struct { URL string; TabID *int; Choice, Account string }
 type SignInResult struct { Status, Reason, Message, Site, Account, Browser string; TabID int }
 type SecretRef struct { URL, Account, Field string }
-type SecretsRequest struct { Program string; Secrets map[string]SecretRef }
+type SecretsRequest struct { Program string; Inline bool; Secrets map[string]SecretRef }
 type AddCode struct { URL, Account string; OTPAuth vault.Secret }
 type Status struct { Version string; PID int; Browsers []Browser; Providers []ProviderState; Rules RulesState }
 type Error struct { Code, Message, Vault, Name string; AfterSubmit bool; Tabs []Tab; Accounts []Account } // implements error
@@ -969,7 +983,7 @@ package daemon
 func Run(ctx context.Context, version string) error
 
 package run
-type Spec struct { Argv []string; Dir string; Stdin io.Reader; Secrets map[string]vault.Secret; Timeout time.Duration }
+type Spec struct { Program string; Argv []string; /* Program from program.Resolve */ Dir string; Stdin io.Reader; Secrets map[string]vault.Secret; Timeout time.Duration }
 type Result struct { ExitCode int; TimedOut bool }
 func Run(ctx context.Context, s Spec, stdout, stderr io.Writer) (Result, error) // output already redacted
 
@@ -978,7 +992,8 @@ func NewWriter(dst io.Writer, secrets ...vault.Secret) io.WriteCloser
 
 package rules
 func Load(path string) (*Set, error) // validates; the error names the line or rule
-func (s *Set) Decide(agent, use, host string) Action
+func (s *Set) Decide(agent, use, host string) Action // for a command, of a program nobody named
+func (s *Set) DecideCommand(agent, host string, p Program) Action // Program: Path, Inline
 func (s *Set) JSON() []byte
 
 package history
@@ -1043,10 +1058,12 @@ Not tried against the real thing until someone does: `op`, `bw`, macOS, Windows,
 - An agent acting on instructions in a web page can use only what the rules allow, and every use is recorded.
 - Other users of the computer cannot connect. Nothing listens on the network.
 - A sign-in cut short at any point leaves no password in the page.
+- On Linux, other programs of the user cannot attach to a `ygg` process or read its memory or environment through `/proc`, and it leaves no core dump (`PR_SET_DUMPABLE`, `RLIMIT_CORE`). This only takes away the easiest way: such a program can still replace `ygg` or ask as above. Root can do everything. On macOS debuggers are refused and core dumps are off **[untried]**. On Windows nothing is done: a process cannot keep the user's own programs out.
 
 **Not defended**
 
-- A program running as the user that means harm. It can read the pairing file, use the socket, name itself `claude`, change the rules, read our memory, or ask KeePassXC itself.
+- A program running as the user that means harm. It can read the pairing file, use the socket, name itself `claude`, change the rules, or ask KeePassXC itself. Posing as a browser it is handed the password and the current code of every site with an `allow`.
+- A command that was given a key: on Linux its environment, with the key, can be read by all programs of the user in `/proc` for as long as it runs.
 - The three ways of section 0: an agent allowed to run commands with a key has the key; a tool that plants scripts in the page or records its traffic can get a password.
 - The site itself, and scripts it loads: they receive the password as always.
 - What an agent does once signed in. That is the task of later parts of Yggdrasil.

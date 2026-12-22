@@ -95,7 +95,8 @@ type SecretRef struct {
 }
 
 type SecretsRequest struct {
-	Program string               `json:"program"`
+	Program string               `json:"program"`          // full path
+	Inline  bool                 `json:"inline,omitempty"` // it runs what it is given, like a shell
 	Secrets map[string]SecretRef `json:"secrets"`
 }
 
@@ -309,6 +310,7 @@ type Approval struct {
 	Use       string    `json:"use"` // sign_in or command
 	Site      string    `json:"site"`
 	Program   string    `json:"program,omitempty"` // command only
+	Inline    bool      `json:"inline,omitempty"`  // command only
 	Keys      []Key     `json:"keys,omitempty"`    // command only
 	Accounts  []Account `json:"accounts"`
 	Always    bool      `json:"always"`     // whether "Always allow" would work
@@ -333,10 +335,13 @@ func (Answer) Type() string  { return "answer" }
 func (m Answer) valid() bool { return decisions[m.Decision] }
 
 type Rule struct {
-	Agent  string `json:"agent"`
-	Site   string `json:"site"`
-	Use    string `json:"use"`
-	Action string `json:"action"`
+	Agent string `json:"agent"`
+	Site  string `json:"site"`
+	Use   string `json:"use"`
+	// Program is the full path of the only program the rule is for, with use
+	// command. An allow needs it.
+	Program string `json:"program,omitempty"`
+	Action  string `json:"action"`
 }
 
 type GetRules struct{}

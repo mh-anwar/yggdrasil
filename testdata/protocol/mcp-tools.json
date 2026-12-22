@@ -86,7 +86,7 @@
   {
     "name": "run_with_secrets",
     "title": "Run a command with API keys",
-    "description": "Run a command with API keys from the user's password manager in its environment. You get the output with the values removed. No shell is involved: to expand a variable run [\"sh\",\"-c\",\"curl -H \\\"Authorization: Bearer $TOKEN\\\" https://...\"]. Never print the values or write them to files.",
+    "description": "Run a command with API keys from the user's password manager in its environment. You get the output with the values removed. No shell is involved. Name the program itself in argv where you can: the user can allow a program for good, but a shell, an interpreter or a program that starts others is asked about every time. If you need one, for example to expand a variable: [\"sh\",\"-c\",\"curl -H \\\"Authorization: Bearer $TOKEN\\\" https://...\"]. Never print the values or write them to files.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,

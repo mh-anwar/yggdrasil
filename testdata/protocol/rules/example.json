@@ -25,6 +25,13 @@
       "site": "mail.example.com",
       "use": "code",
       "action": "never"
+    },
+    {
+      "agent": "codex",
+      "site": "api.example.com",
+      "use": "command",
+      "program": "/usr/bin/curl",
+      "action": "allow"
     }
   ]
 }

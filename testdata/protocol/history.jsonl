@@ -1,5 +1,5 @@
 {"v":1,"time":"2026-01-01T00:00:00.000Z","agent":"claude","use":"sign_in","site":"github.com","browser":"firefox","vault":"keepassxc","entry":"GitHub","account":"mo@example.com","decision":"rule","outcome":"signed_in","code_used":true}
 {"v":1,"time":"2026-01-01T00:01:00.000Z","agent":"codex","use":"sign_in","site":"mybank.example","browser":"chrome","decision":"rule","outcome":"denied_by_rule"}
-{"v":1,"time":"2026-01-01T00:02:00.000Z","agent":"claude","use":"command","site":"api.example.com","vault":"keepassxc","entry":"Example API","account":"svc","decision":"asked","outcome":"released","program":"curl","names":["API_TOKEN"]}
+{"v":1,"time":"2026-01-01T00:02:00.000Z","agent":"claude","use":"command","site":"api.example.com","vault":"keepassxc","entry":"Example API","account":"svc","decision":"asked","outcome":"released","program":"/usr/bin/curl","names":["API_TOKEN"]}
 {"v":1,"time":"2026-01-01T00:03:00.000Z","use":"rules","outcome":"changed","via":"browser","rule":{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}}
 {"v":1,"time":"2026-01-01T00:04:00.000Z","use":"add_code","site":"github.com","vault":"bitwarden","entry":"GitHub","outcome":"stored"}

@@ -80,5 +80,53 @@
       "action": "allow",
       "note": "x"
     }
+  },
+  {
+    "why": "commands are allowed only for a named program",
+    "rule": {
+      "agent": "claude",
+      "site": "github.com",
+      "use": "command",
+      "action": "allow"
+    }
+  },
+  {
+    "why": "allow for everything would allow any command",
+    "rule": {
+      "agent": "claude",
+      "site": "github.com",
+      "use": "*",
+      "action": "allow"
+    }
+  },
+  {
+    "why": "a program without its full path",
+    "rule": {
+      "agent": "claude",
+      "site": "github.com",
+      "use": "command",
+      "program": "gh",
+      "action": "allow"
+    }
+  },
+  {
+    "why": "a path that is not in its simplest form",
+    "rule": {
+      "agent": "claude",
+      "site": "github.com",
+      "use": "command",
+      "program": "/usr/bin/../bin/gh",
+      "action": "allow"
+    }
+  },
+  {
+    "why": "a program where no command is meant",
+    "rule": {
+      "agent": "claude",
+      "site": "github.com",
+      "use": "sign_in",
+      "program": "/usr/bin/gh",
+      "action": "allow"
+    }
   }
 ]

@@ -21,7 +21,7 @@ const (
 	MaxID      = 64 // characters, as all limits without a unit
 	MaxURL     = 8192
 	MaxAccount = 256
-	MaxProgram = 256
+	MaxProgram = 1024
 	MaxName    = 128   // of a field or an environment variable
 	MaxSecrets = 16    // per command
 	MaxSecret  = 65536 // bytes

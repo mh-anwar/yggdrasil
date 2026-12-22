@@ -4,7 +4,7 @@
   "url_chars": 8192,
   "account_chars": 256,
   "agent_chars": 64,
-  "program_chars": 256,
+  "program_chars": 1024,
   "field_chars": 128,
   "variable_chars": 128,
   "secrets_per_command": 16,

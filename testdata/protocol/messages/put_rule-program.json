@@ -1,0 +1,14 @@
+{
+  "from": "extension",
+  "message": {
+    "type": "put_rule",
+    "id": "r4",
+    "rule": {
+      "agent": "claude",
+      "site": "github.com",
+      "use": "command",
+      "program": "/usr/bin/gh",
+      "action": "allow"
+    }
+  }
+}

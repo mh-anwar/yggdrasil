@@ -194,7 +194,7 @@ func TestDecodeRefuses(t *testing.T) {
 		`{"type":"secrets","id":"1","program":"gh","secrets":{}}`,
 		`{"type":"secrets","id":"1","program":"gh","secrets":{"A=B":{"url":"x"}}}`,
 		`{"type":"secrets","id":"1","program":"gh","secrets":{"A":{}}}`,
-		`{"type":"secrets","id":"1","program":"` + long[:257] + `","secrets":{"A":{"url":"x"}}}`,
+		`{"type":"secrets","id":"1","program":"` + long[:1025] + `","secrets":{"A":{"url":"x"}}}`,
 		`{"type":"secrets","id":"1","program":"x","secrets":{"A":{"url":"x","field":"` + long[:129] + `"}}}`,
 		`{"type":"secrets","id":"1","program":"x","secrets":{"` + long[:129] + `":{"url":"x"}}}`,
 		`{"type":"unlock","id":"1","provider":"bitwarden"}`,

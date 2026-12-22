@@ -70,6 +70,55 @@
       "use": "sign_in",
       "want": "ask",
       "why": "a code rule does not touch the sign-in"
+    },
+    {
+      "agent": "codex",
+      "site": "api.example.com",
+      "use": "command",
+      "program": "/usr/bin/curl",
+      "want": "allow",
+      "why": "the program is named"
+    },
+    {
+      "agent": "codex",
+      "site": "api.example.com",
+      "use": "command",
+      "program": "/usr/bin/wget",
+      "want": "ask",
+      "why": "another program"
+    },
+    {
+      "agent": "codex",
+      "site": "api.example.com",
+      "use": "command",
+      "program": "/tmp/curl",
+      "want": "ask",
+      "why": "the same name elsewhere"
+    },
+    {
+      "agent": "codex",
+      "site": "api.example.com",
+      "use": "command",
+      "program": "/usr/bin/curl",
+      "inline": true,
+      "want": "ask",
+      "why": "code given on the spot is never allowed for good"
+    },
+    {
+      "agent": "codex",
+      "site": "github.com",
+      "use": "command",
+      "program": "/usr/bin/gh",
+      "want": "ask",
+      "why": "an ask rule without a program covers all programs"
+    },
+    {
+      "agent": "codex",
+      "site": "mybank.example",
+      "use": "command",
+      "program": "/usr/bin/gh",
+      "want": "never",
+      "why": "a never rule, too"
     }
   ]
 }
