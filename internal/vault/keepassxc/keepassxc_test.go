@@ -32,7 +32,7 @@ func (d duplex) Close() error { d.r.Close(); return d.WriteCloser.Close() }
 type fake struct {
 	t *testing.T
 
-	locked, wrongNonce, tampered, silent, noLogins, numbers bool
+	locked, wrongNonce, wrongFirst, tampered, silent, noLogins, numbers bool
 
 	mu      sync.Mutex
 	idKey   string
@@ -83,6 +83,9 @@ func (f *fake) serve(c duplex) {
 		copy(nonce[:], n)
 		next := increment(nonce)
 		if f.wrongNonce && m["action"] == "get-logins" {
+			next = nonce
+		}
+		if f.wrongFirst && m["action"] == "change-public-keys" { // the only reply that is not sealed
 			next = nonce
 		}
 		f.mu.Lock()
@@ -243,12 +246,13 @@ func TestFailures(t *testing.T) {
 		want  error
 		state vault.State
 	}{
-		"locked":           {func(f *fake) { f.locked = true }, vault.ErrLocked, vault.Locked},
-		"locked, a number": {func(f *fake) { f.locked, f.numbers = true, true }, vault.ErrLocked, vault.Locked},
-		"other database":   {func(f *fake) { f.idKey = "another" }, vault.ErrNotPaired, vault.NotPaired},
-		"wrong nonce":      {func(f *fake) { f.wrongNonce = true }, vault.ErrRefused, vault.Ready},
-		"tampered":         {func(f *fake) { f.tampered = true }, vault.ErrRefused, vault.Ready},
-		"no logins":        {func(f *fake) { f.noLogins, f.numbers = true, true }, nil, vault.Ready},
+		"locked":            {func(f *fake) { f.locked = true }, vault.ErrLocked, vault.Locked},
+		"locked, a number":  {func(f *fake) { f.locked, f.numbers = true, true }, vault.ErrLocked, vault.Locked},
+		"other database":    {func(f *fake) { f.idKey = "another" }, vault.ErrNotPaired, vault.NotPaired},
+		"wrong nonce":       {func(f *fake) { f.wrongNonce = true }, vault.ErrRefused, vault.Ready},
+		"wrong first nonce": {func(f *fake) { f.wrongFirst = true }, vault.ErrRefused, vault.Broken},
+		"tampered":          {func(f *fake) { f.tampered = true }, vault.ErrRefused, vault.Ready},
+		"no logins":         {func(f *fake) { f.noLogins, f.numbers = true, true }, nil, vault.Ready},
 	} {
 		f, p := paired(t)
 		c.set(f)
