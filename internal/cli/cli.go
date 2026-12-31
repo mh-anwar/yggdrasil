@@ -66,6 +66,7 @@ func init() { // not a literal, since help refers back to the list
 		{"pair", "[keepassxc]", "connect to KeePassXC, once", pairHelp, pairCmd},
 		{"unlock", "<1password|bitwarden>", "unlock 1Password or Bitwarden until the computer restarts", unlockHelp, unlockCmd},
 		{"add-code", "<site> [--account NAME] [--image FILE]", "move an authenticator code from your phone", addCodeHelp, addCodeCmd},
+		{"check-code", "<site> [--account NAME]", "check whether your password manager can supply a code", checkCodeHelp, checkCodeCmd},
 		{"run", "[--agent NAME] NAME=<site>[#field] ... -- command", "run a command with API keys", runHelp, runCmd},
 		{"approve", "", "answer the questions of agents here instead of in the browser", approveHelp, approveCmd},
 		{"auto", "[on|off]", "let a small Claude model allow ordinary sign-ins without asking you", autoHelp, autoCmd},

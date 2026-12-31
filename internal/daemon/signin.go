@@ -30,6 +30,7 @@ type paused struct {
 	check        string          // what the automatic check said
 	asked        map[string]bool // hosts for which the user has allowed it
 	sentPassword bool
+	codeUntil    time.Time // last code sent to this tab, never the value
 	until        time.Time
 }
 
@@ -338,7 +339,6 @@ type filling struct {
 	sentCode     bool   // in the last fill
 	codeAlone    bool   // and nothing but the user name with it
 	rejections   int
-	window       int64 // of the last code
 }
 
 func (f *filling) run(ctx context.Context) *verdict {
@@ -414,7 +414,7 @@ func (f *filling) run(ctx context.Context) *verdict {
 			f.codeAlone = f.sentCode && fill.Values.Password == vault.Secret{}
 			f.h.CodeUsed = f.h.CodeUsed || f.sentCode
 			if f.sentCode {
-				f.window = fill.window
+				f.p.codeUntil = time.UnixMilli(fill.ExpiresAt)
 			}
 			fill.wipe()
 			m = nil
@@ -487,7 +487,6 @@ func (f *filling) done(d proto.Done) *verdict {
 
 type fill struct {
 	proto.Fill
-	window int64
 }
 
 func (f *fill) wipe() {
@@ -666,32 +665,45 @@ func (f *filling) form(ctx context.Context, m proto.Form, page <-chan proto.Mess
 	}
 }
 
-const windowSeconds = 30
+func codeExpiry(t time.Time, period time.Duration) time.Time {
+	seconds := int64(period / time.Second)
+	return time.Unix((t.Unix()/seconds+1)*seconds, 0)
+}
 
 // code fetches a code that has at least codeMinLeft to live and that was not
 // sent before.
 func (f *filling) code(ctx context.Context, here site.Site, out *fill) error {
+	period := vault.DefaultCodePeriod
 	for range 3 {
 		now := time.Now()
-		window := now.Unix() / windowSeconds
-		end := time.Unix((window+1)*windowSeconds, 0)
-		if end.Sub(now) < codeMinLeft || window == f.window {
-			t := time.NewTimer(end.Sub(now))
+		waitUntil := f.p.codeUntil
+		if end := codeExpiry(now, period); end.Sub(now) < codeMinLeft && end.After(waitUntil) {
+			waitUntil = end
+		}
+		if waitUntil.After(now) {
+			t := time.NewTimer(waitUntil.Sub(now))
 			select {
 			case <-t.C:
 			case <-ctx.Done():
 				t.Stop()
 				return ctx.Err()
 			}
-			window++
-			end = end.Add(windowSeconds * time.Second)
 		}
+		// Measure from before the vault call. A slow response may contain
+		// the previous code even if it arrived just after a rollover.
+		started := time.Now()
 		v, err := f.p.entry.get(ctx, here, vault.Code)
 		if err != nil {
 			return err
 		}
-		if time.Until(end) >= codeMinLeft {
-			out.Values.Code, out.ExpiresAt, out.window = v, end.UnixMilli(), window
+		period = v.CodePeriod()
+		if period <= codeMinLeft {
+			v.Wipe()
+			return proto.NewError(proto.VaultError)
+		}
+		end := codeExpiry(started, period)
+		if end.After(f.p.codeUntil) && time.Until(end) >= codeMinLeft {
+			out.Values.Code, out.ExpiresAt = v, end.UnixMilli()
 			return nil
 		}
 		v.Wipe()

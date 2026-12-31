@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mh-anwar/yggdrasil/internal/site"
 	"github.com/mh-anwar/yggdrasil/internal/vault"
@@ -96,7 +97,7 @@ func TestOnePasswordNotTriedForReal(t *testing.T) {
 }
 
 func TestOnePasswordCodeNotTriedForReal(t *testing.T) {
-	const item = `{"id":"i","title":"GitHub","vault":{"id":"v"},"urls":[{"href":"https://github.com"}],"fields":[{"id":"TOTP_1","type":"OTP","label":"one-time password","value":"otpauth://totp/x?secret=test-seed","totp":"111111"}]}`
+	const item = `{"id":"i","title":"GitHub","vault":{"id":"v"},"urls":[{"href":"https://github.com"}],"fields":[{"id":"TOTP_1","type":"OTP","label":"one-time password","value":"otpauth://totp/x?secret=test-seed&period=60","totp":"111111"}]}`
 	op, p := start(t, `
 "item get i --vault v --format json"*) echo '`+item+`';;
 "item get i --vault v --otp") echo 492039;;`)
@@ -104,7 +105,7 @@ func TestOnePasswordCodeNotTriedForReal(t *testing.T) {
 	if err := p.Unlock(t.Context(), vault.NewSecret([]byte(token))); err != nil {
 		t.Fatal(err)
 	}
-	if s, err := p.Get(t.Context(), gh, "v/i", vault.Code); err != nil || string(s.Reveal()) != "492039" {
+	if s, err := p.Get(t.Context(), gh, "v/i", vault.Code); err != nil || string(s.Reveal()) != "492039" || s.CodePeriod() != time.Minute {
 		t.Errorf("%q %v", s.Reveal(), err)
 	}
 	if s, err := p.Get(t.Context(), gh, "v/i", "one-time password"); err != vault.ErrNoField {

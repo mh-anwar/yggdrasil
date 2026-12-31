@@ -275,7 +275,7 @@ func TestStatus(t *testing.T) {
 			Providers: []proto.ProviderState{{Name: "keepassxc", State: "not_paired"}, {Name: "bitwarden", State: "locked"}}})
 	})
 	o := do(t, "", "status")
-	for _, want := range []string{"process 4242", "firefox connected, extension 0.0.9. The program is 0.1.0", "keepassxc: not connected yet. Run: ygg pair", "ygg unlock bitwarden", "otherwise: never"} {
+	for _, want := range []string{"process 4242", "firefox connected, extension 0.0.9. The program is 0.1.0", "keepassxc: not connected yet. Run: ygg pair", "ygg unlock bitwarden", "otherwise: never", "ygg check-code SITE"} {
 		if !strings.Contains(o.out, want) {
 			t.Errorf("%q is missing in\n%s", want, o.out)
 		}
@@ -427,6 +427,46 @@ func TestUnlock(t *testing.T) {
 	}
 	if o := do(t, "", "unlock", "bitwarden"); o.code != 1 || len(d.requests()) != n {
 		t.Errorf("%+v", o)
+	}
+}
+
+func TestCheckCode(t *testing.T) {
+	home(t)
+	d := startDaemon(t, func(h proto.Hello, f proto.Frame) proto.Message {
+		r, ok := f.Message.(proto.CheckCode)
+		if !ok || h.Role != proto.RoleUser || r.URL != "https://example.com" {
+			return proto.NewError(proto.BadRequest)
+		}
+		switch r.Account {
+		case "":
+			e := proto.NewError(proto.AmbiguousAccount)
+			e.Accounts = []proto.Account{{ID: "bitwarden:01", Name: "One"}, {ID: "bitwarden:02", Name: "Two"}}
+			return e
+		case "bitwarden:02":
+			return result(nil)
+		default:
+			return proto.NewError(proto.NoField)
+		}
+	})
+	if o := do(t, "", "check-code", "example.com"); o.code != 1 || !strings.Contains(o.errOut, "terminal") || len(d.requests()) != 0 {
+		t.Fatal("redirected input must not check the vault")
+	}
+	p := atTerminal(t, ygg, "check-code", "example.com/accounts?demo=1")
+	p.waitFor("Which one?")
+	p.types("2\n")
+	if p.end() != 0 || !strings.Contains(p.screen(), "Nothing was sent to the site") {
+		t.Error(p.screen())
+	}
+	p = atTerminal(t, ygg, "check-code", "example.com", "--account", "one")
+	if p.end() != 1 || !strings.Contains(p.screen(), "ygg add-code") {
+		t.Error(p.screen())
+	}
+	n := len(d.requests())
+	for _, action := range []string{"add-code", "check-code"} {
+		o := do(t, "", action, "http://example.com")
+		if o.code != 2 || len(d.requests()) != n {
+			t.Error("insecure origin was not rejected before checking the terminal")
+		}
 	}
 }
 

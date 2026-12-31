@@ -220,6 +220,7 @@ func statusCmd(ctx context.Context, _ *command, args []string) error {
 		row("Rules", "%d, and otherwise: %s. To see them, run: ygg rules", len(v.Rules), v.Default)
 	}
 
+	row("Codes", "Check an entry with ygg check-code SITE or set it up with ygg add-code SITE.")
 	c, err := dialUser(ctx, false)
 	if errors.Is(err, proto.NewError(proto.DaemonUnavailable)) {
 		row("Running", "no. That is fine: it starts when a browser with the extension or an agent needs it.")

@@ -394,6 +394,61 @@ func TestCodeTiming(t *testing.T) {
 	})
 }
 
+func TestCodePeriodFromVault(t *testing.T) {
+	bubble(t, func(h *harness) {
+		h.v.period = 15
+		a, b := h.agent("claude"), h.browser("firefox")
+		op := h.begin(a, b, "1")
+		time.Sleep(13 * time.Second)
+		b.send(op, form(1, "code"))
+		_, f := want[proto.Fill](b)
+		if time.Since(start) != 15*time.Second || values(f) != code2 || f.ExpiresAt != start.Add(30*time.Second).UnixMilli() {
+			t.Error("short period near expiry was not refreshed")
+		}
+		b.send(op, done("signed_in", ""))
+		a.result("1", "signed_in", "")
+	})
+	bubble(t, func(h *harness) {
+		h.v.period = 60
+		a, b := h.agent("claude"), h.browser("firefox")
+		op := h.begin(a, b, "1")
+		b.send(op, form(1, "code"))
+		_, f := want[proto.Fill](b)
+		if values(f) != code1 || f.ExpiresAt != start.Add(time.Minute).UnixMilli() {
+			t.Fatal("wrong initial expiration")
+		}
+		again := form(2, "code")
+		again.Rejected = true
+		b.send(op, again)
+		_, f = want[proto.Fill](b)
+		if time.Since(start) != time.Minute || values(f) != code2 || f.ExpiresAt != start.Add(2*time.Minute).UnixMilli() {
+			t.Error("retried before the one-minute code changed")
+		}
+		b.send(op, done("signed_in", ""))
+		a.result("1", "signed_in", "")
+	})
+}
+
+func TestCodeExpirySurvivesResume(t *testing.T) {
+	bubble(t, func(h *harness) {
+		h.v.period = 60
+		a, b := h.agent("claude"), h.browser("firefox")
+		op := h.begin(a, b, "1")
+		b.send(op, form(1, "code"))
+		want[proto.Fill](b)
+		b.send(op, done("needs_user", "text_message"))
+		a.result("1", "needs_user", "text_message")
+		op = h.begin(a, b, "2")
+		b.send(op, form(1, "code"))
+		_, second := want[proto.Fill](b)
+		if time.Since(start) != time.Minute || values(second) != code2 {
+			t.Error("resuming repeated an already sent code")
+		}
+		b.send(op, done("signed_in", ""))
+		a.result("2", "signed_in", "")
+	})
+}
+
 func TestCodeRejected(t *testing.T) {
 	bubble(t, func(h *harness) {
 		a, b := h.agent("claude"), h.browser("firefox")

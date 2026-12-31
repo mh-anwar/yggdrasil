@@ -190,6 +190,15 @@ func (m AddCode) valid() bool {
 	return SignIn{URL: m.URL, Account: m.Account}.valid() && validSecret(m.OTPAuth)
 }
 
+// CheckCode has an empty success reply. No code or setup key crosses the socket.
+type CheckCode struct {
+	URL     string `json:"url"`
+	Account string `json:"account,omitempty"`
+}
+
+func (CheckCode) Type() string  { return "check_code" }
+func (m CheckCode) valid() bool { return SignIn{URL: m.URL, Account: m.Account}.valid() }
+
 // Auto turns the automatic check of sign-ins on or off. Its result is {}.
 type Auto struct {
 	On bool `json:"on"`
