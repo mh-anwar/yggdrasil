@@ -160,6 +160,62 @@ func TestOrderOfChecks(t *testing.T) {
 	})
 }
 
+func TestPrivateTabs(t *testing.T) {
+	bubble(t, func(h *harness) {
+		h.s.privateOnly = true
+		a, b := h.agent("claude"), h.browser("chrome")
+		a.send("1", signIn(gh))
+		if !b.tabs("exact", at(42, gh)).PrivateOnly {
+			h.Fatal("the browser was not asked to confirm private mode")
+		}
+		a.failsWith("1", proto.PrivateTabOnly)
+		b.quiet()
+
+		surf := h.connect()
+		surf.send("", proto.Hello{Protocol: 1, Role: proto.RoleSurface, Agent: "claude", Browser: "agentsurf"})
+		want[proto.Welcome](surf)
+		surf.send("2", signIn(gh))
+		surf.failsWith("2", proto.PrivateTabOnly)
+		if got := h.v.called(); got != "" {
+			h.Fatalf("unconfirmed tabs reached the vault: %q", got)
+		}
+
+		private := at(42, gh)
+		private.Private = true
+		a.send("3", signIn(gh))
+		b.tabs("exact", private)
+		op, start := want[proto.Start](b)
+		if !start.PrivateOnly || start.TabID != 42 {
+			h.Fatal("the extension must recheck the tab before filling")
+		}
+		b.send(op, done("error", proto.PrivateTabOnly))
+		a.failsWith("3", proto.PrivateTabOnly)
+
+		a.send("4", signIn(gh))
+		b.tabs("exact", private)
+		op, _ = want[proto.Start](b)
+		b.send(op, form(1, "password"))
+		want[proto.Fill](b)
+		b.send(op, done("needs_user", "text_message"))
+		a.result("4", "needs_user", "text_message")
+
+		// A previously confirmed tab is not a grant for a later sign-in.
+		calls := h.v.called()
+		a.send("5", signIn(gh))
+		b.tabs("exact", at(42, gh))
+		a.failsWith("5", proto.PrivateTabOnly)
+		b.quiet()
+		if h.v.called() != calls {
+			h.Fatal("resuming without confirmation reached the vault")
+		}
+		a.send("6", signIn(gh))
+		b.tabs("exact", private)
+		op, _ = want[proto.Start](b)
+		b.send(op, done("signed_in", ""))
+		a.result("6", "signed_in", "")
+	})
+}
+
 func TestFindingTheTab(t *testing.T) {
 	bubble(t, func(h *harness) {
 		a, f, c := h.agent("claude"), h.browser("firefox"), h.browser("chrome")

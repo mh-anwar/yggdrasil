@@ -74,6 +74,8 @@ Config: `rules.json`, `config.json`. State: `history.jsonl`, `keepassxc.json` (p
 
 `providers` may be left out, too, and then means KeePassXC. `answers` is `browser` (the default) or `terminal`: then no browser may answer questions or change rules, only `ygg approve` and the user's editor. If the file has a mistake, no password manager is used and answers are taken only in a terminal. It is read when the daemon starts.
 
+`sign_in_tabs` is `any` (the default) or `private`. The latter requires an extension-confirmed private tab for every sign-in, including a resumed one. The daemon refuses surfaces in this mode since they supply their own pages. This setting does not authorize any account, site, or agent.
+
 `command` must be an absolute path, because a daemon started by a browser has a short `PATH`.
 
 **Who an agent is.** The name after `ygg mcp --agent`, written into the agent's settings by `ygg install`. Without it, `unnamed`; for `ygg run`, `terminal` unless `--agent` is given. Names match `[a-z0-9][a-z0-9._-]{0,63}`, also those of surfaces. This is a label, not proof: any program of the user can start `ygg mcp --agent claude`. A rule for `claude` therefore reads "whoever says it is claude". The name MCP clients report about themselves is no better and changes, so it is not used.
@@ -214,6 +216,7 @@ extension {"type":"done","id":"op1","outcome":"error","reason":"no_form","cleare
 ```
 
 - `find_tabs` goes to every connected browser. `match` is the best group that has a tab: `exact`, `no_fragment`, `no_query`, `origin`, or `none` (section 3.1).
+- Only with `sign_in_tabs: "private"` does the daemon send `private_only: true` on `find_tabs` and `start`. Only then does the extension include `private: true` for a match the browser marks as incognito. Selection and ambiguity checks stay the same. A missing or false flag on the selected tab stops the sign-in before any vault lookup. The extension rechecks the tab before injection and the browser's sender on each page connection.
 - `start` begins a sign-in, `id` names it from then on. At most one per tab.
 - `form` says what the page asks for now. `needs` is a non-empty subset of `username`, `password`, `code`. `action_origin` is where the form would be sent. `rejected`: the last code was refused. `stale`: the code got too old before it was submitted. `filled`: what of the last `fill` really got into the page, for a page may send itself after the user name; missing means all of it. `step` counts up from 1; after 6 the daemon ends with `failed`/`unclear`.
 - `fill` answers one `form` with the same `step`, and only with values in its `needs`. A name the vault does not have is left out; if `password` or `code` is missing the daemon sends `end` instead. `expires_at` (milliseconds since 1970) is present exactly when `code` is.
@@ -519,6 +522,7 @@ One closed list. Texts are fixed; text from a password manager, a page or the sy
 | `ambiguous_tab` | more than one candidate; carries tabs | Several tabs show that address. Call again with the choice of one of these tabs. |
 | `tab_busy` | second sign_in for the same tab | A sign-in is already running in that tab. |
 | `tab_not_loaded` | the browser unloaded the tab to save memory, or restored it without loading it | The browser has not loaded that tab, so nothing was filled. Load its page, then call sign_in again. |
+| `private_tab_only` | the extension did not confirm private mode, or a surface requested sign-in under the private-only policy | Sign-in requires a private window confirmed by the Yggdrasil extension. |
 | `tab_hidden` | nothing usable is visible, the tab is hidden, and it holds sign-in fields that cannot be seen; also after a step, with after_submit | The page has a sign-in form that browsers only draw while the tab is shown. Show that tab with your browser tool, then call sign_in again. |
 | `not_https` | scheme check on the origin the browser reports | Passwords are only filled on https pages, or on localhost. |
 | `no_site_access` | host permission missing, or a page extensions may not touch | The user has not given the extension access to this site. |
@@ -665,7 +669,9 @@ A site's own scripts are trusted with the password, as always. A page can call `
 
 We tell agents not to touch the page during the call. We cannot lock a tab against other extensions or a debugger. Reloading before filling would remove planted scripts, but breaks forms opened by a click and does not stop a tool that plants them on every load, so it is not done.
 
-A secret exists in: the provider's reply and one `fill` in the daemon, one message passing the host, one in the background, the page. No layer stores it in a longer-lived variable, on disk or in extension storage. Go and JavaScript cannot promise to wipe memory; `vault.Secret` overwrites its bytes as a best effort.
+The provider's reply, one `fill` in the daemon, one message passing the host, one in the background and the page carry the secret. Yggdrasil does not deliberately persist it on disk or in extension storage. Go and JavaScript cannot promise to wipe memory. `vault.Secret` overwrites its bytes as a best effort.
+
+Clearing the DOM cannot retract a submitted request or remove browser-managed copies, including session restore data. The private-tab policy checks where the extension can fill. It cannot verify what the browser retains or defend against software posing as a browser.
 
 ## 4. Password managers (R8)
 

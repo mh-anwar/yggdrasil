@@ -255,8 +255,9 @@ func (Pong) Type() string { return "pong" }
 func (Pong) valid() bool  { return true }
 
 type FindTabs struct {
-	URL   string `json:"url"`
-	TabID *int   `json:"tab_id,omitempty"`
+	PrivateOnly bool   `json:"private_only,omitempty"`
+	URL         string `json:"url"`
+	TabID       *int   `json:"tab_id,omitempty"`
 }
 
 func (FindTabs) Type() string  { return "find_tabs" }
@@ -268,17 +269,19 @@ type Tabs struct {
 }
 
 type FoundTab struct {
-	TabID  int    `json:"tab_id"`
-	Origin string `json:"origin"`
-	Access bool   `json:"access"`
+	Private bool   `json:"private,omitempty"`
+	TabID   int    `json:"tab_id"`
+	Origin  string `json:"origin"`
+	Access  bool   `json:"access"`
 }
 
 func (Tabs) Type() string  { return "tabs" }
 func (m Tabs) valid() bool { return matches[m.Match] && (m.Match == "none") == (len(m.Tabs) == 0) }
 
 type Start struct {
-	TabID  int    `json:"tab_id"`
-	Origin string `json:"origin"`
+	PrivateOnly bool   `json:"private_only,omitempty"`
+	TabID       int    `json:"tab_id"`
+	Origin      string `json:"origin"`
 }
 
 func (Start) Type() string  { return "start" }

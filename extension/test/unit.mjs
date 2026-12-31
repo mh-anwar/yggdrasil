@@ -25,6 +25,59 @@ test('address groups', () => {
   assert.equal(matchTabs('https://user:pw@a.test/x?q=2', [{ id: 1, url: 'https://a.test/x?q=2' }]).match, 'no_query');
 });
 
+test('private tabs disclose their mode only for a private-only request', () => {
+  const url = 'https://a.test/sign-in';
+  const tabs = [true, false, undefined, 'true'].map((incognito, id) => ({ url, incognito, id }));
+  assert.ok(matchTabs(url, tabs).tabs.every(t => !('private' in t)));
+  assert.deepEqual(matchTabs(url, tabs, undefined, true).tabs.map(t => t.private), [true, undefined, undefined, undefined]);
+  assert.deepEqual(matchTabs(url, tabs, 1, true).tabs, [{ tab_id: 1, origin: 'https://a.test', access: true }]);
+});
+
+test('private tabs are checked again before injection and on every page connection', async t => {
+  const origin = 'https://a.test', tab = { id: 42, url: origin };
+  const messages = [], injections = [];
+  const event = { addListener() {} };
+  let receive, connect;
+  const host = { onMessage: { addListener(f) { receive = f; } }, onDisconnect: event, postMessage(m) { messages.push(m); } };
+  const api = {
+    runtime: {
+      id: 'fixture', getURL: () => 'chrome-extension://fixture/', getManifest: () => ({ version: '1' }), connectNative: () => host,
+      onConnect: { addListener(f) { connect = f; } }, onUpdateAvailable: event, onInstalled: event, onStartup: event,
+    },
+    tabs: { get: async () => tab, query: async () => [tab], onRemoved: event, onUpdated: event },
+    permissions: { contains: async () => true },
+    scripting: { async executeScript(m) { injections.push(m.target.tabId); } },
+    notifications: { onClicked: event }, alarms: { onAlarm: event, create() {} }, action: { async setIcon() {} },
+  };
+  const previous = globalThis.chrome;
+  globalThis.chrome = api;
+  t.after(() => {
+    receive?.({ type: 'end', id: 'op' });
+    if (previous === undefined) delete globalThis.chrome; else globalThis.chrome = previous;
+  });
+  await import('../src/background.js?private-tabs');
+  const send = async m => { receive(m); await new Promise(resolve => setImmediate(resolve)); };
+  const start = { type: 'start', id: 'op', origin, tab_id: tab.id, private_only: true };
+  for (const value of [false, undefined]) {
+    tab.incognito = value;
+    await send(start);
+    assert.equal(messages.at(-1).reason, 'private_tab_only');
+    assert.deepEqual(injections, []);
+  }
+  tab.incognito = true;
+  await send({ type: 'find_tabs', id: 'find', url: origin, private_only: true });
+  assert.equal(messages.at(-1).tabs[0].private, true);
+  await send(start);
+  assert.deepEqual(injections, [42]);
+  let disconnected = false;
+  await connect({
+    name: 'page', sender: { id: 'fixture', tab: { ...tab, incognito: false }, frameId: 0, origin, url: origin },
+    disconnect() { disconnected = true; },
+  });
+  assert.equal(disconnected, true);
+  assert.deepEqual(messages.at(-1), { type: 'done', id: 'op', outcome: 'error', reason: 'private_tab_only', cleared: true });
+});
+
 test('safe origins', () => {
   for (const o of ['https://a.test', 'https://a.test:8443', 'http://localhost', 'http://localhost:3000', 'http://127.0.0.1:1', 'http://[::1]:5']) assert.equal(isSafeOrigin(o), true, o);
   for (const o of ['http://a.test', 'http://localhost.a.test', 'http://127.0.0.2', 'http://10.0.0.1', 'null', '', undefined, 'https://a.test/path', 'ftp://localhost', 'file://', 'javascript:1']) assert.equal(isSafeOrigin(o), false, String(o));

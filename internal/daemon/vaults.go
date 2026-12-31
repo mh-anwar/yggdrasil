@@ -21,27 +21,33 @@ import (
 	"github.com/mh-anwar/yggdrasil/internal/vault/onepassword"
 )
 
+type browserPolicy struct {
+	terminal    bool
+	privateOnly bool
+}
+
 // configured reads config.json. If it has a mistake no password manager is
 // used at all, and ygg status shows config.json with state error. terminal
 // means that no browser may answer, which then holds as well.
-func configured() (ps []vault.Provider, terminal bool) {
+func configured() (ps []vault.Provider, policy browserPolicy) {
 	b, err := os.ReadFile(filepath.Join(paths.Config(), "config.json"))
 	if errors.Is(err, fs.ErrNotExist) {
-		return []vault.Provider{keepassxc.New()}, false
+		return []vault.Provider{keepassxc.New()}, browserPolicy{}
 	}
 	if err == nil {
-		if ps, terminal, err = parseConfig(b); err == nil {
-			return ps, terminal
+		if ps, policy, err = parseConfig(b); err == nil {
+			return ps, policy
 		}
 	}
-	return []vault.Provider{badConfig{}}, true
+	return []vault.Provider{badConfig{}}, browserPolicy{terminal: true}
 }
 
-func parseConfig(b []byte) (ps []vault.Provider, terminal bool, err error) {
+func parseConfig(b []byte) (ps []vault.Provider, policy browserPolicy, err error) {
 	var c struct {
-		Version   int    `json:"version"`
-		Answers   string `json:"answers"`
-		Providers *[]struct {
+		Version    int             `json:"version"`
+		Answers    string          `json:"answers"`
+		SignInTabs json.RawMessage `json:"sign_in_tabs"`
+		Providers  *[]struct {
 			Name    string   `json:"name"`
 			Command string   `json:"command"`
 			Vaults  []string `json:"vaults"`
@@ -50,17 +56,24 @@ func parseConfig(b []byte) (ps []vault.Provider, terminal bool, err error) {
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&c); err != nil {
-		return nil, false, err
+		return nil, browserPolicy{}, err
 	}
 	if _, err := d.Token(); err != io.EOF || c.Version != 1 {
-		return nil, false, errors.New("not a version 1 file")
+		return nil, browserPolicy{}, errors.New("not a version 1 file")
 	}
 	if c.Answers != "" && c.Answers != "browser" && c.Answers != "terminal" {
-		return nil, false, errors.New("answers must be browser or terminal")
+		return nil, browserPolicy{}, errors.New("answers must be browser or terminal")
 	}
-	terminal = c.Answers == "terminal"
+	policy.terminal = c.Answers == "terminal"
+	if c.SignInTabs != nil {
+		var tabs string
+		if json.Unmarshal(c.SignInTabs, &tabs) != nil || (tabs != "any" && tabs != "private") {
+			return nil, browserPolicy{}, errors.New("sign_in_tabs must be any or private")
+		}
+		policy.privateOnly = tabs == "private"
+	}
 	if c.Providers == nil {
-		return []vault.Provider{keepassxc.New()}, terminal, nil
+		return []vault.Provider{keepassxc.New()}, policy, nil
 	}
 	var out []vault.Provider
 	seen := map[string]bool{}
@@ -71,7 +84,7 @@ func parseConfig(b []byte) (ps []vault.Provider, terminal bool, err error) {
 			bad = bad || v == "" || v[0] == '-' // op would take it for an option
 		}
 		if bad {
-			return nil, false, errors.New("a provider is not valid")
+			return nil, browserPolicy{}, errors.New("a provider is not valid")
 		}
 		seen[p.Name] = true
 		switch p.Name {
@@ -82,10 +95,10 @@ func parseConfig(b []byte) (ps []vault.Provider, terminal bool, err error) {
 		case "bitwarden":
 			out = append(out, bitwarden.New(p.Command))
 		default:
-			return nil, false, errors.New("unknown provider")
+			return nil, browserPolicy{}, errors.New("unknown provider")
 		}
 	}
-	return out, terminal, nil
+	return out, policy, nil
 }
 
 type badConfig struct{}

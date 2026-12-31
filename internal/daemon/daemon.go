@@ -38,9 +38,10 @@ const (
 )
 
 type server struct {
-	version   string
-	providers []vault.Provider
-	quit      func()
+	privateOnly bool // sign in only in tabs the extension confirms are private
+	version     string
+	providers   []vault.Provider
+	quit        func()
 	// refusal says why a browser may not answer questions and change rules:
 	// "", remote_controlled or terminal_only.
 	refusal func(io.ReadWriteCloser) string
@@ -111,8 +112,9 @@ func Run(ctx context.Context, version string) error {
 	}
 	ctx, quit := context.WithCancel(ctx)
 	defer quit()
-	providers, terminal := configured()
-	s := newServer(version, providers, terminal, quit)
+	providers, policy := configured()
+	s := newServer(version, providers, policy.terminal, quit)
+	s.privateOnly = policy.privateOnly
 	defer context.AfterFunc(ctx, func() { l.Close() })()
 	for {
 		c, err := l.Accept()

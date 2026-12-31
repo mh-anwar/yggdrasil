@@ -43,6 +43,10 @@ var (
 func (s *server) signIn(ctx context.Context, c *conn, req proto.SignIn) (res proto.SignInResult, err error) {
 	began, agent, way := time.Now(), c.hello.Agent, rules.Way{}
 	if c.hello.Role == proto.RoleSurface {
+		// A surface owns the pages it presents. It cannot attest to a browser window.
+		if s.privateOnly {
+			return res, proto.NewError(proto.PrivateTabOnly)
+		}
 		way.Through = c.hello.Browser
 	}
 	// 1. The tab. What it shows decides, not what the agent says.
@@ -73,6 +77,11 @@ func (s *server) signIn(ctx context.Context, c *conn, req proto.SignIn) (res pro
 
 	if !tab.Access {
 		return res, proto.NewError(proto.NoSiteAccess)
+	}
+	// Older extensions omit Private. Check before a paused sign-in can resume
+	// or the vault can learn which site is being visited.
+	if s.privateOnly && !tab.Private {
+		return res, proto.NewError(proto.PrivateTabOnly)
 	}
 	key := tabKey{b, tab.TabID}
 	s.mu.Lock()
@@ -211,7 +220,7 @@ func (s *server) findTab(ctx context.Context, c *conn, req proto.SignIn) (*conn,
 	if len(browsers) == 0 {
 		return fail(proto.NoBrowser)
 	}
-	msg := proto.FindTabs{URL: req.URL, TabID: req.TabID}
+	msg := proto.FindTabs{URL: req.URL, TabID: req.TabID, PrivateOnly: s.privateOnly}
 	if req.Choice != "" {
 		token, tab, _ := strings.Cut(req.Choice, "-")
 		n, err := strconv.Atoi(tab)
@@ -365,7 +374,7 @@ func (f *filling) run(ctx context.Context) *verdict {
 	f.since, f.clock = time.Now(), time.AfterFunc(f.left, func() { leave(errTimeIsUp) })
 	defer f.clock.Stop()
 
-	f.b.send(id, proto.Start{TabID: f.tab, Origin: f.page.Origin()})
+	f.b.send(id, proto.Start{TabID: f.tab, Origin: f.page.Origin(), PrivateOnly: f.s.privateOnly})
 	var m proto.Message
 	for {
 		if m == nil {
@@ -467,7 +476,7 @@ func (f *filling) end(ctx context.Context, id string, replies <-chan proto.Messa
 // pageErrors are the codes the extension may give.
 var pageErrors = []string{
 	proto.NoForm, proto.AmbiguousForm, proto.CrossSiteForm, proto.NoSubmit, proto.NoSiteAccess, proto.NoTab, proto.NotHTTPS,
-	proto.TabNotLoaded, proto.TabHidden,
+	proto.TabNotLoaded, proto.TabHidden, proto.PrivateTabOnly,
 }
 
 func (f *filling) done(d proto.Done) *verdict {

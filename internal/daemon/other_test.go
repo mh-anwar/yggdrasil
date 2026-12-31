@@ -781,20 +781,29 @@ func TestIdle(t *testing.T) {
 
 func TestConfig(t *testing.T) {
 	good := `{"version":1,"providers":[{"name":"keepassxc"},{"name":"1password","command":"/usr/bin/op","vaults":["Agents"]},{"name":"bitwarden","command":"/usr/local/bin/bw"}]}`
-	if ps, terminal, err := parseConfig([]byte(good)); err != nil || terminal || len(ps) != 3 || ps[1].Name() != "1password" {
+	if ps, policy, err := parseConfig([]byte(good)); err != nil || policy != (browserPolicy{}) || len(ps) != 3 || ps[1].Name() != "1password" {
 		t.Error(ps, err)
 	}
 	for c, want := range map[string]bool{`{"version":1,"answers":"terminal"}`: true, `{"version":1,"answers":"browser"}`: false, `{"version":1}`: false} {
-		if ps, terminal, err := parseConfig([]byte(c)); err != nil || terminal != want || len(ps) != 1 || ps[0].Name() != "keepassxc" {
-			t.Error(c, ps, terminal, err)
+		if ps, policy, err := parseConfig([]byte(c)); err != nil || policy != (browserPolicy{terminal: want}) || len(ps) != 1 || ps[0].Name() != "keepassxc" {
+			t.Error(c, ps, policy, err)
+		}
+	}
+	for c, want := range map[string]browserPolicy{
+		`{"version":1,"sign_in_tabs":"private","answers":"terminal"}`: {terminal: true, privateOnly: true},
+		`{"version":1,"sign_in_tabs":"any"}`:                          {},
+	} {
+		if _, policy, err := parseConfig([]byte(c)); err != nil || policy != want {
+			t.Error(c, policy, err)
 		}
 	}
 	t.Setenv("YGG_HOME", t.TempDir())
 	os.WriteFile(filepath.Join(paths.Config(), "config.json"), []byte(`{"version":1,"answers":"termial"}`), 0o600)
-	if ps, terminal := configured(); !terminal || ps[0].Name() != "config.json" {
+	if ps, policy := configured(); !policy.terminal || ps[0].Name() != "config.json" {
 		t.Error("a mistake lets browsers answer")
 	}
 	for _, bad := range []string{
+		`{"version":1,"sign_in_tabs":"privte"}`, `{"version":1,"sign_in_tabs":null}`, `{"version":1,"sign_in_tabs":""}`, `{"version":1,"sign_in_tabs":true}`,
 		``, `{}`, `{"version":1,"answers":"yes"}`, `{"version":2,"providers":[]}`, `{"version":1,"x":1}`, good + "x",
 		`{"version":1,"providers":[{"name":"bitwarden","command":"bw"}]}`, `{"version":1,"providers":[{"name":"bitwarden"}]}`,
 		`{"version":1,"providers":[{"name":"1password","command":"/op"}]}`, `{"version":1,"providers":[{"name":"1password","command":"/op","vaults":["-x"]}]}`,
