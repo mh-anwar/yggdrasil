@@ -97,7 +97,7 @@
     return {
       type: el.type, ac: attr(el, 'autocomplete').toLowerCase().trim().replace(/\s+/g, ' '), max: el.maxLength, form: formOf(el) ?? docOf(el), own: W.hint(attr(el, 'name') + ' ' + attr(el, 'id')),
       hint: W.hint([attr(el, 'name'), attr(el, 'id'), attr(el, 'placeholder'), labelOf(el)].join(' ')),
-      digit: /^\W*(please enter )?(\w+ )?(digit|character|ziffer|zeichen|chiffre|digito|caracter)\b/.test(W.plain(attr(el, 'aria-label'))) && /\d/.test(attr(el, 'aria-label')),
+      digit: /^(?:\W*(please enter )?(\w+ )?|(?:verification|authentication|security) code[, :.-]+)(digit|character|ziffer|zeichen|chiffre|digito|caracter)\b/.test(W.plain(attr(el, 'aria-label'))) && /\d/.test(attr(el, 'aria-label')),
     };
   }
 
@@ -141,14 +141,16 @@
     return { origin, get: !/^(post|dialog)$/i.test(pick('formmethod', 'method')), away: !(!name || /^_(self|parent|top)$/i.test(name) || frames.includes(name)) };
   }
 
+  const fieldPrompt = el => [labelOf(el), attr(el, 'placeholder'), byIds(el, attr(el, 'aria-describedby'))].join(' ');
   function nearText(el, others) {
-    let text = labelOf(el);
+    const prompt = fieldPrompt(el);
+    let text = prompt;
     for (let n = up(el); n; n = up(n)) {
       if (!isElement(n)) continue;
       if (others.some(o => { for (let p = o; p; p = up(p)) if (p === n) return true; return false; })) break;
       const t = textOf(n, NEAR_TEXT, false);
       if (t.length > NEAR_TEXT && text.trim().length > 40) break;
-      text = labelOf(el) + ' ' + t;
+      text = prompt + ' ' + t;
       if (t.length > NEAR_TEXT) break;
     }
     return text;
@@ -168,6 +170,15 @@
   function findForm(all) {
     const inputs = all.filter(el => tag(el) === 'input' && !fitsSelector(el, ':disabled') && !el.readOnly && visible(el) && !concealed(el));
     const list = inputs.map(describe);
+    // A later step may describe its sole numeric field in the instructions instead of a label.
+    const fields = inputs.filter(el => isText(el) || el.type === 'password');
+    if (fields.length === 1) {
+      const el = fields[0], d = list[inputs.indexOf(el)];
+      if (['text', 'tel', 'number', 'password'].includes(el.type) && ['', 'off'].includes(d.ac) &&
+          (el.type === 'number' || el.inputMode === 'numeric' || (d.max >= 4 && d.max <= 10))) {
+        d.appCode = W.appCodePrompt(nearText(el, []), d.hint);
+      }
+    }
     if (inputs.filter(isTiny).length >= 4 && W.asksForCode(pageText(PAGE_TEXT))) inputs.forEach((el, i) => { list[i].tiny = isTiny(el); });
     list.forEach((d, i) => {
       if (!d.ac.includes('new-password')) return;
@@ -193,9 +204,10 @@
       if (!d.ac.split(' ').includes('username') && (W.isNewsletter(words) || !((button && W.rateButton(buttonText(button)) === 2) || W.isLogin(words)))) return none;
     }
     const needs = [username && 'username', password && 'password', code && 'code'].filter(Boolean);
+    const delivery = () => code ? W.codeBy(fieldPrompt(code[0])) || W.codeBy(nearText(code[0], fields.filter(i => !code.includes(i)))) : null;
     return {
       needs, username, password, code, form, button, main, problem: null, target: targetOf(form, button),
-      codeBy: code ? W.codeBy(nearText(code[0], inputs.filter(i => !code.includes(i)))) : null,
+      delivery, codeBy: delivery(),
       fits: value => F.fits(value, found, list),
     };
   }
@@ -237,8 +249,13 @@
     return [...new Set(kinds.filter(Boolean))];
   };
   /** Words about a code and short empty fields: whatever this is, it is not the end of a sign-in. */
-  const isCodeish = all => all.some(el => tag(el) === 'input' && isText(el) && !fitsSelector(el, ':disabled') && el.value === '' && (boxOf(el).width <= BOX_WIDTH || (el.maxLength > 0 && el.maxLength <= 10)) && visible(el) && !concealed(el) &&
-    !/\bzip|postal|promo|coupon|search/.test(describe(el).hint)) && W.asksForCode(pageText(PAGE_TEXT));
+  const isCodeish = (all, text) => W.asksForCode(text) && all.some(el => {
+    if (tag(el) !== 'input' || !isText(el) || fitsSelector(el, ':disabled') || el.value !== '' || !visible(el) || concealed(el)) return false;
+    const hint = describe(el).hint;
+    if (/\bzip|postal|promo|coupon|search/.test(hint)) return false;
+    return el.inputMode === 'numeric' || el.type === 'number' || boxOf(el).width <= BOX_WIDTH ||
+      (el.maxLength > 0 && el.maxLength <= 10) || W.appCodePrompt(text, hint);
+  });
   const captchasIn = all => all.filter(el => tag(el) === 'iframe' && W.isCaptchaAddress(attr(el, 'src')) && visible(el) && !concealed(el) && boxOf(el).height > 40);
   const spinner = el => (attr(el, 'aria-busy') === 'true' || tag(el) === 'progress' || attr(el, 'role') === 'progressbar' ||
     /(^|[-_ ])(spinner|loading|loader)([-_ ]|$)/i.test(attr(el, 'class'))) && !['body', 'html'].includes(tag(el)) && visible(el);
@@ -261,14 +278,23 @@
     const Kind = type === 'input' ? V.InputEvent : /^key/.test(type) ? V.KeyboardEvent : /^(focus|blur)/.test(type) ? V.FocusEvent : V.Event;
     send(el, new Kind(type, { ...base, ...more }));
   }
-  /** Types a value. Returns what broken() says if the page changed the form while the field got the focus; then nothing was typed. */
-  async function put(el, value, box) {
+  /** A changed form or expiring code stops the fill before this field is touched. */
+  async function put(el, value, box, secret) {
     // Announced, not done: real focus() could take the keyboard from the user.
     fire(el, 'focus'); fire(el, 'focusin');
     await flush(); // a framework notes the focus only then, and looks at the field only if it had it
     const bad = over ? null : broken(step);
     if (bad || over) return bad;
-    if (!box) fire(el, 'keydown', { key: 'Unidentified' });
+    if (!box) {
+      fire(el, 'keydown', { key: 'Unidentified' });
+      if (over) return null;
+      const changed = broken(step);
+      if (changed) return changed;
+    }
+    // A focus or key handler can delay the final digit of an auto-submitting challenge.
+    if (late(step.m)) return 'stale';
+    // Only clear fields we have actually written. The site's focus handler may switch to a human step.
+    if (secret) { secrets.add(el); shown.push(el); guard.secret = true; }
     setNative(el, value);
     fire(el, 'input', { inputType: 'insertText', data: box ? value : null });
     if (!box) fire(el, 'keyup', { key: 'Unidentified' });
@@ -362,7 +388,11 @@
     if (!fields.every(live)) return ['failed', 'page_closed'];
     if (found.password && found.password.type !== 'password') return ['failed', 'page_closed'];
     const form = formOf(found.main);
-    if (form !== found.form) return ['failed', 'page_closed'];
+    if (form !== found.form || fields.some(el => formOf(el) !== form || docOf(el) !== docOf(found.main))) return ['failed', 'page_closed'];
+    if (m.values.code !== undefined) {
+      const manual = found.delivery();
+      if (manual) return ['needs_user', manual];
+    }
     found.button = pickButton(found.main, form, [...elements(document)]);
     found.target = targetOf(form, found.button);
     if (found.target.origin !== m.action) return ['error', 'cross_site_form'];
@@ -400,11 +430,11 @@
     for (const [kind, el, value, box] of jobs) {
       const bad = broken(step); // the page's code ran since the last look
       if (bad) return refuse(...bad);
-      if (kind !== 'username') { secrets.add(el); shown.push(el); guard.secret = true; }
       listen(found.main);
       // Browsers remember what was in plain text fields of a sent form and offer it again.
       if (kind === 'code' && attr(el, 'autocomplete') !== 'one-time-code') setAttr(el, 'autocomplete', 'off');
-      const changed = await put(el, value, box);
+      const changed = await put(el, value, box, kind !== 'username');
+      if (changed === 'stale') return stale();
       if (changed) return refuse(...changed);
       guard.typed.add(kind);
       if (over) return wipe(false);
@@ -508,7 +538,7 @@
       const waiting = readyOf(document) !== 'complete' || W.isBusy(textOf(bodyOf(document) ?? htmlOf(document), 200, true));
       seen.spinner = seen.busy && !waiting;
       seen.busy ||= waiting;
-      seen.codeish = isCodeish(all);
+      seen.codeish = isCodeish(all, text);
     }
     if (sent) {
       if (!sent.wiped) {

@@ -5,39 +5,50 @@
 globalThis.yggFields = (() => {
   const W = globalThis.yggWords;
   const TEXT = ['text', 'email', 'tel', 'number', 'url'];
+  const has = (d, word) => d.ac.split(' ').includes(word);
 
   /** Runs of 4 to 10 one-character inputs that follow each other in one form. */
   function boxes(list) {
-    let run = [], best = null;
-    const flush = () => { if (!best && run.length >= 4 && run.length <= 10) best = run; run = []; };
+    const rows = [];
+    let run = [];
+    const flush = () => {
+      if (!run.length) return;
+      // Some sites let the first box accept the whole pasted code, then distribute the digits.
+      const first = list[run[0] - 1];
+      if (first && first.form === list[run[0]].form && has(first, 'one-time-code') &&
+          first.max === run.length + 1 && ['text', 'tel', 'number', 'password'].includes(first.type)) run.unshift(run[0] - 1);
+      if (run.length >= 4 && run.length <= 10) rows.push(run);
+      run = [];
+    };
     list.forEach((d, i) => {
       const box = (d.max === 1 || d.digit || d.tiny) && (TEXT.includes(d.type) || d.type === 'password');
       if (!box || (run.length && list[run[0]].form !== d.form)) flush();
       if (box) run.push(i);
     });
     flush();
-    return best;
+    return rows;
   }
 
   function choose(list) {
-    const has = (d, word) => d.ac.split(' ').includes(word);
-    const row = boxes(list) || [];
+    const none = problem => ({ username: null, password: null, code: null, boxes: null, problem });
+    const rows = boxes(list);
+    if (rows.length > 1) return none('ambiguous_form');
+    const row = rows[0] ?? [];
     const all = list.map((d, i) => ({ ...d, i })).filter(d => !row.includes(d.i) && d.max !== 1);
     const isText = d => TEXT.includes(d.type);
     const own = d => d.own ?? ''; // name and id are for the site's own program, so they outweigh a label that says otherwise
 
-    let code = null;
-    if (!row.length) {
-      code = all.find(d => has(d, 'one-time-code') && (isText(d) || d.type === 'password')) ||
-        all.find(d => (isText(d) || d.type === 'password') && !/username|password|email/.test(d.ac) && W.isCode(d.hint, d.type === 'password') && !(W.isUser(own(d)) && !W.isCode(own(d), false))) || null;
-    }
+    const codes = all.filter(d => (isText(d) || d.type === 'password') && (has(d, 'one-time-code') ||
+      (!/username|password|email/.test(d.ac) && (W.isCode(d.hint, d.type === 'password') || d.appCode) && !(W.isUser(own(d)) && !W.isCode(own(d), false)))));
+    if (codes.length + rows.length > 1) return none('ambiguous_form');
+    const code = codes[0] ?? null;
     const secret = all.filter(d => d.type === 'password' && d !== code);
     const fresh = secret.filter(d => has(d, 'new-password'));
     let old = secret.filter(d => !has(d, 'new-password'));
     if (!old.length && fresh.length === 1 && fresh[0].signIn) old = fresh.splice(0); // some say so only to keep the browser from filling
     const password = old.find(d => has(d, 'current-password')) || (old.length === 1 ? old[0] : null);
-    const none = problem => ({ username: null, password: null, code: null, boxes: null, problem });
     if (!password && old.length > 1) return none('ambiguous_form');
+    if (password && (code || row.length) && password.form !== (code ?? list[row[0]]).form) return none('ambiguous_form');
     // One plain password field beside "new password" fields of the same form is a change of password.
     if (password && !has(password, 'current-password') && fresh.some(d => d.form === password.form)) return none('ambiguous_form');
     if (password && has(password, 'current-password') && secret.some(d => d !== password && d.form === password.form)) return none('ambiguous_form');

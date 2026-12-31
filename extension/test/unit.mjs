@@ -123,6 +123,23 @@ test('hints', () => {
   assert.ok(!W.isCode(W.hint('postal_code'), false));
 });
 
+test('authenticator: split fields, competing forms and non-app challenges', () => {
+  const first = input('tel', { ac: 'one-time-code', max: 6 });
+  const rest = Array(5).fill(input('text', { max: 1 }));
+  assert.deepEqual(pick(first, ...rest), [null, null, [0, 1, 2, 3, 4, 5]]);
+  assert.equal(pick(input('password', { form: 2 }), first, ...rest), 'ambiguous_form');
+  assert.equal(pick(...rest, ...rest.map(d => ({ ...d, form: 2 }))), 'ambiguous_form');
+  assert.equal(pick(first, input('tel', { ac: 'one-time-code', form: 2 })), 'ambiguous_form');
+  assert.equal(W.codeBy('Enter your recovery code'), 'unknown');
+  assert.equal(W.codeBy('Enter one of your backup codes'), 'unknown');
+  assert.equal(W.codeBy('Approve this sign-in in your authenticator app'), 'push');
+  assert.equal(W.codeBy('Touch your security key to verify'), 'hardware_key');
+  const prompt = 'Enter the code from your authenticator app';
+  for (const name of ['email', 'username', 'password', 'postal code', 'coupon', 'search']) assert.equal(W.appCodePrompt(prompt, name), false);
+  assert.equal(W.appCodePrompt('Enter your PIN', 'pin'), false);
+  assert.equal(W.appCodePrompt(prompt, 'pin'), true);
+});
+
 test('codes that fit', () => {
   const list = [input('text', { max: 6 })], one = { code: 0, boxes: null };
   assert.ok(F.fits('123456', one, list)); assert.ok(!F.fits('12345678', one, list)); assert.ok(F.fits('R7K2M', one, list));

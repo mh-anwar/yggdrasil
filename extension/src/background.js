@@ -183,7 +183,7 @@ function twice(op, key) {
 function offered(op, m) {
   op.unseen = m.unseen.length > 0; // browsers stop animations in hidden tabs, so some forms never appear there
   const ready = m.ready === 'complete' || Date.now() - op.moved > 2500;
-  const settled = twice(op, JSON.stringify([m.needs, m.action, m.problem, m.codeBy, m.waitsFor, !!m.captcha]));
+  const settled = twice(op, JSON.stringify([m.needs, m.action, m.problem, m.codeBy, m.waitsFor, !!m.captcha, m.codeish]));
   if (!ready || !settled) return;
   if (m.problem) return finish(op, 'error', m.problem);
   if (m.needs.length) {
@@ -194,6 +194,7 @@ function offered(op, m) {
   if (Date.now() - op.moved > 1500) {
     if (m.captcha) return finish(op, 'needs_user', 'captcha');
     if (m.waitsFor && !m.busy) return finish(op, 'needs_user', m.waitsFor);
+    if (m.codeish && !m.busy) return finish(op, 'needs_user', 'unknown');
   }
 }
 

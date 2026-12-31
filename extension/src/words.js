@@ -35,6 +35,7 @@ globalThis.yggWords = (() => {
   const CODE_STRICT = /one.?time|\botp\b|\btotp\b|\b2 ?fa\b|\bmfa\b|einmal.?(code|passwort|kennwort)|(verification|security|authenticator) ?code/;
   const CODE = /one.?time|\botp\b|\btotp\b|\b2 ?fa\b|\bmfa\b|two.?(factor|step)|authenticator|passcode|einmal.?(code|passwort|kennwort)|(bestatigungs|sicherheits|verifizierungs|anmelde)code|codigo|\bcode\b|(verification|security|auth|login|access|confirmation)code/;
   const NOT_CODE = /\bzip|postal|post ?code|promo|coupon|country|area code|discount|gift|referral|invit|sort code|\bplz\b|postleitzahl/;
+  const RECOVERY = /\b(backup|back-up|recovery|rescue)[ -]?codes?\b|wiederherstellungscode|ersatzcode|code de (secours|recuperation)|codigo de (respaldo|recuperacion)/;
 
   const GOOD = /(sign|log).?(in|on)\b|continue|\bnext\b|submit|verify|confirm|\benter\b|proceed|unlock|\bgo\b|\bok\b|anmelden|einloggen|weiter|bestatigen|prufen|absenden|connecter|connexion|continuer|suivant|valider|verifier|confirmer|iniciar|entrar|acceder|ingresar|continuar|siguiente|verificar|confirmar|enviar/;
   const BAD = /forgot|vergessen|oublie|olvid|sign.?up|\bregister\b|registrier|create|erstellen|inscri|creer|registrar|crear|cancel|abbrechen|annuler|\bback\b|zuruck|retour|volver|atras|\bshow\b|\bhide\b|reveal|anzeigen|einblenden|afficher|masquer|mostrar|ocultar|resend|erneut|renvoyer|reenviar|send .{0,20}(code|link)|(with|via|using|mit|uber|avec|con) (a |your |einem |deinem |une |votre |tu |una |my )?(google|apple|facebook|github|gitlab|microsoft|twitter|linkedin|x\b|okta|sso|saml|passkey|security key|qr|magic link|phone|mobile|telefon|handy|telephone|movil)|^(google|apple|facebook|github|microsoft|sso|passkey)$|instead|another way|help|hilfe|\baide\b|ayuda|search|\bclose\b|schliessen|fermer|cerrar|subscri|\btrial\b|accept|cookie/;
@@ -44,8 +45,15 @@ globalThis.yggWords = (() => {
     /** How the code of a page reaches the user, judged by the text around its field; null means: ask the password manager. */
     codeBy(text) {
       const t = plain(text);
+      if (RECOVERY.test(t)) return 'unknown';
+      if (HARDWARE_KEY.test(t)) return 'hardware_key';
+      if (PUSH.test(t) && !TEXT_MESSAGE.test(t) && !EMAIL.test(t)) return 'push';
       if (AUTHENTICATOR.test(t)) return null;
       return TEXT_MESSAGE.test(t) ? 'text_message' : EMAIL.test(t) ? 'email_code' : null;
+    },
+    appCodePrompt(text, fieldHint) {
+      const t = plain(text);
+      return AUTHENTICATOR.test(t) && ASKS_CODE.test(t) && !NOT_CODE.test(fieldHint) && !NOT_USER.test(fieldHint) && !USER.test(fieldHint);
     },
     /** What a page without a sign-in form waits for, or null. */
     waitsFor(text) {
