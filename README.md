@@ -80,6 +80,14 @@ If the site wants something only you can do, such as a code from a text message,
 
 If an entry in your password manager also makes the six-digit codes, Yggdrasil fills those in too, on the same page or the next one. The agent does not get the code.
 
+To check an entry before relying on it, open your own local terminal on the browser computer and run
+
+    ygg check-code example.org
+
+Use the site's actual hostname. Pick the entry if asked, or supply `--account NAME`. Your password manager may ask for permission. The check confirms the manager can supply a usable code without showing it, sending it to the site or signing in. History records the site, provider and result. The check cannot tell whether the site will accept that code. On Linux, use a local terminal window outside an editor, multiplexer or SSH connection. The check is deliberately unavailable to agents.
+
+On sign-in, Yggdrasil checks the challenge again before filling a code. If the site asks for a different method, finish it in the browser. An automatic fill needs time to complete. Where available, the Bitwarden and 1Password integrations use the period stored with the entry. Entries without that information use a 30-second period.
+
 To move a code from your phone:
 
     ygg add-code github.com --image photo.png
