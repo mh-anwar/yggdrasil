@@ -124,14 +124,17 @@ func (s *server) signIn(ctx context.Context, c *conn, req proto.SignIn) (res pro
 		}
 	}
 	began = began.Add(time.Since(startConnect))
+	p := &paused{agent: agent, page: page, decision: "rule", asked: map[string]bool{}}
 	if digest != "" {
 		defer func() {
 			if err == nil {
 				res.Profile, _ = s.profile(c, digest, page.Host())
+				if g, ok := p.entry.from.(*kdbx.Grant); ok && g != s.window.File.Agents() {
+					res.Profile = nil
+				}
 			}
 		}()
 	}
-	p := &paused{agent: agent, page: page, decision: "rule", asked: map[string]bool{}}
 	var asked time.Duration
 	// 2. An unfinished sign-in.
 	if g, ok := old.entry.from.(*kdbx.Grant); ok && g.State(ctx) != vault.Ready {

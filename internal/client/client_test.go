@@ -26,7 +26,13 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 2 && os.Args[1] == "daemon" {
 		// Beside its home, since it gets no variables of the test.
 		env := strings.Join(os.Environ(), "\n")
-		os.WriteFile(filepath.Join(os.Getenv("YGG_HOME")+".pids", strconv.Itoa(os.Getpid())), []byte(env), 0o600)
+		// Other contenders can still be starting when the winning daemon
+		// answers. Publish the environment only once its contents are complete.
+		name := filepath.Join(os.Getenv("YGG_HOME")+".pids", strconv.Itoa(os.Getpid()))
+		tmp := name + ".pending"
+		if os.WriteFile(tmp, []byte(env), 0o600) != nil || os.Rename(tmp, name) != nil {
+			os.Exit(2)
+		}
 		if err := daemon.Run(context.Background(), "0.1.0"); err != nil {
 			os.Exit(3)
 		}
@@ -107,9 +113,12 @@ func TestRealDaemon(t *testing.T) {
 	}
 	es, _ := os.ReadDir(pids)
 	for _, e := range es {
+		if strings.HasSuffix(e.Name(), ".pending") {
+			continue
+		}
 		other, _ := strconv.Atoi(e.Name())
 		if b, _ := os.ReadFile(filepath.Join(pids, e.Name())); len(b) == 0 || strings.Contains(string(b), "SOME_API_KEY") {
-			t.Errorf("the daemon got %q", b)
+			t.Error("missing or unsafe daemon environment")
 		}
 		for i := 0; other != pid && syscall.Kill(other, 0) == nil; i++ {
 			if i > 100 {

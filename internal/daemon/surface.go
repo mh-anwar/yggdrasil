@@ -77,7 +77,7 @@ func (s *server) profile(c *conn, digest, host string) (*proto.Profile, error) {
 	if set.DecideFor(c.hello.Agent, rules.SignIn, host, rules.Way{Through: "agentsurf", Connected: true}) == rules.Never {
 		return nil, proto.NewError(proto.DeniedByRule)
 	}
-	sum := sha256.Sum256([]byte(digest + "\n" + c.hello.Agent + "\n" + string(set.JSON())))
+	sum := sha256.Sum256([]byte(digest + "\n" + s.window.File.Agents().ID() + "\n" + c.hello.Agent + "\n" + string(set.JSON())))
 	dir := filepath.Join(paths.State(), "agentsurf-profiles")
 	if paths.MakePrivate(dir) != nil {
 		return nil, proto.NewError(proto.Internal)

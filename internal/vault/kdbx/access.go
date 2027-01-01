@@ -2,6 +2,7 @@ package kdbx
 
 import (
 	"context"
+	"crypto/rand"
 	"sync"
 	"time"
 
@@ -19,6 +20,7 @@ const (
 // Grant pins a request to one unlock. A paused sign-in cannot carry consent
 // across lock, expiry, or a switch to another file with the same entry IDs.
 type Grant struct {
+	id      string
 	p       *Provider
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -28,6 +30,13 @@ type Grant struct {
 	last    time.Time
 }
 
+// ID distinguishes successive grants even for the same file after a restart.
+func (g *Grant) ID() string {
+	if g == nil {
+		return ""
+	}
+	return g.id
+}
 func (g *Grant) Name() string             { return "kdbx" }
 func (g *Grant) Context() context.Context { return g.ctx }
 func (g *Grant) State(context.Context) vault.State {
@@ -116,7 +125,7 @@ func (p *Provider) enable(mode Access, now func() time.Time) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	g := &Grant{p: p, ctx: ctx, cancel: cancel}
+	g := &Grant{id: rand.Text(), p: p, ctx: ctx, cancel: cancel}
 	p.grant = g
 	if mode == TwelveHours {
 		g.now = now
