@@ -403,8 +403,8 @@ func TestCodeTiming(t *testing.T) {
 		if got := time.Since(start); got != 30*time.Second || values(f) != code2 || f.ExpiresAt != start.Add(time.Minute).UnixMilli() {
 			t.Errorf("after %v: %s until %d", got, values(f), f.ExpiresAt)
 		}
-		if h.v.called() != "find code" {
-			t.Error("fetched before the window: " + h.v.called())
+		if h.v.called() != "find find code" {
+			t.Error("expected an account check after the wait and a single code fetch: " + h.v.called())
 		}
 		b.send(op, done("signed_in", ""))
 		a.result("1", "signed_in", "")
@@ -444,7 +444,7 @@ func TestCodeTiming(t *testing.T) {
 		want[proto.End](b)
 		b.send(op, done("ended", ""))
 		a.failsWith("1", proto.VaultTimeout)
-		if h.v.called() != "find code code code" {
+		if h.v.called() != "find find code find code find code" {
 			t.Error(h.v.called())
 		}
 	})
@@ -505,6 +505,81 @@ func TestCodeExpirySurvivesResume(t *testing.T) {
 	})
 }
 
+// Editing a login in place preserves the vault's entry ID.
+func TestCodeAfterAccountChange(t *testing.T) {
+	refused := func(h *harness, a, b *peer, op, id string, step int) {
+		h.Helper()
+		b.send(op, form(step, "code"))
+		want[proto.End](b)
+		b.send(op, done("ended", ""))
+		if e := a.failsWith(id, proto.NoEntry); e.AfterSubmit != (step > 1) {
+			h.Error("wrong submission state")
+		}
+		if strings.Contains(h.v.called(), "code") {
+			h.Error("asked for a code for a different account")
+		}
+	}
+	t.Run("pending approval", func(t *testing.T) {
+		bubble(t, func(h *harness) {
+			h.setRules(`{"version":1,"default":"ask"}`)
+			a, b := h.agent("claude"), h.browser("firefox")
+			a.send("1", signIn(gh))
+			b.tabs("exact", at(42, gh))
+			_, question := want[proto.Approvals](b)
+			h.v.entries[0].Username = "different@example.test"
+			b.allowed(question)
+			op, _ := want[proto.Start](b)
+			refused(h, a, b, op, "1", 1)
+		})
+	})
+	for name, pause := range map[string]bool{"next form": false, "resumed sign-in": true} {
+		t.Run(name, func(t *testing.T) {
+			bubble(t, func(h *harness) {
+				a, b := h.agent("claude"), h.browser("firefox")
+				op := h.begin(a, b, "1")
+				b.send(op, form(1, "username", "password"))
+				want[proto.Fill](b)
+				if pause {
+					b.send(op, done("needs_user", "push"))
+					a.result("1", "needs_user", "push")
+				}
+				h.v.entries[0].Username = "different@example.test"
+				if pause {
+					refused(h, a, b, h.begin(a, b, "2"), "2", 1)
+				} else {
+					refused(h, a, b, op, "1", 2)
+				}
+			})
+		})
+	}
+}
+
+func TestAccountChangeWhileWaitingForNextCode(t *testing.T) {
+	bubble(t, func(h *harness) {
+		// The initial lookup on resume still sees the original account.
+		h.v.before = func(string) {
+			if time.Since(start) >= time.Second {
+				h.v.entries[0].Username = "different@example.test"
+			}
+		}
+		a, b := h.agent("claude"), h.browser("firefox")
+		op := h.begin(a, b, "1")
+		b.send(op, form(1, "code"))
+		want[proto.Fill](b)
+		b.send(op, done("needs_user", "push"))
+		a.result("1", "needs_user", "push")
+
+		op = h.begin(a, b, "2")
+		b.send(op, form(1, "code"))
+		want[proto.End](b)
+		b.send(op, done("ended", ""))
+		a.failsWith("2", proto.NoEntry)
+		if time.Since(start) != 30*time.Second || strings.Count(h.v.called(), "code") != 1 {
+			t.Error("fetched a second code after the account changed")
+		}
+	})
+}
+
 func TestCodeRejected(t *testing.T) {
 	bubble(t, func(h *harness) {
 		a, b := h.agent("claude"), h.browser("firefox")
@@ -537,7 +612,7 @@ func TestCodeRejected(t *testing.T) {
 		want[proto.End](b)
 		b.send(op, done("ended", ""))
 		a.result("1", "failed", "code_rejected")
-		if h.v.called() != "find password code" {
+		if h.v.called() != "find password find code" {
 			t.Error(h.v.called())
 		}
 	})
@@ -670,6 +745,29 @@ func TestResume(t *testing.T) {
 			op = h.begin(a, b, "3")
 			b.send(op, form(1, "password"))
 			want[proto.Fill](b)
+			b.send(op, done("signed_in", ""))
+			a.result("3", "signed_in", "")
+		},
+		"another profile with the same tab number": func(h *harness, a, b *peer) {
+			other := h.browser("firefox")
+			a.send("2", signIn(gh))
+			b.tabs("none")
+			other.tabs("exact", at(42, gh))
+			_, m := want[proto.Approvals](other)
+			want[proto.Approvals](b)
+			other.send(m.Items[0].ID, proto.Answer{Decision: "refuse"})
+			want[proto.Approvals](other)
+			want[proto.Approvals](b)
+			a.failsWith("2", proto.RefusedByUser)
+			// The first profile still owns its paused authenticator step.
+			a.send("3", signIn(gh))
+			b.tabs("exact", at(42, gh))
+			other.tabs("none")
+			op, _ := want[proto.Start](b)
+			b.send(op, form(1, "code"))
+			if _, f := want[proto.Fill](b); values(f) != code1 {
+				t.Error("expected only the authenticator code")
+			}
 			b.send(op, done("signed_in", ""))
 			a.result("3", "signed_in", "")
 		},

@@ -562,6 +562,22 @@ func (f *filling) permit(ctx context.Context, host string, password bool, page <
 	return set, true, nil
 }
 
+// A vault entry can be edited in place without changing its ID. The account
+// that was chosen must still be the one offered for this host.
+func (f *filling) checkEntry(ctx context.Context, here site.Site) error {
+	chosen := f.p.entry
+	es, err := findIn(ctx, chosen.from, here)
+	if err != nil {
+		return err
+	}
+	for _, e := range es {
+		if e.ID == chosen.ID && e.Username == chosen.Username && (e.Username != "" || e.Name == chosen.Name) {
+			return nil
+		}
+	}
+	return proto.NewError(proto.NoEntry)
+}
+
 // form is checks 6 and 7: may this page have the values, and which.
 func (f *filling) form(ctx context.Context, m proto.Form, page <-chan proto.Message) (*fill, *verdict) {
 	fail := func(code string) (*fill, *verdict) { return nil, &verdict{err: proto.NewError(code)} }
@@ -591,13 +607,13 @@ func (f *filling) form(ctx context.Context, m proto.Form, page <-chan proto.Mess
 	if set.DecideFor(f.agent, rules.SignIn, here.Host(), f.way) == rules.Never {
 		return fail(proto.DeniedByRule)
 	}
-	if !f.checked[here.Host()] {
-		es, err := findIn(ctx, f.p.entry.from, here)
-		if err != nil {
+	checkedBeforeForm := f.checked[here.Host()]
+	if !checkedBeforeForm {
+		if err := f.checkEntry(ctx, here); err != nil {
+			if errors.Is(err, proto.NewError(proto.NoEntry)) {
+				return elsewhere(proto.NoEntry)
+			}
 			return pass(err)
-		}
-		if !slices.ContainsFunc(es, func(e entry) bool { return e.ID == f.p.entry.ID }) {
-			return elsewhere(proto.NoEntry)
 		}
 		f.checked[here.Host()] = true
 	}
@@ -663,7 +679,7 @@ func (f *filling) form(ctx context.Context, m proto.Form, page <-chan proto.Mess
 			}
 		}
 		if code {
-			if err := f.code(ctx, here, out); err != nil {
+			if err := f.code(ctx, here, out, checkedBeforeForm || asked); err != nil {
 				out.wipe()
 				if errors.Is(err, proto.NewError(proto.NoField)) {
 					return nil, result("needs_code", "none_in_vault")
@@ -681,7 +697,7 @@ func codeExpiry(t time.Time, period time.Duration) time.Time {
 
 // code fetches a code that has at least codeMinLeft to live and that was not
 // sent before.
-func (f *filling) code(ctx context.Context, here site.Site, out *fill) error {
+func (f *filling) code(ctx context.Context, here site.Site, out *fill, recheck bool) error {
 	period := vault.DefaultCodePeriod
 	for range 3 {
 		now := time.Now()
@@ -690,12 +706,20 @@ func (f *filling) code(ctx context.Context, here site.Site, out *fill) error {
 			waitUntil = end
 		}
 		if waitUntil.After(now) {
+			recheck = true
 			t := time.NewTimer(waitUntil.Sub(now))
 			select {
 			case <-t.C:
 			case <-ctx.Done():
 				t.Stop()
 				return ctx.Err()
+			}
+		}
+		// The account may have changed since a previous form, during an
+		// approval, or while waiting for the next code.
+		if recheck {
+			if err := f.checkEntry(ctx, here); err != nil {
+				return err
 			}
 		}
 		// Measure from before the vault call. A slow response may contain
@@ -716,6 +740,7 @@ func (f *filling) code(ctx context.Context, here site.Site, out *fill) error {
 			return nil
 		}
 		v.Wipe()
+		recheck = true // a slow vault call can cross a window without a timer
 	}
 	return proto.NewError(proto.VaultTimeout)
 }

@@ -184,10 +184,13 @@ function twice(op, key) {
   return op.streak.n >= 2;
 }
 
+// Two different prompts can have the same verdict ("ask for the next form").
+const formKey = m => [m.route, m.needs, m.action, m.sendable, m.codeBy];
+
 function offered(op, m) {
   op.unseen = m.unseen.length > 0; // browsers stop animations in hidden tabs, so some forms never appear there
   const ready = m.ready === 'complete' || Date.now() - op.moved > 2500;
-  const settled = twice(op, JSON.stringify([m.needs, m.action, m.problem, m.codeBy, m.waitsFor, !!m.captcha, m.codeish]));
+  const settled = twice(op, JSON.stringify([formKey(m), m.problem, m.waitsFor, !!m.captcha, m.codeish]));
   if (!ready || !settled) return;
   if (m.problem) return finish(op, 'error', m.problem);
   if (m.needs.length) {
@@ -209,7 +212,7 @@ function watched(op, m) {
     given: op.given, changed, sameSite: looksSameSite(op.filledOrigin, op.docOrigin), age: Date.now() - op.submitAt,
   });
   op.weak = v?.weak ?? null;
-  const settled = twice(op, JSON.stringify(v));
+  const settled = twice(op, JSON.stringify(v?.form ? [v, formKey(m)] : v));
   if (v?.soon && settled && !op.loading && Date.now() - Math.max(op.moved, op.submitAt) > QUIET) return finish(op, v.weak.outcome, v.weak.reason);
   if (!v || v.weak || !settled) return;
   if (Date.now() - op.moved < SETTLE && (changed || !v.form)) return;

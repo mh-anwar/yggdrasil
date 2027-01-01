@@ -33,8 +33,8 @@ test('private tabs disclose their mode only for a private-only request', () => {
   assert.deepEqual(matchTabs(url, tabs, 1, true).tabs, [{ tab_id: 1, origin: 'https://a.test', access: true }]);
 });
 
-test('private tabs are checked again before injection and on every page connection', async t => {
-  const origin = 'https://a.test', tab = { id: 42, url: origin };
+async function background(t) {
+  const origin = 'https://a.test', tab = { id: 42, url: origin, incognito: true };
   const messages = [], injections = [];
   const event = { addListener() {} };
   let receive, connect;
@@ -55,9 +55,14 @@ test('private tabs are checked again before injection and on every page connecti
     receive?.({ type: 'end', id: 'op' });
     if (previous === undefined) delete globalThis.chrome; else globalThis.chrome = previous;
   });
-  await import('../src/background.js?private-tabs');
+  await import(`../src/background.js?${encodeURIComponent(t.name)}`);
   const send = async m => { receive(m); await new Promise(resolve => setImmediate(resolve)); };
   const start = { type: 'start', id: 'op', origin, tab_id: tab.id, private_only: true };
+  return { origin, tab, messages, injections, send, start, connect };
+}
+
+test('private tabs are checked again before injection and on every page connection', async t => {
+  const { origin, tab, messages, injections, send, start, connect } = await background(t);
   for (const value of [false, undefined]) {
     tab.incognito = value;
     await send(start);
@@ -76,6 +81,76 @@ test('private tabs are checked again before injection and on every page connecti
   });
   assert.equal(disconnected, true);
   assert.deepEqual(messages.at(-1), { type: 'done', id: 'op', outcome: 'error', reason: 'private_tab_only', cleared: true });
+});
+
+// A synthetic document port. The browser normally closes it on navigation.
+function documentPort({ connect, tab, origin }) {
+  let report, disconnect;
+  const fills = [];
+  connect({
+    name: 'page', sender: { id: 'fixture', tab, frameId: 0, origin, url: origin },
+    onMessage: { addListener(f) { report = f; } }, onDisconnect: { addListener(f) { disconnect = f; } },
+    postMessage(m) {
+      if (m.t === 'fill') fills.push(m);
+      if (m.t === 'end') report({ t: 'cleared', ok: true, touched: false });
+    },
+    disconnect() { disconnect(); },
+  });
+  const seen = (needs, more) => report({ t: 'seen', ready: 'complete', route: 0, gone: false, needs, action: origin, sendable: true, unseen: [], ...more });
+  return { seen, report, disconnect, fills };
+}
+
+test('authenticator: a new form, action or route needs two matching observations', async t => {
+  const bg = await background(t);
+  const { send, start, messages, origin } = bg;
+  await send(start);
+  const page = documentPort(bg);
+  page.seen(['username']);
+  page.seen(['username']);
+  assert.equal(messages.at(-1).step, 1);
+  await send({ type: 'fill', id: 'op', step: 1, origin, values: { username: 'fixture' } });
+  page.report({ t: 'pressed', filled: ['username'] });
+
+  page.seen(['password']);
+  page.seen(['code']);
+  assert.equal(messages.at(-1).step, 1, 'password and code are different steps');
+  const action = 'https://auth.a.test';
+  page.seen(['code'], { action });
+  assert.equal(messages.at(-1).step, 1, 'form action changed');
+  page.seen(['code'], { action, route: 1 });
+  assert.equal(messages.at(-1).step, 1, 'the page navigated');
+  page.seen(['code'], { action, route: 1 });
+  assert.deepEqual(messages.at(-1), { type: 'form', id: 'op', step: 2, origin, action_origin: action, needs: ['code'], rejected: false });
+  const reply = { type: 'fill', id: 'op', origin, step: 2, values: { code: '123456' }, expires_at: Date.now() + 20000 };
+  await send(reply);
+  page.report({ t: 'stale' });
+  assert.equal(messages.at(-1).step, 3);
+  assert.equal(messages.at(-1).stale, true);
+  await send(reply);
+  assert.equal(page.fills.length, 2, 'late reply to the expired step was ignored');
+  await send({ ...reply, step: 3, values: { code: '654321' } });
+  assert.deepEqual(page.fills.map(m => m.values), [{ username: 'fixture' }, { code: '123456' }, { code: '654321' }]);
+});
+
+test('authenticator: navigation during approval discards the old code and checks delivery again', async t => {
+  const bg = await background(t);
+  const { send, start, messages, origin } = bg;
+  await send(start);
+  const first = documentPort(bg);
+  first.seen(['code']);
+  first.seen(['code'], { route: 1 });
+  assert.equal(messages.some(m => m.type === 'form'), false, 'the first route did not confirm the second');
+  first.seen(['code'], { route: 1 });
+  assert.equal(messages.at(-1).step, 1);
+  first.disconnect();
+  await send({ type: 'fill', id: 'op', origin, step: 1, values: { code: '123456' }, expires_at: Date.now() + 20000 });
+  const next = documentPort(bg);
+  first.report({ t: 'refused', outcome: 'failed', reason: 'page_closed' });
+  next.seen(['code'], { codeBy: 'email_code' });
+  next.seen(['code'], { codeBy: 'email_code' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(messages.at(-1), { type: 'done', id: 'op', outcome: 'needs_user', reason: 'email_code', cleared: true });
+  assert.deepEqual([...first.fills, ...next.fills], []);
 });
 
 test('safe origins', () => {
