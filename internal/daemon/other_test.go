@@ -1262,6 +1262,27 @@ func TestSurface(t *testing.T) {
 		h.setRules(`{"version":1,"default":"ask","allow_browser_sign_ins":true}`)
 		surf.send("removed-host", redirected)
 		surf.failsWith("removed-host", proto.DeniedByRule)
+		// Browser-wide sign-in permission cannot approve an action. Only
+		// an owner client that can display the details gets the question.
+		action := proto.SurfaceAction{SurfaceAccess: check, Detail: "Delete invoice 123?"}
+		surf.send("delete", action)
+		if _, a := want[proto.Approvals](b); len(a.Items) != 0 {
+			t.Fatal("action sent to browser")
+		}
+		u.send("actions", proto.Questions{Actions: true})
+		_, result = want[proto.Result](u)
+		if result.Into(&open) != nil || len(open.Items) != 1 || open.Items[0].Detail != action.Detail {
+			t.Fatal(open)
+		}
+		id = open.Items[0].ID
+		surf.send(id, proto.Answer{Decision: "allow_once"})
+		surf.failsWith(id, proto.NotAllowed)
+		u.send(id, proto.Answer{Decision: "allow_always"})
+		u.failsWith(id, proto.QuestionClosed)
+		u.send(id, proto.Answer{Decision: "allow_once"})
+		want[proto.Result](u)
+		want[proto.Approvals](b)
+		want[proto.Result](surf)
 		stranger := connect("other", "agentsurf")
 		stranger.send("read", check)
 		stranger.failsWith("read", proto.DeniedByRule)

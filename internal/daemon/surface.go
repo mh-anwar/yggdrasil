@@ -126,3 +126,26 @@ func (s *server) surfaceAccess(c *conn, m proto.SurfaceAccess) (*proto.Profile, 
 	}
 	return nil, proto.NewError(proto.DeniedByRule)
 }
+
+// Sign-in defaults and automatic approval never decide an action.
+func (s *server) surfaceAction(ctx context.Context, c *conn, m proto.SurfaceAction) (any, error) {
+	ctx, finish, err := s.admit(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
+	if _, err := s.surfaceAccess(c, m.SurfaceAccess); err != nil {
+		return nil, err
+	}
+	page, _ := site.Page(m.URL)
+	q := &question{Approval: proto.Approval{Use: "action", Through: "agentsurf", Agent: c.hello.Agent, Site: page.Host(), Detail: m.Detail}, answered: make(chan answer, 1)}
+	if _, err := s.ask(ctx, c, nil, q); err != nil {
+		return nil, err
+	}
+	if _, err := s.surfaceAccess(c, m.SurfaceAccess); err != nil {
+		return nil, err
+	}
+	return struct {
+		Approved bool `json:"approved"`
+	}{true}, nil
+}

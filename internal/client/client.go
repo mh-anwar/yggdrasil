@@ -280,7 +280,7 @@ func (c *Client) Status(ctx context.Context) (out proto.Status, err error) {
 // Questions returns the open questions.
 func (c *Client) Questions(ctx context.Context) ([]proto.Approval, error) {
 	var out proto.Approvals
-	err := c.call(ctx, proto.Questions{Connections: true}, &out)
+	err := c.call(ctx, proto.Questions{Connections: true, Actions: true}, &out)
 	return out.Items, err
 }
 
