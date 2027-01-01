@@ -38,6 +38,66 @@ the site. For accounts where this matters, leave the code on your phone and
 enter it yourself.
 `
 
+const checkCodeHelp = `
+Run this yourself in a terminal. The password manager may ask you to unlock
+or approve access. The check never displays the code or sends it to a site.
+Only signing in can confirm the site accepts it.`
+
+func checkCodeCmd(ctx context.Context, _ *command, args []string) error {
+	var account string
+	others, err := flags(args, func(f *flag.FlagSet) {
+		f.StringVar(&account, "account", "", "")
+	})
+	if err != nil {
+		return err
+	}
+	if len(others) != 1 {
+		return usageError{"Say which site to check, such as example.com."}
+	}
+	page, err := site.Named(others[0])
+	if err != nil || !page.Known() {
+		return usageError{"Enter a site such as example.com. Never put a setup key in a command."}
+	}
+	if !atTerminal() {
+		return errors.New("Check your authenticator in a terminal where you type yourself.")
+	}
+	c, err := dialUser(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	err = withCodeAccount(ctx, account, func(id string) error {
+		return c.CheckCode(ctx, proto.CheckCode{URL: page.Origin(), Account: id})
+	})
+	switch {
+	case errors.Is(err, proto.NewError(proto.NoField)):
+		return errors.New("This entry has no authenticator code. Use ygg add-code SITE or enter the code from your phone when signing in.")
+	case errors.Is(err, proto.NewError(proto.VaultError)):
+		return errors.New("Your password manager could not supply a usable code. Check the authenticator settings in the selected entry.")
+	case err != nil:
+		return err
+	}
+	fmt.Println("Your password manager supplied a code. Nothing was sent to the site. Sign in to confirm it works.")
+	return nil
+}
+
+func withCodeAccount(ctx context.Context, account string, run func(string) error) error {
+	err := run(account)
+	var e *proto.Error
+	if !errors.As(err, &e) || e.Code != proto.AmbiguousAccount || len(e.Accounts) == 0 {
+		return err
+	}
+	var lines []string
+	for _, a := range e.Accounts {
+		lines = append(lines, accountLine(a))
+	}
+	n, err := choose(ctx, "Several accounts fit this site:", lines)
+	if err != nil {
+		return err
+	}
+	return run(e.Accounts[n].ID)
+}
+
 func addCodeCmd(ctx context.Context, _ *command, args []string) error {
 	var account, picture string
 	others, err := flags(args, func(f *flag.FlagSet) {
@@ -51,7 +111,7 @@ func addCodeCmd(ctx context.Context, _ *command, args []string) error {
 		return usageError{"Say which site the code is for, such as github.com."}
 	}
 	address := others[0]
-	if page, err := site.Named(address); err == nil && !page.Known() || err == site.ErrInvalid {
+	if page, err := site.Named(address); err != nil || !page.Known() {
 		return usageError{"That is not a site, such as github.com. If it was the setup key: ygg asks for it later."}
 	}
 	if !atTerminal() {
@@ -110,19 +170,10 @@ func addCodeCmd(ctx context.Context, _ *command, args []string) error {
 		return err
 	}
 	defer c.Close()
-	err = storeCode(ctx, c, address, account, code)
+	err = withCodeAccount(ctx, account, func(id string) error {
+		return storeCode(ctx, c, address, id, code)
+	})
 	var e *proto.Error
-	if errors.As(err, &e) && e.Code == proto.AmbiguousAccount && len(e.Accounts) > 0 {
-		var lines []string
-		for _, a := range e.Accounts {
-			lines = append(lines, accountLine(a))
-		}
-		n, err2 := choose(ctx, "Several accounts fit this site:", lines)
-		if err2 != nil {
-			return err2
-		}
-		err = storeCode(ctx, c, address, e.Accounts[n].ID, code)
-	}
 	switch {
 	case err == nil:
 		fmt.Println("The code is stored in your password manager.")
@@ -135,7 +186,7 @@ func addCodeCmd(ctx context.Context, _ *command, args []string) error {
 	default:
 		return err
 	}
-	fmt.Println("\nKeep the code on your phone until a sign-in with the new one has worked.")
+	fmt.Println("\nCheck the entry with ygg check-code SITE. Keep the code on your phone until a sign-in with the new one has worked.")
 	if picture != "" {
 		fmt.Printf("Then delete the picture, since anyone who has it can make your codes: %s\n", clean(picture))
 	}

@@ -30,6 +30,7 @@ type paused struct {
 	check        string          // what the automatic check said
 	asked        map[string]bool // hosts for which the user has allowed it
 	sentPassword bool
+	codeUntil    time.Time // last code sent to this tab, never the value
 	until        time.Time
 }
 
@@ -42,6 +43,10 @@ var (
 func (s *server) signIn(ctx context.Context, c *conn, req proto.SignIn) (res proto.SignInResult, err error) {
 	began, agent, way := time.Now(), c.hello.Agent, rules.Way{}
 	if c.hello.Role == proto.RoleSurface {
+		// A surface owns the pages it presents. It cannot attest to a browser window.
+		if s.privateOnly {
+			return res, proto.NewError(proto.PrivateTabOnly)
+		}
 		way.Through = c.hello.Browser
 	}
 	// 1. The tab. What it shows decides, not what the agent says.
@@ -72,6 +77,11 @@ func (s *server) signIn(ctx context.Context, c *conn, req proto.SignIn) (res pro
 
 	if !tab.Access {
 		return res, proto.NewError(proto.NoSiteAccess)
+	}
+	// Older extensions omit Private. Check before a paused sign-in can resume
+	// or the vault can learn which site is being visited.
+	if s.privateOnly && !tab.Private {
+		return res, proto.NewError(proto.PrivateTabOnly)
 	}
 	key := tabKey{b, tab.TabID}
 	s.mu.Lock()
@@ -210,7 +220,7 @@ func (s *server) findTab(ctx context.Context, c *conn, req proto.SignIn) (*conn,
 	if len(browsers) == 0 {
 		return fail(proto.NoBrowser)
 	}
-	msg := proto.FindTabs{URL: req.URL, TabID: req.TabID}
+	msg := proto.FindTabs{URL: req.URL, TabID: req.TabID, PrivateOnly: s.privateOnly}
 	if req.Choice != "" {
 		token, tab, _ := strings.Cut(req.Choice, "-")
 		n, err := strconv.Atoi(tab)
@@ -338,7 +348,6 @@ type filling struct {
 	sentCode     bool   // in the last fill
 	codeAlone    bool   // and nothing but the user name with it
 	rejections   int
-	window       int64 // of the last code
 }
 
 func (f *filling) run(ctx context.Context) *verdict {
@@ -365,7 +374,7 @@ func (f *filling) run(ctx context.Context) *verdict {
 	f.since, f.clock = time.Now(), time.AfterFunc(f.left, func() { leave(errTimeIsUp) })
 	defer f.clock.Stop()
 
-	f.b.send(id, proto.Start{TabID: f.tab, Origin: f.page.Origin()})
+	f.b.send(id, proto.Start{TabID: f.tab, Origin: f.page.Origin(), PrivateOnly: f.s.privateOnly})
 	var m proto.Message
 	for {
 		if m == nil {
@@ -414,7 +423,7 @@ func (f *filling) run(ctx context.Context) *verdict {
 			f.codeAlone = f.sentCode && fill.Values.Password == vault.Secret{}
 			f.h.CodeUsed = f.h.CodeUsed || f.sentCode
 			if f.sentCode {
-				f.window = fill.window
+				f.p.codeUntil = time.UnixMilli(fill.ExpiresAt)
 			}
 			fill.wipe()
 			m = nil
@@ -467,7 +476,7 @@ func (f *filling) end(ctx context.Context, id string, replies <-chan proto.Messa
 // pageErrors are the codes the extension may give.
 var pageErrors = []string{
 	proto.NoForm, proto.AmbiguousForm, proto.CrossSiteForm, proto.NoSubmit, proto.NoSiteAccess, proto.NoTab, proto.NotHTTPS,
-	proto.TabNotLoaded, proto.TabHidden,
+	proto.TabNotLoaded, proto.TabHidden, proto.PrivateTabOnly,
 }
 
 func (f *filling) done(d proto.Done) *verdict {
@@ -487,7 +496,6 @@ func (f *filling) done(d proto.Done) *verdict {
 
 type fill struct {
 	proto.Fill
-	window int64
 }
 
 func (f *fill) wipe() {
@@ -554,6 +562,22 @@ func (f *filling) permit(ctx context.Context, host string, password bool, page <
 	return set, true, nil
 }
 
+// A vault entry can be edited in place without changing its ID. The account
+// that was chosen must still be the one offered for this host.
+func (f *filling) checkEntry(ctx context.Context, here site.Site) error {
+	chosen := f.p.entry
+	es, err := findIn(ctx, chosen.from, here)
+	if err != nil {
+		return err
+	}
+	for _, e := range es {
+		if e.ID == chosen.ID && e.Username == chosen.Username && (e.Username != "" || e.Name == chosen.Name) {
+			return nil
+		}
+	}
+	return proto.NewError(proto.NoEntry)
+}
+
 // form is checks 6 and 7: may this page have the values, and which.
 func (f *filling) form(ctx context.Context, m proto.Form, page <-chan proto.Message) (*fill, *verdict) {
 	fail := func(code string) (*fill, *verdict) { return nil, &verdict{err: proto.NewError(code)} }
@@ -583,13 +607,13 @@ func (f *filling) form(ctx context.Context, m proto.Form, page <-chan proto.Mess
 	if set.DecideFor(f.agent, rules.SignIn, here.Host(), f.way) == rules.Never {
 		return fail(proto.DeniedByRule)
 	}
-	if !f.checked[here.Host()] {
-		es, err := findIn(ctx, f.p.entry.from, here)
-		if err != nil {
+	checkedBeforeForm := f.checked[here.Host()]
+	if !checkedBeforeForm {
+		if err := f.checkEntry(ctx, here); err != nil {
+			if errors.Is(err, proto.NewError(proto.NoEntry)) {
+				return elsewhere(proto.NoEntry)
+			}
 			return pass(err)
-		}
-		if !slices.ContainsFunc(es, func(e entry) bool { return e.ID == f.p.entry.ID }) {
-			return elsewhere(proto.NoEntry)
 		}
 		f.checked[here.Host()] = true
 	}
@@ -655,7 +679,7 @@ func (f *filling) form(ctx context.Context, m proto.Form, page <-chan proto.Mess
 			}
 		}
 		if code {
-			if err := f.code(ctx, here, out); err != nil {
+			if err := f.code(ctx, here, out, checkedBeforeForm || asked); err != nil {
 				out.wipe()
 				if errors.Is(err, proto.NewError(proto.NoField)) {
 					return nil, result("needs_code", "none_in_vault")
@@ -666,35 +690,57 @@ func (f *filling) form(ctx context.Context, m proto.Form, page <-chan proto.Mess
 	}
 }
 
-const windowSeconds = 30
+func codeExpiry(t time.Time, period time.Duration) time.Time {
+	seconds := int64(period / time.Second)
+	return time.Unix((t.Unix()/seconds+1)*seconds, 0)
+}
 
 // code fetches a code that has at least codeMinLeft to live and that was not
 // sent before.
-func (f *filling) code(ctx context.Context, here site.Site, out *fill) error {
+func (f *filling) code(ctx context.Context, here site.Site, out *fill, recheck bool) error {
+	period := vault.DefaultCodePeriod
 	for range 3 {
 		now := time.Now()
-		window := now.Unix() / windowSeconds
-		end := time.Unix((window+1)*windowSeconds, 0)
-		if end.Sub(now) < codeMinLeft || window == f.window {
-			t := time.NewTimer(end.Sub(now))
+		waitUntil := f.p.codeUntil
+		if end := codeExpiry(now, period); end.Sub(now) < codeMinLeft && end.After(waitUntil) {
+			waitUntil = end
+		}
+		if waitUntil.After(now) {
+			recheck = true
+			t := time.NewTimer(waitUntil.Sub(now))
 			select {
 			case <-t.C:
 			case <-ctx.Done():
 				t.Stop()
 				return ctx.Err()
 			}
-			window++
-			end = end.Add(windowSeconds * time.Second)
 		}
+		// The account may have changed since a previous form, during an
+		// approval, or while waiting for the next code.
+		if recheck {
+			if err := f.checkEntry(ctx, here); err != nil {
+				return err
+			}
+		}
+		// Measure from before the vault call. A slow response may contain
+		// the previous code even if it arrived just after a rollover.
+		started := time.Now()
 		v, err := f.p.entry.get(ctx, here, vault.Code)
 		if err != nil {
 			return err
 		}
-		if time.Until(end) >= codeMinLeft {
-			out.Values.Code, out.ExpiresAt, out.window = v, end.UnixMilli(), window
+		period = v.CodePeriod()
+		if period <= codeMinLeft {
+			v.Wipe()
+			return proto.NewError(proto.VaultError)
+		}
+		end := codeExpiry(started, period)
+		if end.After(f.p.codeUntil) && time.Until(end) >= codeMinLeft {
+			out.Values.Code, out.ExpiresAt = v, end.UnixMilli()
 			return nil
 		}
 		v.Wipe()
+		recheck = true // a slow vault call can cross a window without a timer
 	}
 	return proto.NewError(proto.VaultTimeout)
 }

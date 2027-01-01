@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mh-anwar/yggdrasil/internal/site"
 	"github.com/mh-anwar/yggdrasil/internal/vault"
@@ -67,6 +68,20 @@ func check(t *testing.T, bw *fakeprogram.Program) {
 			t.Errorf("a session of the caller went to %s", c.Args)
 		}
 	}
+}
+
+func TestBitwardenAuthenticatorPeriod(t *testing.T) {
+	bw, p, _ := start(t, `{"id":"`+id+`","type":1,"login":{"uris":[{"uri":"https://example.com"}],"totp":"otpauth://totp/test?secret=test&period=15"}}`)
+	if err := p.Unlock(t.Context(), vault.NewSecret([]byte(master))); err != nil {
+		t.Fatal(err)
+	}
+	page, _ := site.Page("https://example.com")
+	code, err := p.Get(t.Context(), page, id, vault.Code)
+	defer code.Wipe()
+	if err != nil || code.CodePeriod() != 15*time.Second {
+		t.Fatal("missing time step", err)
+	}
+	check(t, bw)
 }
 
 func TestBitwardenNotTriedForReal(t *testing.T) {

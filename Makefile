@@ -31,7 +31,7 @@ targets:
 
 extension:
 	node extension/build.mjs
-	$(NICE) node --test extension/test/
+	$(NICE) node --test extension/test/index.js
 
 e2e:
 	node extension/build.mjs

@@ -126,6 +126,69 @@ test('password and code on the same page', async b => {
 // --- codes
 
 const boxes = n => '<input name=d maxlength=1 size=1 inputmode=numeric>'.repeat(n);
+for (const [name, fields] of [
+  ['numeric field with only the nearby instruction', '<input inputmode=numeric name=pin>'],
+  ['masked numeric field with only the nearby instruction', '<input type=password inputmode=numeric name=pin>'],
+  ['full-length autocomplete on first box', '<input name=d autocomplete=one-time-code maxlength=6>' + boxes(5)],
+  ['labelled split inputs without a length', Array.from({ length: 6 }, (_, i) => `<input name=d aria-label="Verification code digit ${i + 1} of 6" inputmode=numeric>`).join('')],
+]) {
+  test(`authenticator: next page, ${name}`, async b => {
+    const r = await run(b, { '/': form(), 'POST /in': codeForm(undefined, fields), 'POST /code': WELCOME }, { codes: [CODE] });
+    ended(r, 'signed_in');
+    assert.deepEqual(needs(r), ['username+password', 'code']);
+    assert.equal(r.posts.length, 2);
+    assert.ok(r.posts[1].all.map(x => x[1]).join('') === CODE);
+    await clean(b, r.tab, 2);
+  });
+}
+
+for (const [name, page, reason] of [
+  ['push prompt with code box', codeForm('Approve this sign-in in your authenticator app'), 'push'],
+  ['recovery code', codeForm('Enter your recovery code'), 'unknown'],
+  ['email in field description', codeForm('Verification', '<input aria-describedby=delivery name=code>') + '<input type=search><span id=delivery>We sent a code by email</span>', 'email_code'],
+  ['SMS in the placeholder', codeForm('Verification', '<input name=code placeholder="SMS code">'), 'text_message'],
+  ['unclear full-width field', codeForm(undefined, '<input name=pin>'), 'unknown'],
+  ['unsupported split fields', codeForm('Enter your authenticator code', '<input maxlength=2><input maxlength=2><input maxlength=2>'), 'unknown'],
+]) {
+  test(`authenticator: human fallback for ${name}`, async b => {
+    const r = await run(b, { '/': form(), 'POST /in': page, 'POST /code': WELCOME }, { codes: [CODE] });
+    ended(r, 'needs_user', reason);
+    assert.deepEqual(needs(r), ['username+password']);
+    assert.equal(r.posts.length, 1);
+    await clean(b, r.tab);
+  });
+}
+
+test('authenticator: delivery changed during approval', async b => {
+  const mount = b.mount({ '/': codeForm() + '<script>window.touched = false; document.oninput = () => touched = true</script>', 'POST /code': WELCOME });
+  const tab = await b.open(`${b.http}/${mount}/`);
+  const r = await b.signIn(tab, { codes: [CODE], onForm: async () => {
+    await b.eval(tab, `document.querySelector('p').textContent = 'We sent the code by SMS'`);
+  } });
+  ended(r, 'needs_user', 'text_message');
+  assert.equal(b.posts(mount).length, 0);
+  assert.equal(await b.eval(tab, 'touched'), false);
+  await clean(b, tab);
+});
+
+test('authenticator: delivery changed by focus before typing', async b => {
+  const r = await run(b, { '/': codeForm() + `<script>
+    window.touched = false; document.oninput = () => touched = true;
+    document.querySelector('input').onfocus = () => document.querySelector('p').textContent = 'We sent a code by email';
+  </script>`, 'POST /code': WELCOME }, { codes: [CODE] });
+  ended(r, 'needs_user', 'email_code');
+  assert.equal(r.posts.length, 0);
+  assert.equal(await b.eval(r.tab, 'touched'), false);
+  await clean(b, r.tab);
+});
+
+test('authenticator: retrying an unsupported code step still needs a person', async b => {
+  const r = await run(b, { '/': codeForm('Enter your authenticator code', '<input maxlength=2><input maxlength=2><input maxlength=2>') });
+  ended(r, 'needs_user', 'unknown');
+  assert.equal(r.forms.length, 0);
+  assert.equal(r.posts.length, 0);
+});
+
 for (const [n, code] of [[6, CODE], [8, '48210377']]) {
   test(`${n} boxes`, async b => {
     const r = await run(b, { '/': codeForm(undefined, boxes(n)), 'POST /code': WELCOME }, { codes: [code] });

@@ -6,20 +6,24 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 )
 
 // Secret never prints itself. Copies share the same bytes, so Wipe on one
 // empties all of them. The zero Secret is empty.
 type Secret struct{ p *secret }
 
-type secret struct{ b []byte }
+type secret struct {
+	b      []byte
+	period time.Duration
+}
 
 // NewSecret takes ownership of b.
 func NewSecret(b []byte) Secret {
 	if len(b) == 0 {
 		return Secret{}
 	}
-	return Secret{&secret{b}}
+	return Secret{&secret{b: b}}
 }
 
 // Reveal returns the bytes themselves, not a copy; nil if empty or wiped.

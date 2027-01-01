@@ -317,6 +317,8 @@ func historyLine(b []byte) string {
 		who, what, out = "you", "automatic check", "turned "+u.Outcome
 	case "add_code":
 		who, what = "you", "authenticator code for "+u.Site
+	case "check_code":
+		who, what = "you", "check authenticator for "+u.Site
 	default:
 		if who == "" {
 			who = "you"

@@ -192,6 +192,9 @@ func stopCmd(ctx context.Context, _ *command, args []string) error {
 }
 
 func statusCmd(ctx context.Context, _ *command, args []string) error {
+	if len(args) == 1 && args[0] == "--json" {
+		return writeReadiness(ctx, os.Stdout)
+	}
 	if err := noArgs(args); err != nil {
 		return err
 	}
@@ -220,6 +223,7 @@ func statusCmd(ctx context.Context, _ *command, args []string) error {
 		row("Rules", "%d, and otherwise: %s. To see them, run: ygg rules", len(v.Rules), v.Default)
 	}
 
+	row("Codes", "Check an entry with ygg check-code SITE or set it up with ygg add-code SITE.")
 	c, err := dialUser(ctx, false)
 	if errors.Is(err, proto.NewError(proto.DaemonUnavailable)) {
 		row("Running", "no. That is fine: it starts when a browser with the extension or an agent needs it.")
@@ -237,6 +241,9 @@ func statusCmd(ctx context.Context, _ *command, args []string) error {
 		row("Running", "yes, but as version %s. Run: ygg stop", st.Version)
 	} else {
 		row("Running", "yes (process %d)", st.PID)
+	}
+	if st.PrivateOnly {
+		row("Sign-in tabs", "private only. Allow the extension in private windows and open the site there.")
 	}
 	if len(st.Browsers) == 0 {
 		row("Browsers", "none connected. Open a browser that has the Yggdrasil extension; it connects within a minute.")

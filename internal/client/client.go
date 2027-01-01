@@ -302,6 +302,8 @@ func (c *Client) Unlock(ctx context.Context, provider string, secret vault.Secre
 
 func (c *Client) AddCode(ctx context.Context, r proto.AddCode) error { return c.call(ctx, r, nil) }
 
+func (c *Client) CheckCode(ctx context.Context, r proto.CheckCode) error { return c.call(ctx, r, nil) }
+
 // Auto turns the automatic check on, with the claude program at this path, or
 // off if it is empty.
 func (c *Client) Auto(ctx context.Context, command string) error {

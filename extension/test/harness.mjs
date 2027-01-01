@@ -171,7 +171,7 @@ export class Browser {
     const T = this.dir, root = `${os.homedir()}/.cache/ms-playwright`;
     const exe = process.env.YGG_CHROMIUM || fs.readdirSync(root).filter(d => /^chromium-\d+$/.test(d)).sort().map(d => `${root}/${d}/chrome-linux64/chrome`).filter(f => fs.existsSync(f)).pop();
     const ours = path.join(this.dist, 'chromium');
-    this.spawn(exe, ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--ignore-certificate-errors', '--disable-gpu', '--password-store=basic', '--enable-logging=stderr',
+    this.spawn(exe, ['--headless=new', '--no-first-run', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--ignore-certificate-errors', '--disable-gpu', '--password-store=basic', '--enable-logging=stderr',
       '--host-resolver-rules=MAP *.test 127.0.0.1, MAP localhost 127.0.0.1, EXCLUDE 127.0.0.1', `--user-data-dir=${T}/profile`, '--remote-debugging-port=0', `--disable-extensions-except=${ours},${T}/helper`, `--load-extension=${ours},${T}/helper`, 'about:blank']);
     const [port, id] = await until('devtools', () => { const l = fs.readFileSync(`${T}/profile/DevToolsActivePort`, 'utf8').split('\n'); return l[1] && l; }, 60000);
     const ws = this.control = new WebSocket(`ws://127.0.0.1:${port}${id}`);

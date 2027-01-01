@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -30,7 +31,7 @@ func TestRealPrograms(t *testing.T) {
 		"line by line":     {`sh -c|printf '%s\n' "$S" | cat -n`, `(\s*\d+\s*M?)+\s*`},
 		"crlf":             {`sh -c|printf '%s\n' "$S" | sed 's/$/\r/'`, `\s*M\s*`},
 		"export -p":        {`bash -c|export -p | grep -A9 '^declare -x S='`, `(?s)declare -x S=[$'"]*(\\n|\\t|\s)*M.*`},
-		"sh export -p":     {`sh -c|export -p | grep -A9 '^export S='`, `(?s)export S='\s*M.*`},
+		"sh export -p":     {`sh -c|export -p | grep -A9 '^export S='`, `(?s)export S=[$'"]*(\\n|\\t|\s)*M.*`},
 		"printf %q":        {`bash -c|printf '%q\n' "$S"`, `[$']*(\\n|\\t|\\ | )*M(\\n|\\t|\\ | )*'?\n`},
 		"@Q":               {`bash -c|echo "${S@Q}"`, `[$']*(\\n|\\t|\s)*M(\\n|\\t|\s)*'?\n`},
 		"bash -x":          {`bash -c|set -x; : "$S"`, `\+ : [$']*(\\n|\\t|\s)*M(\\n|\\t|\s)*'?\n`},
@@ -54,6 +55,11 @@ func TestRealPrograms(t *testing.T) {
 		"jq":               {`jq -nc|[env.S, (env.S|@sh), (env.S|@uri), (env.S|@base64)]`, `(?s)\["[\\nt ]*M[\\nt ]*","'[\\nt ]*M[\\nt ]*'","(%0A|%09|%20)*M(%0A|%09|%20)*","[\w+/]{0,6}M[\w+/=]{0,8}"\]\n`},
 	} {
 		t.Run(name, func(t *testing.T) {
+			if name == "xxd" {
+				if _, err := exec.LookPath("xxd"); err != nil {
+					t.Skip(err)
+				}
+			}
 			for kind, s := range programSecrets {
 				argv := strings.Split(strings.ReplaceAll(c.argv, "|", "\x00"), "\x00")
 				// Only the first bars separate arguments.
@@ -72,7 +78,8 @@ func TestRealPrograms(t *testing.T) {
 					t.Skip(err)
 				}
 				cmd := exec.Command(path, argv[1:]...)
-				cmd.Env = append(cmd.Environ(), "S="+s, "LC_ALL=C.UTF-8")
+				// A failing export fixture must never print the runner's other environment variables.
+				cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "S=" + s, "LC_ALL=C.UTF-8"}
 				raw, err := cmd.CombinedOutput()
 				if err != nil {
 					t.Errorf("%s: %v: %s", kind, err, raw)

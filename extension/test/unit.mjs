@@ -25,6 +25,134 @@ test('address groups', () => {
   assert.equal(matchTabs('https://user:pw@a.test/x?q=2', [{ id: 1, url: 'https://a.test/x?q=2' }]).match, 'no_query');
 });
 
+test('private tabs disclose their mode only for a private-only request', () => {
+  const url = 'https://a.test/sign-in';
+  const tabs = [true, false, undefined, 'true'].map((incognito, id) => ({ url, incognito, id }));
+  assert.ok(matchTabs(url, tabs).tabs.every(t => !('private' in t)));
+  assert.deepEqual(matchTabs(url, tabs, undefined, true).tabs.map(t => t.private), [true, undefined, undefined, undefined]);
+  assert.deepEqual(matchTabs(url, tabs, 1, true).tabs, [{ tab_id: 1, origin: 'https://a.test', access: true }]);
+});
+
+async function background(t) {
+  const origin = 'https://a.test', tab = { id: 42, url: origin, incognito: true };
+  const messages = [], injections = [];
+  const event = { addListener() {} };
+  let receive, connect;
+  const host = { onMessage: { addListener(f) { receive = f; } }, onDisconnect: event, postMessage(m) { messages.push(m); } };
+  const api = {
+    runtime: {
+      id: 'fixture', getURL: () => 'chrome-extension://fixture/', getManifest: () => ({ version: '1' }), connectNative: () => host,
+      onConnect: { addListener(f) { connect = f; } }, onUpdateAvailable: event, onInstalled: event, onStartup: event,
+    },
+    tabs: { get: async () => tab, query: async () => [tab], onRemoved: event, onUpdated: event },
+    permissions: { contains: async () => true },
+    scripting: { async executeScript(m) { injections.push(m.target.tabId); } },
+    notifications: { onClicked: event }, alarms: { onAlarm: event, create() {} }, action: { async setIcon() {} },
+  };
+  const previous = globalThis.chrome;
+  globalThis.chrome = api;
+  t.after(() => {
+    receive?.({ type: 'end', id: 'op' });
+    if (previous === undefined) delete globalThis.chrome; else globalThis.chrome = previous;
+  });
+  await import(`../src/background.js?${encodeURIComponent(t.name)}`);
+  const send = async m => { receive(m); await new Promise(resolve => setImmediate(resolve)); };
+  const start = { type: 'start', id: 'op', origin, tab_id: tab.id, private_only: true };
+  return { origin, tab, messages, injections, send, start, connect };
+}
+
+test('private tabs are checked again before injection and on every page connection', async t => {
+  const { origin, tab, messages, injections, send, start, connect } = await background(t);
+  for (const value of [false, undefined]) {
+    tab.incognito = value;
+    await send(start);
+    assert.equal(messages.at(-1).reason, 'private_tab_only');
+    assert.deepEqual(injections, []);
+  }
+  tab.incognito = true;
+  await send({ type: 'find_tabs', id: 'find', url: origin, private_only: true });
+  assert.equal(messages.at(-1).tabs[0].private, true);
+  await send(start);
+  assert.deepEqual(injections, [42]);
+  let disconnected = false;
+  await connect({
+    name: 'page', sender: { id: 'fixture', tab: { ...tab, incognito: false }, frameId: 0, origin, url: origin },
+    disconnect() { disconnected = true; },
+  });
+  assert.equal(disconnected, true);
+  assert.deepEqual(messages.at(-1), { type: 'done', id: 'op', outcome: 'error', reason: 'private_tab_only', cleared: true });
+});
+
+// A synthetic document port. The browser normally closes it on navigation.
+function documentPort({ connect, tab, origin }) {
+  let report, disconnect;
+  const fills = [];
+  connect({
+    name: 'page', sender: { id: 'fixture', tab, frameId: 0, origin, url: origin },
+    onMessage: { addListener(f) { report = f; } }, onDisconnect: { addListener(f) { disconnect = f; } },
+    postMessage(m) {
+      if (m.t === 'fill') fills.push(m);
+      if (m.t === 'end') report({ t: 'cleared', ok: true, touched: false });
+    },
+    disconnect() { disconnect(); },
+  });
+  const seen = (needs, more) => report({ t: 'seen', ready: 'complete', route: 0, gone: false, needs, action: origin, sendable: true, unseen: [], ...more });
+  return { seen, report, disconnect, fills };
+}
+
+test('authenticator: a new form, action or route needs two matching observations', async t => {
+  const bg = await background(t);
+  const { send, start, messages, origin } = bg;
+  await send(start);
+  const page = documentPort(bg);
+  page.seen(['username']);
+  page.seen(['username']);
+  assert.equal(messages.at(-1).step, 1);
+  await send({ type: 'fill', id: 'op', step: 1, origin, values: { username: 'fixture' } });
+  page.report({ t: 'pressed', filled: ['username'] });
+
+  page.seen(['password']);
+  page.seen(['code']);
+  assert.equal(messages.at(-1).step, 1, 'password and code are different steps');
+  const action = 'https://auth.a.test';
+  page.seen(['code'], { action });
+  assert.equal(messages.at(-1).step, 1, 'form action changed');
+  page.seen(['code'], { action, route: 1 });
+  assert.equal(messages.at(-1).step, 1, 'the page navigated');
+  page.seen(['code'], { action, route: 1 });
+  assert.deepEqual(messages.at(-1), { type: 'form', id: 'op', step: 2, origin, action_origin: action, needs: ['code'], rejected: false });
+  const reply = { type: 'fill', id: 'op', origin, step: 2, values: { code: '123456' }, expires_at: Date.now() + 20000 };
+  await send(reply);
+  page.report({ t: 'stale' });
+  assert.equal(messages.at(-1).step, 3);
+  assert.equal(messages.at(-1).stale, true);
+  await send(reply);
+  assert.equal(page.fills.length, 2, 'late reply to the expired step was ignored');
+  await send({ ...reply, step: 3, values: { code: '654321' } });
+  assert.deepEqual(page.fills.map(m => m.values), [{ username: 'fixture' }, { code: '123456' }, { code: '654321' }]);
+});
+
+test('authenticator: navigation during approval discards the old code and checks delivery again', async t => {
+  const bg = await background(t);
+  const { send, start, messages, origin } = bg;
+  await send(start);
+  const first = documentPort(bg);
+  first.seen(['code']);
+  first.seen(['code'], { route: 1 });
+  assert.equal(messages.some(m => m.type === 'form'), false, 'the first route did not confirm the second');
+  first.seen(['code'], { route: 1 });
+  assert.equal(messages.at(-1).step, 1);
+  first.disconnect();
+  await send({ type: 'fill', id: 'op', origin, step: 1, values: { code: '123456' }, expires_at: Date.now() + 20000 });
+  const next = documentPort(bg);
+  first.report({ t: 'refused', outcome: 'failed', reason: 'page_closed' });
+  next.seen(['code'], { codeBy: 'email_code' });
+  next.seen(['code'], { codeBy: 'email_code' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(messages.at(-1), { type: 'done', id: 'op', outcome: 'needs_user', reason: 'email_code', cleared: true });
+  assert.deepEqual([...first.fills, ...next.fills], []);
+});
+
 test('safe origins', () => {
   for (const o of ['https://a.test', 'https://a.test:8443', 'http://localhost', 'http://localhost:3000', 'http://127.0.0.1:1', 'http://[::1]:5']) assert.equal(isSafeOrigin(o), true, o);
   for (const o of ['http://a.test', 'http://localhost.a.test', 'http://127.0.0.2', 'http://10.0.0.1', 'null', '', undefined, 'https://a.test/path', 'ftp://localhost', 'file://', 'javascript:1']) assert.equal(isSafeOrigin(o), false, String(o));
@@ -121,6 +249,23 @@ test('hints', () => {
   assert.ok(W.isCode(W.hint('user[otp_attempt]'), false));
   assert.ok(W.isCode(W.hint('Bestätigungscode'), false));
   assert.ok(!W.isCode(W.hint('postal_code'), false));
+});
+
+test('authenticator: split fields, competing forms and non-app challenges', () => {
+  const first = input('tel', { ac: 'one-time-code', max: 6 });
+  const rest = Array(5).fill(input('text', { max: 1 }));
+  assert.deepEqual(pick(first, ...rest), [null, null, [0, 1, 2, 3, 4, 5]]);
+  assert.equal(pick(input('password', { form: 2 }), first, ...rest), 'ambiguous_form');
+  assert.equal(pick(...rest, ...rest.map(d => ({ ...d, form: 2 }))), 'ambiguous_form');
+  assert.equal(pick(first, input('tel', { ac: 'one-time-code', form: 2 })), 'ambiguous_form');
+  assert.equal(W.codeBy('Enter your recovery code'), 'unknown');
+  assert.equal(W.codeBy('Enter one of your backup codes'), 'unknown');
+  assert.equal(W.codeBy('Approve this sign-in in your authenticator app'), 'push');
+  assert.equal(W.codeBy('Touch your security key to verify'), 'hardware_key');
+  const prompt = 'Enter the code from your authenticator app';
+  for (const name of ['email', 'username', 'password', 'postal code', 'coupon', 'search']) assert.equal(W.appCodePrompt(prompt, name), false);
+  assert.equal(W.appCodePrompt('Enter your PIN', 'pin'), false);
+  assert.equal(W.appCodePrompt(prompt, 'pin'), true);
 });
 
 test('codes that fit', () => {

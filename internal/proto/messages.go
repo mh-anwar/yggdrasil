@@ -140,12 +140,13 @@ func (StatusRequest) valid() bool  { return true }
 
 // Status is the result of a StatusRequest.
 type Status struct {
-	Version   string          `json:"version"`
-	PID       int             `json:"pid"`
-	Browsers  []Browser       `json:"browsers"`
-	Providers []ProviderState `json:"providers"`
-	Rules     RulesState      `json:"rules"`
-	Auto      bool            `json:"auto,omitempty"` // the automatic check is on
+	PrivateOnly bool            `json:"private_only,omitempty"`
+	Version     string          `json:"version"`
+	PID         int             `json:"pid"`
+	Browsers    []Browser       `json:"browsers"`
+	Providers   []ProviderState `json:"providers"`
+	Rules       RulesState      `json:"rules"`
+	Auto        bool            `json:"auto,omitempty"` // the automatic check is on
 }
 
 type Browser struct {
@@ -189,6 +190,15 @@ func (AddCode) Type() string { return "add_code" }
 func (m AddCode) valid() bool {
 	return SignIn{URL: m.URL, Account: m.Account}.valid() && validSecret(m.OTPAuth)
 }
+
+// CheckCode has an empty success reply. No code or setup key crosses the socket.
+type CheckCode struct {
+	URL     string `json:"url"`
+	Account string `json:"account,omitempty"`
+}
+
+func (CheckCode) Type() string  { return "check_code" }
+func (m CheckCode) valid() bool { return SignIn{URL: m.URL, Account: m.Account}.valid() }
 
 // Auto turns the automatic check of sign-ins on or off. Its result is {}.
 type Auto struct {
@@ -246,8 +256,9 @@ func (Pong) Type() string { return "pong" }
 func (Pong) valid() bool  { return true }
 
 type FindTabs struct {
-	URL   string `json:"url"`
-	TabID *int   `json:"tab_id,omitempty"`
+	PrivateOnly bool   `json:"private_only,omitempty"`
+	URL         string `json:"url"`
+	TabID       *int   `json:"tab_id,omitempty"`
 }
 
 func (FindTabs) Type() string  { return "find_tabs" }
@@ -259,17 +270,19 @@ type Tabs struct {
 }
 
 type FoundTab struct {
-	TabID  int    `json:"tab_id"`
-	Origin string `json:"origin"`
-	Access bool   `json:"access"`
+	Private bool   `json:"private,omitempty"`
+	TabID   int    `json:"tab_id"`
+	Origin  string `json:"origin"`
+	Access  bool   `json:"access"`
 }
 
 func (Tabs) Type() string  { return "tabs" }
 func (m Tabs) valid() bool { return matches[m.Match] && (m.Match == "none") == (len(m.Tabs) == 0) }
 
 type Start struct {
-	TabID  int    `json:"tab_id"`
-	Origin string `json:"origin"`
+	PrivateOnly bool   `json:"private_only,omitempty"`
+	TabID       int    `json:"tab_id"`
+	Origin      string `json:"origin"`
 }
 
 func (Start) Type() string  { return "start" }

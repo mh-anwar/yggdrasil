@@ -30,11 +30,13 @@ const forms = {
   no_query: u => u.origin + u.pathname,
 };
 
-/** tabs: [{id, url}]. The best group that has a tab. */
-export function matchTabs(url, tabs, tabId) {
+/** The best group that has a tab. Only disclose private mode when the daemon requires it. */
+export function matchTabs(url, tabs, tabId, privateOnly = false) {
   const want = parse(url);
-  const pages = tabs.map(t => ({ id: t.id, u: parse(t.url) })).filter(t => t.u && (tabId === undefined || t.id === tabId));
-  const reply = (match, hits) => ({ match, tabs: hits.map(t => ({ tab_id: t.id, origin: t.u.origin, access: true })) });
+  const pages = tabs.map(t => ({ id: t.id, u: parse(t.url), incognito: t.incognito })).filter(t => t.u && (tabId === undefined || t.id === tabId));
+  const reply = (match, hits) => ({ match, tabs: hits.map(t => ({
+    tab_id: t.id, origin: t.u.origin, access: true, ...(privateOnly && t.incognito === true ? { private: true } : {}),
+  })) });
   if (want) {
     for (const [name, form] of Object.entries(forms)) {
       const hits = pages.filter(t => form(t.u) === form(want));

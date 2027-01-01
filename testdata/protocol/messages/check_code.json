@@ -1,0 +1,9 @@
+{
+  "from": "user",
+  "message": {
+    "type": "check_code",
+    "id": "7",
+    "url": "https://example.com",
+    "account": "alice@example.com"
+  }
+}

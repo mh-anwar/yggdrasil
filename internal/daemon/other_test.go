@@ -65,7 +65,7 @@ func TestRoles(t *testing.T) {
 	otp := vault.NewSecret([]byte(seed))
 	msgs := map[string][]proto.Message{
 		proto.RoleAgent:   {signIn(gh), proto.SecretsRequest{Program: "x", Secrets: map[string]proto.SecretRef{"A": {URL: "x"}}}},
-		proto.RoleUser:    {proto.StatusRequest{}, proto.Pair{Provider: "x"}, proto.Unlock{Provider: "x", Secret: otp}, proto.AddCode{URL: "x", OTPAuth: otp}, proto.Stop{}},
+		proto.RoleUser:    {proto.StatusRequest{}, proto.Pair{Provider: "x"}, proto.Unlock{Provider: "x", Secret: otp}, proto.AddCode{URL: "x", OTPAuth: otp}, proto.CheckCode{URL: "example.com"}, proto.Stop{}},
 		proto.RoleBrowser: {proto.Tabs{Match: "none"}, form(1, "code"), done("signed_in", ""), proto.Answer{Decision: "refuse"}, proto.GetRules{}, proto.PutRule{Rule: r}, proto.DeleteRule{Rule: r}},
 	}
 	bubble(t, func(h *harness) {
@@ -632,6 +632,56 @@ func TestRules(t *testing.T) {
 	})
 }
 
+func TestCheckCode(t *testing.T) {
+	bubble(t, func(h *harness) {
+		u := h.user()
+		req := proto.CheckCode{URL: gh}
+		h.notByHand = true
+		u.send("1", req)
+		u.failsWith("1", proto.NotByHand)
+		h.notByHand, h.far = false, true
+		u.send("2", req)
+		u.failsWith("2", proto.NotByHand)
+		h.far = false
+		u.send("3", proto.CheckCode{URL: "http://example.com"})
+		u.failsWith("3", proto.BadRequest)
+		if h.v.called() != "" {
+			t.Fatal("invalid checks reached the vault")
+		}
+		u.send("4", req)
+		_, reply := want[proto.Result](u)
+		if string(reply.Body) != "{}" || h.v.called() != "find code" {
+			t.Fatal("the check must only request the code and return an empty result")
+		}
+		h.logged(`"use":"check_code","site":"github.com","vault":"keepassxc","outcome":"ready"`)
+		u.send("5", proto.CheckCode{URL: "example.com"})
+		u.failsWith("5", proto.AmbiguousAccount)
+		u.send("6", proto.CheckCode{URL: "example.com", Account: "one"})
+		u.failsWith("6", proto.NoField)
+		h.v.fail("code", vault.ErrLocked)
+		u.send("7", req)
+		u.failsWith("7", proto.VaultLocked)
+	})
+}
+
+func TestAddCodeRequiresAnEmptyField(t *testing.T) {
+	v := newVault()
+	bubble(t, func(h *harness) {
+		u := h.user()
+		add := func(id, text string) {
+			u.send(id, proto.AddCode{URL: "example.com", Account: "one", OTPAuth: vault.NewSecret([]byte(text))})
+		}
+		add("1", seed+"&period=broken")
+		u.failsWith("1", proto.BadRequest)
+		v.fail("code", vault.ErrLocked)
+		add("2", seed)
+		u.failsWith("2", proto.VaultLocked)
+		if v.stored != "" || v.called() != "find code" {
+			t.Error("write attempted without confirming an empty code field")
+		}
+	}, fullVault{v})
+}
+
 func TestUserCommands(t *testing.T) {
 	v := newVault()
 	full, plain := fullVault{v}, newVault()
@@ -731,20 +781,29 @@ func TestIdle(t *testing.T) {
 
 func TestConfig(t *testing.T) {
 	good := `{"version":1,"providers":[{"name":"keepassxc"},{"name":"1password","command":"/usr/bin/op","vaults":["Agents"]},{"name":"bitwarden","command":"/usr/local/bin/bw"}]}`
-	if ps, terminal, err := parseConfig([]byte(good)); err != nil || terminal || len(ps) != 3 || ps[1].Name() != "1password" {
+	if ps, policy, err := parseConfig([]byte(good)); err != nil || policy != (browserPolicy{}) || len(ps) != 3 || ps[1].Name() != "1password" {
 		t.Error(ps, err)
 	}
 	for c, want := range map[string]bool{`{"version":1,"answers":"terminal"}`: true, `{"version":1,"answers":"browser"}`: false, `{"version":1}`: false} {
-		if ps, terminal, err := parseConfig([]byte(c)); err != nil || terminal != want || len(ps) != 1 || ps[0].Name() != "keepassxc" {
-			t.Error(c, ps, terminal, err)
+		if ps, policy, err := parseConfig([]byte(c)); err != nil || policy != (browserPolicy{terminal: want}) || len(ps) != 1 || ps[0].Name() != "keepassxc" {
+			t.Error(c, ps, policy, err)
+		}
+	}
+	for c, want := range map[string]browserPolicy{
+		`{"version":1,"sign_in_tabs":"private","answers":"terminal"}`: {terminal: true, privateOnly: true},
+		`{"version":1,"sign_in_tabs":"any"}`:                          {},
+	} {
+		if _, policy, err := parseConfig([]byte(c)); err != nil || policy != want {
+			t.Error(c, policy, err)
 		}
 	}
 	t.Setenv("YGG_HOME", t.TempDir())
 	os.WriteFile(filepath.Join(paths.Config(), "config.json"), []byte(`{"version":1,"answers":"termial"}`), 0o600)
-	if ps, terminal := configured(); !terminal || ps[0].Name() != "config.json" {
+	if ps, policy := configured(); !policy.terminal || ps[0].Name() != "config.json" {
 		t.Error("a mistake lets browsers answer")
 	}
 	for _, bad := range []string{
+		`{"version":1,"sign_in_tabs":"privte"}`, `{"version":1,"sign_in_tabs":null}`, `{"version":1,"sign_in_tabs":""}`, `{"version":1,"sign_in_tabs":true}`,
 		``, `{}`, `{"version":1,"answers":"yes"}`, `{"version":2,"providers":[]}`, `{"version":1,"x":1}`, good + "x",
 		`{"version":1,"providers":[{"name":"bitwarden","command":"bw"}]}`, `{"version":1,"providers":[{"name":"bitwarden"}]}`,
 		`{"version":1,"providers":[{"name":"1password","command":"/op"}]}`, `{"version":1,"providers":[{"name":"1password","command":"/op","vaults":["-x"]}]}`,
