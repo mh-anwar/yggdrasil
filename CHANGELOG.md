@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Yggdrasil has an icon: an old tree with a red door ajar, drawn as a Japanese woodblock print to match AgentSurf's wave. You see it in the applications menu, the window and the browser toolbar. In the toolbar the door is shut and grey while the extension has no connection to Yggdrasil.
+- Yggdrasil has an icon: an old tree in the wind with a red door ajar, drawn as a Japanese woodblock print to match AgentSurf's wave. You see it in the applications menu, the window and the browser toolbar. In the toolbar the door is shut and grey while the extension has no connection to Yggdrasil.
 
 ## 0.2.0
 

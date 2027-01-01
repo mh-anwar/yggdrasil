@@ -56,6 +56,8 @@ PRINT = pressed(draw("yggdrasil", 1024))
 def icon(size):
     if size <= 32:
         return draw("yggdrasil-small", size)
+    if size <= 64:
+        return draw("yggdrasil-medium", size)
     return PRINT.resize((size, size), Image.Resampling.LANCZOS)
 
 

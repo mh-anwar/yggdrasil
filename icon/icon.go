@@ -12,10 +12,10 @@ import (
 // may have an icon of the plain name.
 const Name = "yggdrasil-passwords"
 
-//go:embed yggdrasil.svg yggdrasil-16.png yggdrasil-24.png yggdrasil-32.png yggdrasil-48.png yggdrasil-64.png yggdrasil-128.png yggdrasil-256.png
+//go:embed yggdrasil-medium.svg yggdrasil-16.png yggdrasil-24.png yggdrasil-32.png yggdrasil-48.png yggdrasil-64.png yggdrasil-128.png yggdrasil-256.png
 var files embed.FS
 
-// Sizes are the widths of the PNG files. Up to 32 they show a simpler drawing.
+// Sizes are the widths of the PNG files. Up to 64 they show simpler drawings.
 var Sizes = []int{16, 24, 32, 48, 64, 128, 256}
 
 func PNG(size int) []byte { return read(fmt.Sprintf("yggdrasil-%d.png", size)) }
@@ -26,12 +26,13 @@ type File struct {
 	Body []byte
 }
 
+// Theme uses the medium drawing for the sizes in between, such as 40 in a menu.
 func Theme() []File {
 	var out []File
 	for _, n := range Sizes {
 		out = append(out, File{filepath.Join(fmt.Sprintf("%dx%d", n, n), "apps", Name+".png"), PNG(n)})
 	}
-	return append(out, File{filepath.Join("scalable", "apps", Name+".svg"), read("yggdrasil.svg")})
+	return append(out, File{filepath.Join("scalable", "apps", Name+".svg"), read("yggdrasil-medium.svg")})
 }
 
 func read(name string) []byte {
