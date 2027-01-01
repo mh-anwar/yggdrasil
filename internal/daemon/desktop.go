@@ -35,7 +35,7 @@ func (d desktop) Pending() []proto.Approval {
 	}
 	d.s.mu.Lock()
 	defer d.s.mu.Unlock()
-	return d.s.questionsFor(true).Items
+	return d.s.questionsFor(true, false).Items
 }
 func (d desktop) Answer(id string, m proto.Answer) error {
 	if err := d.check(); err != nil {

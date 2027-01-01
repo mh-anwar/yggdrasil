@@ -81,7 +81,7 @@ func TestMessages(t *testing.T) {
 			seen[f.Type] = true
 
 			role := map[string]string{"agent": RoleAgent, "user": RoleUser, "extension": RoleBrowser}[x.From]
-			if got := Allowed(RoleSurface, f.Type); got != slices.Contains([]string{"surface_access", "sign_in", "cancel", "tabs", "form", "done", "pong"}, f.Type) {
+			if got := Allowed(RoleSurface, f.Type); got != slices.Contains([]string{"surface_action", "surface_access", "sign_in", "cancel", "tabs", "form", "done", "pong"}, f.Type) {
 				t.Errorf("a surface and %s: %v", f.Type, got)
 			}
 			for _, r := range []string{RoleAgent, RoleUser, RoleBrowser} {

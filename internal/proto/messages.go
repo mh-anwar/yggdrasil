@@ -230,6 +230,7 @@ func (Stop) valid() bool  { return true }
 
 // Questions asks for the open questions. Its result is an Approvals.
 type Questions struct {
+	Actions     bool `json:"actions,omitempty"`
 	Connections bool `json:"connections,omitempty"`
 }
 
@@ -378,6 +379,7 @@ type Approvals struct {
 
 // Approval is one open question.
 type Approval struct {
+	Detail      string    `json:"detail,omitempty"`
 	ID          string    `json:"id"`
 	Agent       string    `json:"agent"`
 	Through     string    `json:"through,omitempty"` // the surface it comes through
@@ -500,3 +502,13 @@ func (m AgentAccess) valid() bool { return m.Mode == "status" || m.Mode == "stop
 type AgentState struct {
 	Stopped bool `json:"stopped"`
 }
+
+// A separate type makes older daemons refuse instead of treating an action
+// as a successful profile lookup.
+type SurfaceAction struct {
+	SurfaceAccess
+	Detail string `json:"detail"`
+}
+
+func (SurfaceAction) Type() string  { return "surface_action" }
+func (m SurfaceAction) valid() bool { return m.SurfaceAccess.valid() && within(m.Detail, 2048) }

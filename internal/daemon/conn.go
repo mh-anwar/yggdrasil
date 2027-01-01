@@ -180,6 +180,8 @@ func (c *conn) handle(f proto.Frame, work *sync.WaitGroup) {
 			return
 		}
 		c.request(work, f.ID, func(context.Context) (any, error) { return s.setAccess(m.Mode) })
+	case proto.SurfaceAction:
+		c.request(work, f.ID, func(ctx context.Context) (any, error) { return s.surfaceAction(ctx, c, m) })
 	case proto.SurfaceAccess:
 		c.request(work, f.ID, func(ctx context.Context) (any, error) { return s.surfaceAccess(c, m) })
 	case proto.SignIn:
@@ -226,7 +228,7 @@ func (c *conn) handle(f proto.Frame, work *sync.WaitGroup) {
 		c.answer(f.ID, m)
 	case proto.Questions:
 		s.mu.Lock()
-		a := s.questionsFor(m.Connections)
+		a := s.questionsFor(m.Connections, m.Actions)
 		s.mu.Unlock()
 		c.sendResult(f.ID, a)
 	case proto.GetRules:

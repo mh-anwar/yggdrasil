@@ -314,3 +314,10 @@ from `ygg stop`, which just shuts down the background process.
 This cannot take back keys already released, undo submitted actions, revoke sessions at a website, remove
 earlier copies or close ordinary browser tabs. Use the website's own session
 controls for remote sign-out. It does not stop other password-manager tools.
+
+Recognized purchases, transfers, cancellations and deletions in an AgentSurf
+profile get a separate question through `ygg approve`, even with “Don't ask”
+for sign-ins. Only a one-time answer counts. The surface cannot answer.
+If no one answers, the step is refused. Treat page descriptions as untrusted.
+The browser cannot recognize every action. Use a read-only website account
+when a job should only read.

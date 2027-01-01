@@ -1,0 +1,8 @@
+{
+  "from": "surface",
+  "message": {
+    "type": "surface_action", "id": "1", "detail": "Delete the example invoice?", "url": "https://example.test/",
+    "surface_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  }
+}
