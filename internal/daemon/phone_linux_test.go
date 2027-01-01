@@ -87,6 +87,7 @@ func TestPhoneHandoff(t *testing.T) {
 						}
 						return
 					case "late":
+						reason = "owner_timeout"
 						time.Sleep(90 * time.Second)
 					case "permission changed":
 						h.setRules(`{"version":1,"default":"ask","rules":[{"agent":"*","site":"github.com","use":"code","action":"never"},{"agent":"*","site":"*","use":"sign_in","action":"allow"}]}`)

@@ -65,9 +65,18 @@ type Welcome struct {
 func (Welcome) Type() string  { return "welcome" }
 func (m Welcome) valid() bool { return m.Protocol != 0 }
 
+// OwnerWait is opt-in progress on a surface sign-in. Zero resumes ordinary work.
+type OwnerWait struct {
+	MS int64 `json:"ms"`
+}
+
+func (OwnerWait) Type() string  { return "owner_wait" }
+func (m OwnerWait) valid() bool { return m.MS >= 0 && m.MS <= 120000 }
+
 // Client to daemon.
 
 type SignIn struct {
+	ReportWait bool   `json:"report_wait,omitempty"`
 	SurfaceKey string `json:"surface_key,omitempty"`
 	URL        string `json:"url"`
 	TabID      *int   `json:"tab_id,omitempty"`

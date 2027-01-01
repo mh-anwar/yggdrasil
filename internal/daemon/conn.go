@@ -185,7 +185,12 @@ func (c *conn) handle(f proto.Frame, work *sync.WaitGroup) {
 	case proto.SurfaceAccess:
 		c.request(work, f.ID, func(ctx context.Context) (any, error) { return s.surfaceAccess(c, m) })
 	case proto.SignIn:
-		c.request(work, f.ID, func(ctx context.Context) (any, error) { return s.signIn(ctx, c, m) })
+		c.request(work, f.ID, func(ctx context.Context) (any, error) {
+			if m.ReportWait && c.hello.Role == proto.RoleSurface {
+				ctx = context.WithValue(ctx, waitReporter{}, func(ms int64) { c.send(f.ID, proto.OwnerWait{MS: ms}) })
+			}
+			return s.signIn(ctx, c, m)
+		})
 	case proto.SecretsRequest:
 		c.request(work, f.ID, func(ctx context.Context) (any, error) { return s.secrets(ctx, agent, m) })
 	case proto.OpenWindow:

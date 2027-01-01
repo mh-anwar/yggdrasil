@@ -130,22 +130,26 @@ func (f *filling) phoneCode(ctx context.Context, here, to site.Site, out *fill, 
 	// The page can navigate while Tether is waiting. Close its socket immediately
 	// and drain any response so even a simultaneous reply is wiped.
 	ch := make(chan phoneReply, 1)
+	resume := reportWait(ctx, time.Until(deadline))
 	go func() { ch <- s.requestCode(wait, request) }()
 	var got phoneReply
 	select {
 	case m := <-page:
+		resume()
 		cancel()
 		got = <-ch
 		got.code.Wipe()
 		return &verdict{err: &interrupted{m}}
 	case got = <-ch:
+		resume()
 	}
 	defer func() { got.code.Wipe() }()
 	if ctx.Err() != nil {
 		return unavailable
 	}
-	if wait.Err() == context.DeadlineExceeded {
-		return f.phoneFailure("expired")
+	if wait.Err() == context.DeadlineExceeded || (got.failure == "expired" && time.Until(deadline) < time.Second) {
+		f.phoneFailure("expired")
+		return result("needs_code", "owner_timeout")
 	}
 	if wait.Err() != nil {
 		return f.phoneFailure("cancelled")

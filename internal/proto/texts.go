@@ -92,6 +92,7 @@ type outcome struct{ status, reason string }
 // outcomeTexts holds every status with every reason it can have.
 var outcomeTexts = map[outcome]string{
 	{"signed_in", ""}:                   "No sign-in form is left, so the site seems to have accepted it. Look at the page to confirm.",
+	{"needs_code", "owner_timeout"}:     "No answer in time. Ask the user to finish signing in.",
 	{"needs_code", "none_in_vault"}:     "The page asks for an authenticator code and the entry has none. The tab is waiting. Ask the user to finish this step there, then call sign_in again.",
 	{"needs_code", "forbidden_by_rule"}: "The user's rules keep authenticator codes for this site to the user. The tab is waiting. Ask the user to finish this step there, then call sign_in again.",
 	{"needs_user", "text_message"}:      "The site sent a code by text message or phone call. The tab is waiting. Ask the user to finish this step there, then call sign_in again.",
