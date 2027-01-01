@@ -1,12 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img">
-  <title>Yggdrasil, off</title>
-  <!-- The same tree with its door shut: the extension has no connection. -->
-  <clipPath id="ygg-frame">
-  <rect width="512" height="512" rx="112"/></clipPath>
-  <g clip-path="url(#ygg-frame)">
-  <rect width="512" height="512" fill="#9a9fa8"/>
-  <path fill="#5b5f69"  d="M128 -10C146 90 148 176 128 256C112 312 64 344 -10 352V432C40 430 80 424 112 408C104 448 88 484 64 522H448C424 484 408 448 400 408C432 424 472 430 522 432V352C448 344 400 312 384 256C364 176 366 90 384 -10Z"/>
-  <path fill="#d3d6db"  d="M160 480V256C160 184 200 144 256 144C312 144 352 184 352 256V480Z"/>
-  <circle cx="312" cy="328" r="18" fill="#5b5f69"/>
-  </g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img"><title>Yggdrasil, off</title><!-- The same tree with its door shut: the extension has no connection. --><clipPath id="ygg-frame"><rect width="512" height="512" rx="112"/></clipPath><g clip-path="url(#ygg-frame)"><rect width="512" height="512" fill="#b9bdc4"/><path fill="#4d5059" d="M-10 512V432Q64 416 80 352Q96 272 64 176Q56 96 96 40H400Q460 80 480 176Q416 128 368 136Q320 160 320 256Q320 368 384 416Q448 440 522 440V480Q440 484 400 512Z"/><path fill="#6a6e78" d="M84 150Q120 250 104 380Q84 440 40 470Q72 400 76 320Q84 230 84 150ZM300 130Q284 200 312 300Q330 400 392 440Q324 420 304 340Q276 220 300 130Z"/><path fill="#8d929b" stroke="#dfe1e5" stroke-width="26" stroke-linejoin="round" d="M-10 -10H522V176Q496 208 480 176Q456 152 436 168Q404 176 396 128Q372 100 344 116Q312 128 300 100Q268 84 244 108Q212 128 192 100Q160 92 140 120Q108 144 92 116Q64 112 52 144Q24 184 -10 176Z"/><path fill="#dfe1e5" d="M128 480V288C128 208 160 168 208 168C256 168 288 208 288 288V480Z"/><circle cx="252" cy="336" r="17" fill="#4d5059"/></g></svg>
