@@ -1160,3 +1160,24 @@ Not tried against the real thing until someone does: `op`, `bw`, macOS, Windows,
 - **A password and its authenticator code in the same vault are no longer two separate factors.** Codes then still protect against a password that leaked from the site or was guessed or phished, but whoever opens the vault has both. For accounts where that matters, keep the code on the phone, or add a rule `{"agent":"*","site":"...","use":"code","action":"never"}`: the password is filled and the user enters the code. The rule binds our program only; to separate the factors for real, the code must not be in the vault. `ygg add-code` prints this before it stores anything.
 - Screenshots of a code field in the moment before it is cleared; a code is worthless after about 30 s and usually after one use.
 - An outdated Public Suffix List in an old release.
+
+## Host readiness
+
+A desktop client, coding tool or browser controller needs to tell the owner what to do next. Giving every client its own vault integration would duplicate policy, expose account inventories and make future upgrades difficult. The existing local daemon remains the single authority for policy. The host asks the installed CLI for an observation, the browser owns tab selection and the provider owns vault access. An owner approval still goes through the existing trusted UI.
+
+### Contract
+
+Run `ygg status --json` as the local user. Parse one object on successful exit. Treat a timeout, malformed reply, nonzero exit or unknown schema as unknown readiness. Never reuse a previous green result in those cases. Do not forward stderr to a shared dashboard. The command makes one bounded query without starting a daemon or unlocking a vault.
+
+    {"schema":1,"state":"blocked","blockers":["vault_locked"],"private_only":true,"browser_can_answer":false}
+
+- `idle` means the daemon is asleep. Offer normal local startup when the owner starts a task.
+- `blocked` reports all independent setup gaps. `daemon_version` calls for a restart after an upgrade. `invalid_rules` requires a local policy check. `browser_missing` and `extension_version` call for opening a compatible browser or updating its extension. `vault_locked`, `vault_unpaired` and `vault_unavailable` direct the owner to unlock, pair or check the vault locally.
+- `ready` means a matching browser and at least one usable provider are connected with valid rules. This says nothing about the current tab, a particular account, permission to act or the success of a future request.
+- `private_only` tells the host to explain private browsing before starting. It does not prove there is an eligible tab. `browser_can_answer` means at least one compatible browser may answer. It grants no authority to the calling client.
+
+### Integration review
+
+The highest-risk boundary is shared user authority, described in section 0. A process with the same OS privileges cannot be made a separate trusted principal by adding a client name. Keep account selection, private-window enforcement and final approval checks inside the existing trusted components. The public result is an explicit list of fields. It cannot carry arbitrary provider messages, tab titles, paths or vault identifiers. Do not stream internal daemon status into agent logs.
+
+For a multi-machine installation query each signed-in device locally. Cache no authentication material in the host. Display unavailable when a device disconnects. A future remote integration needs device-bound authorization, a way to revoke it and an independent owner approval surface before it can request actions. Version this read-only contract separately from those operations. Test mixed browser versions, stale policies and disconnected providers before enabling an adapter.

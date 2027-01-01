@@ -140,12 +140,13 @@ func (StatusRequest) valid() bool  { return true }
 
 // Status is the result of a StatusRequest.
 type Status struct {
-	Version   string          `json:"version"`
-	PID       int             `json:"pid"`
-	Browsers  []Browser       `json:"browsers"`
-	Providers []ProviderState `json:"providers"`
-	Rules     RulesState      `json:"rules"`
-	Auto      bool            `json:"auto,omitempty"` // the automatic check is on
+	PrivateOnly bool            `json:"private_only,omitempty"`
+	Version     string          `json:"version"`
+	PID         int             `json:"pid"`
+	Browsers    []Browser       `json:"browsers"`
+	Providers   []ProviderState `json:"providers"`
+	Rules       RulesState      `json:"rules"`
+	Auto        bool            `json:"auto,omitempty"` // the automatic check is on
 }
 
 type Browser struct {

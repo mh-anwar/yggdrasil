@@ -45,6 +45,8 @@ KeePassXC asks for a name for the connection; any name will do.
 
 `ygg status` shows what works and what is still to do.
 
+Use `ygg status --json` in a host app to show whether the local browser and vault are ready. It leaves an idle daemon asleep. The [readiness contract](docs/ARCHITECTURE.md#host-readiness) explains what a host may display and when it must ask the owner to continue in Yggdrasil.
+
 ## First sign-in
 
 1. In KeePassXC, the entry needs the address of the site in its URL field, for example `https://github.com`.
