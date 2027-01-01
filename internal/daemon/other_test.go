@@ -1236,6 +1236,32 @@ func TestSurface(t *testing.T) {
 		check := proto.SurfaceAccess{SurfaceKey: keyed.SurfaceKey, URL: gh, Revision: paired.Profile.Revision}
 		surf.send("read", check)
 		want[proto.Result](surf)
+		h.setRules(`{"version":1,"default":"ask","allow_browser_sign_ins":true,"rules":[{"agent":"claude","site":"example.org","use":"sign_in","through":"agentsurf","action":"allow"}]}`)
+		surf.send("unrelated", check)
+		want[proto.Result](surf)
+		h.setRules(`{"version":1,"default":"ask","allow_browser_sign_ins":true,"rules":[{"agent":"claude","site":"github.com","use":"sign_in","action":"never"}]}`)
+		surf.send("blocked", check)
+		surf.failsWith("blocked", proto.DeniedByRule)
+		h.setRules(`{"version":1,"default":"ask","allow_browser_sign_ins":true}`)
+		// Removing an explicit redirect-host allow invalidates the profile
+		// even when the fallback would still allow the initial host.
+		h.setRules(`{"version":1,"default":"ask","allow_browser_sign_ins":true,"rules":[{"agent":"claude","site":"auth.github.com","use":"sign_in","through":"agentsurf","action":"allow"}]}`)
+		digest, err := os.ReadFile(paths.AgentSurf())
+		if err != nil {
+			h.Fatal(err)
+		}
+		c := &conn{hello: proto.Hello{Agent: "claude", Browser: "agentsurf"}}
+		multi, err := h.s.profile(c, string(digest), []string{"github.com", "auth.github.com"}, "")
+		if err != nil {
+			h.Fatal(err)
+		}
+		redirected := check
+		redirected.Revision = multi.Revision
+		surf.send("redirect", redirected)
+		want[proto.Result](surf)
+		h.setRules(`{"version":1,"default":"ask","allow_browser_sign_ins":true}`)
+		surf.send("removed-host", redirected)
+		surf.failsWith("removed-host", proto.DeniedByRule)
 		stranger := connect("other", "agentsurf")
 		stranger.send("read", check)
 		stranger.failsWith("read", proto.DeniedByRule)

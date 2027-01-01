@@ -24,6 +24,7 @@ type tabKey struct {
 
 // paused is a sign-in that waits for the user. It holds no secret.
 type paused struct {
+	hosts        []string
 	agent        string
 	page         site.Site
 	entry        entry
@@ -124,12 +125,13 @@ func (s *server) signIn(ctx context.Context, c *conn, req proto.SignIn) (res pro
 		}
 	}
 	began = began.Add(time.Since(startConnect))
-	p := &paused{agent: agent, page: page, decision: "rule", asked: map[string]bool{}}
+	p := &paused{hosts: []string{page.Host()}, agent: agent, page: page, decision: "rule", asked: map[string]bool{}}
 	if digest != "" {
 		defer func() {
 			if err == nil {
-				res.Profile, _ = s.profile(c, digest, page.Host())
-				if g, ok := p.entry.from.(*kdbx.Grant); ok && g != s.window.File.Agents() {
+				g, _ := p.entry.from.(*kdbx.Grant)
+				res.Profile, _ = s.profile(c, digest, p.hosts, g.ID())
+				if g != nil && g != s.window.File.Agents() {
 					res.Profile = nil
 				}
 			}
@@ -154,6 +156,8 @@ func (s *server) signIn(ctx context.Context, c *conn, req proto.SignIn) (res pro
 		}
 		*p = old
 		p.asked = maps.Clone(old.asked)
+		p.hosts = slices.Clone(old.hosts)
+		p.addHost(page.Host())
 	} else {
 		// 4. The entry.
 		h.Decision = p.decision
@@ -636,6 +640,12 @@ func (f *filling) checkEntry(ctx context.Context, here site.Site) error {
 	return proto.NewError(proto.NoEntry)
 }
 
+func (p *paused) addHost(host string) {
+	if !slices.Contains(p.hosts, host) {
+		p.hosts = append(p.hosts, host)
+	}
+}
+
 // form is checks 6 and 7: may this page have the values, and which.
 func (f *filling) form(ctx context.Context, m proto.Form, page <-chan proto.Message) (*fill, *verdict) {
 	fail := func(code string) (*fill, *verdict) { return nil, &verdict{err: proto.NewError(code)} }
@@ -675,10 +685,16 @@ func (f *filling) form(ctx context.Context, m proto.Form, page <-chan proto.Mess
 		}
 		f.checked[here.Host()] = true
 	}
-	if to, err := site.Page(m.ActionOrigin); err != nil || !to.Same(here) {
+	to, err := site.Page(m.ActionOrigin)
+	if err != nil || !to.Same(here) {
 		return fail(proto.CrossSiteForm)
 	}
 
+	f.p.addHost(here.Host())
+	f.p.addHost(to.Host())
+	if set.DecideFor(f.agent, rules.SignIn, to.Host(), f.way) == rules.Never {
+		return fail(proto.DeniedByRule)
+	}
 	password, code := slices.Contains(m.Needs, "password"), slices.Contains(m.Needs, "code")
 	// Only the form right after a fill can say that its password never got
 	// into the page, and not one that comes because of that password.

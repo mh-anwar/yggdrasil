@@ -1237,8 +1237,8 @@ A connected AgentSurf receives a private profile directory and rule revision
 in the sign-in result. Before reopening a saved session it sends
 `surface_access` with the original origin, installation key and revision.
 The daemon checks the connection, agent label, site and current rules again.
-Any rule edit that changes the revision requires a fresh sign-in, including
-edits for other sites. A one-time approval covers that session only.
+The revision covers the defaults and relevant rules for the agent and login hosts.
+Only a password-file sign-in is bound to that specific file grant. A one-time approval covers that session only.
 
 This separates cooperative clients. The label is self-reported and processes
 running as the owner can read the files. Strong isolation would require a

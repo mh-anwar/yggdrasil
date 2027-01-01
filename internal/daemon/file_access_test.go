@@ -3,13 +3,13 @@ package daemon
 import (
 	"crypto/sha256"
 	"fmt"
-	"github.com/mh-anwar/yggdrasil/internal/paths"
 	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/mh-anwar/yggdrasil/internal/paths"
 	"github.com/mh-anwar/yggdrasil/internal/proto"
 	"github.com/mh-anwar/yggdrasil/internal/vault"
 	"github.com/mh-anwar/yggdrasil/internal/vault/kdbx"
@@ -37,11 +37,15 @@ func TestFileAccess(t *testing.T) {
 					h.Fatal(err)
 				}
 				surf := &conn{hello: proto.Hello{Role: proto.RoleSurface, Agent: "codex", Browser: "agentsurf"}}
-				profile, err := h.s.profile(surf, digest, "github.com")
+				profile, err := h.s.profile(surf, digest, []string{"github.com"}, grant.ID())
 				if err != nil {
 					h.Fatal(err)
 				}
 				access := proto.SurfaceAccess{SurfaceKey: strings.Repeat("0", 64), URL: gh, Revision: profile.Revision}
+				external, err := h.s.profile(surf, digest, []string{"github.com"}, "")
+				if err != nil {
+					t.Fatal(err)
+				}
 				if end == "expiry" {
 					w.Visible.Store(true)
 					time.Sleep(5 * time.Minute)
@@ -98,6 +102,11 @@ func TestFileAccess(t *testing.T) {
 				}
 				if _, err := h.s.surfaceAccess(surf, access); err == nil {
 					h.Fatal("profile survived grant")
+				}
+				externalAccess := access
+				externalAccess.Revision = external.Revision
+				if _, err := h.s.surfaceAccess(surf, externalAccess); err != nil {
+					h.Fatal("file lock revoked external profile")
 				}
 				want[proto.End](b)
 				b.send(op, done("ended", ""))

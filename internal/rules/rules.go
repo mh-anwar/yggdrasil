@@ -303,3 +303,15 @@ func (s *Set) JSON() []byte {
 	}
 	return append(b, '\n')
 }
+
+// ForSignIn returns only the policy inputs for the named agent's login hosts.
+func (s *Set) ForSignIn(agent string, hosts []string, way Way) Set {
+	out := *s
+	out.Rules = nil
+	for _, r := range s.Rules {
+		if concerns(r, agent, SignIn, way) && slices.ContainsFunc(hosts, func(host string) bool { return covers(r, host) }) {
+			out.Rules = append(out.Rules, r)
+		}
+	}
+	return out
+}

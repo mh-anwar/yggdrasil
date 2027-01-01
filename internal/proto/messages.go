@@ -481,7 +481,7 @@ type SurfaceAccess struct {
 
 func (SurfaceAccess) Type() string { return "surface_access" }
 func (m SurfaceAccess) valid() bool {
-	return len(m.SurfaceKey) == 64 && within(m.URL, MaxURL) && len(m.Revision) == 64
+	return len(m.SurfaceKey) == 64 && within(m.URL, MaxURL) && within(m.Revision, 16384)
 }
 
 type Profile struct {
