@@ -321,7 +321,7 @@ func (u *ui) invitation(b ptr, host string, advance bool) {
 	if host != "" {
 		siteName = host
 	}
-	prompt := "Use AgentSurf to sign in to " + siteName + "."
+	prompt := "Use AgentSurf with Yggdrasil to sign in to " + siteName + "."
 	note(b, "Give your agent this message:")
 	row := add(b, named(box(0, 6, 0), "row"))
 	grow(row, text(prompt, "strong"))
