@@ -65,7 +65,7 @@ func (s *System) Install(ctx context.Context, o Options) error {
 			failed = ErrPartly
 		}
 	}
-	if len(browsers) == 0 && o.Browsers == nil {
+	if len(browsers) == 0 && o.Browsers == nil && s.OS != "linux" {
 		s.Say("No browser was found. Name one yourself, for example: ygg install --browser firefox")
 	}
 	for _, b := range s.boxed() {

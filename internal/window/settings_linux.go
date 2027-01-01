@@ -164,13 +164,20 @@ func (u *ui) siteRules(host string) {
 	grow(top, text(host, "title"))
 	u.button(top, "_Back", u.list)
 	note(col, "Rules apply to every account on this site and its subdomains. A broader block still wins.")
+	note(col, "Choose an agent for AgentSurf. Choose Ask me to review each sign-in. Other agents keep their existing rules.")
+	pick := add(col, box(0, 6, 0))
+	for _, agent := range []string{"codex", "claude"} {
+		u.button(pick, agent, func() {
+			u.editRule(host, proto.Rule{Agent: agent, Site: host, Through: "agentsurf", Use: rules.SignIn, Action: "ask"}, true)
+		})
+	}
 	u.ruleList(col, set, host)
 	u.show(0)
 }
 func (u *ui) ruleList(b ptr, set *rules.Set, host string) {
 	top := add(b, box(0, 8, 0))
 	grow(top, text("Site rules", "section"))
-	u.button(top, "_New rule", func() { u.editRule(host, proto.Rule{Site: host, Use: rules.SignIn, Action: "ask"}) })
+	u.button(top, "_New rule", func() { u.editRule(host, proto.Rule{Site: host, Use: rules.SignIn, Action: "ask"}, true) })
 	count := 0
 	for _, r := range set.Rules {
 		if host != "" && r.Site != "*" && !site.Covers(r.Site, host) {
@@ -193,14 +200,14 @@ func (u *ui) ruleList(b ptr, set *rules.Set, host string) {
 		if r.Program != "" {
 			note(col, plain(r.Program))
 		}
-		u.button(row, "Edit", func() { u.editRule(host, r) })
+		u.button(row, "Edit", func() { u.editRule(host, r, false) })
 	}
 	if count == 0 {
 		note(b, "No matching rules. The default sign-in choice applies.")
 	}
 }
-func (u *ui) editRule(host string, r proto.Rule) {
-	existing := r.Agent != ""
+func (u *ui) editRule(host string, r proto.Rule, create bool) {
+	existing := !create
 	heading := "New rule"
 	if existing {
 		heading = "Edit rule"

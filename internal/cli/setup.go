@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -69,9 +71,14 @@ func installCmd(ctx context.Context, _ *command, args []string) error {
 	}
 	if s.OS == "linux" {
 		fmt.Println("Open Yggdrasil Passwords in the applications menu or run ygg open.")
-		if browsers == "none" && agents == "none" {
-			return nil
+		fmt.Println("Create or unlock a KeePass file. AgentSurf’s own Chromium needs no browser extension or KeePassXC.")
+		if browsers != "none" {
+			fmt.Println("For ordinary browser tabs only, add the extension as described in the README.")
 		}
+		if agents != "none" {
+			fmt.Printf("For other MCP clients: %q mcp --agent NAME\n", s.Program)
+		}
+		return nil
 	}
 	fmt.Printf(`
 What is left for you to do:
@@ -226,7 +233,7 @@ func statusCmd(ctx context.Context, _ *command, args []string) error {
 		case err != nil:
 			row("Installed", "%v", err)
 		case len(names) == 0:
-			row("Installed", "for no browser or agent yet. Run: ygg install")
+			row("Integrations", "no browser or MCP registrations")
 		default:
 			row("Installed", "for %s", strings.Join(names, ", "))
 		}
@@ -247,16 +254,44 @@ func statusCmd(ctx context.Context, _ *command, args []string) error {
 		}
 	}
 
-	if b, err := os.ReadFile(paths.AgentSurf()); err == nil && len(b) == 64 {
+	b, err := os.ReadFile(paths.AgentSurf())
+	connected := err == nil && len(b) == 64
+	row("Codes", "Check an entry with ygg check-code SITE or set it up with ygg add-code SITE.")
+	if connected {
 		row("Connected", "AgentSurf (ygg disconnect agentsurf to forget it)")
 	}
-	row("Codes", "Check an entry with ygg check-code SITE or set it up with ygg add-code SITE.")
+	next := func(st proto.Status) {
+		access, _ := os.ReadFile(filepath.Join(paths.State(), "agent-access"))
+		ready := false
+		for _, p := range st.Providers {
+			ready = ready || p.State == "ready"
+		}
+		switch {
+		case st.Version != "" && st.Version != Version:
+			row("Next", "Run ygg stop to retire the older background process.")
+		case rulesErr != nil:
+			row("Next", "Run ygg rules to find the error.")
+		case string(access) == "stop":
+			row("Next", "Agents are stopped. Review Access in ygg open before resuming.")
+		case st.PrivateOnly:
+			row("Next", "Use the extension in a private window.")
+		case runtime.GOOS != "linux" || len(st.Browsers) > 0:
+			row("Next", "Open the sign-in page in a connected browser and ask your agent to sign in.")
+		case !ready && (st.FileAccess == "" || st.FileAccess == "off"):
+			row("Next", "Run ygg open to create or unlock a KeePass file and choose agent access.")
+		case !connected:
+			row("Next", "Ask your agent to sign in with AgentSurf’s Chromium. Review Connect in ygg open → Requests.")
+		default:
+			row("Next", "Ask your agent to sign in with AgentSurf and review Requests in ygg open.")
+		}
+	}
 	c, err := dialUser(ctx, false)
 	if errors.Is(err, proto.NewError(proto.DaemonUnavailable)) {
 		if set != nil && set.Default != "never" {
 			row("Sign-ins", "%s (browser)", signInLabel(set.BrowserAllow, false))
 		}
-		row("Running", "no. That is fine: it starts when a browser with the extension or an agent needs it.")
+		row("Running", "idle. Starts on demand.")
+		next(proto.Status{})
 		return nil
 	}
 	if err != nil {
@@ -300,8 +335,11 @@ func statusCmd(ctx context.Context, _ *command, args []string) error {
 		row("Sign-ins", "%s (browser)", signInLabel(st.Rules.BrowserAllow, st.Auto))
 	}
 	for _, p := range st.Providers {
-		row("Passwords", "%s: %s", p.Name, providerState(p))
+		if p.Name != "keepassxc" || len(st.Browsers) != 0 || p.State != "not_running" || runtime.GOOS != "linux" {
+			row("Passwords", "%s: %s", p.Name, providerState(p))
+		}
 	}
+	next(st)
 	return nil
 }
 

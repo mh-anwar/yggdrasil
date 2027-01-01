@@ -357,6 +357,17 @@ func (u *ui) choose(entry ptr) {
 }
 
 func (u *ui) start(create bool) {
+	if !create && remembered().welcome(u.path) && u.File.Agents() == nil {
+		b := u.form("Welcome to Yggdrasil")
+		note(b, "Keep your passwords in an encrypted file and choose when an agent can sign in for you.")
+		first := named(u.button(b, "_Create a password file", func() { u.fileForm(true) }), "primary")
+		u.button(b, "_Open a KeePass file I have", func() { u.fileForm(false) })
+		u.show(first)
+		return
+	}
+	u.fileForm(create)
+}
+func (u *ui) fileForm(create bool) {
 	title := "Unlock a KeePass file"
 	if create {
 		title = "Create a KeePass file"
@@ -368,7 +379,7 @@ func (u *ui) start(create bool) {
 	u.agents = u.File.Agents() != nil
 	b := u.form(title)
 	if !create && u.path == "" {
-		note(b, "Yggdrasil keeps your logins in an encrypted KeePass file. You choose when agents can use them to sign in.")
+		note(b, "Browse to a password-only KeePass 4 file.")
 	}
 	if !create && u.agents && u.Controls.CanStopAgents() {
 		if stopped, err := u.Controls.Agents("status"); err != nil || !stopped {
@@ -460,7 +471,7 @@ func (u *ui) start(create bool) {
 		}
 	}
 	named(u.button(buttons, action, open), "primary")
-	u.button(buttons, other, func() { u.start(!create) })
+	u.button(buttons, other, func() { u.fileForm(!create) })
 	if create {
 		u.on(confirm, "activate", open)
 		u.on(pass, "activate", func() { gtk_widget_grab_focus(confirm) })
