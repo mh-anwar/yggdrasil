@@ -52,7 +52,7 @@ await test('in browsers', { concurrency: 2 }, all => Promise.all(runs.map(([titl
       // Six digits also turn up by chance inside the many long numbers and time stamps of a profile.
       const digit = i => data[i] >= 48 && data[i] <= 57;
       if (/^\d+$/.test(s) && (digit(at - 1) || digit(at + form.length))) continue;
-      found.add(`${name}: secret ${wanted.indexOf(s)} in ${JSON.stringify(data.subarray(Math.max(0, at - 30), at + form.length + 30).toString('latin1'))}`);
+      found.add(`${name}: fixture ${wanted.indexOf(s)} at byte ${at}`);
     }
     assert.deepEqual([...found], []);
   });

@@ -127,7 +127,10 @@ func (p *Provider) Get(ctx context.Context, s site.Site, id string, f vault.Fiel
 		case vault.Username:
 			v = l.Login
 		case vault.Code:
-			v = l.TOTP
+			if l.TOTP == "" {
+				return vault.Secret{}, vault.ErrNoField
+			}
+			return vault.NewAuthenticator([]byte(l.TOTP), "")
 		default:
 			for _, fields := range l.StringFields {
 				if x, ok := fields["KPH: "+string(f)]; ok {

@@ -14,6 +14,7 @@ const (
 	TabBusy           = "tab_busy"
 	TabNotLoaded      = "tab_not_loaded"
 	TabHidden         = "tab_hidden"
+	PrivateTabOnly    = "private_tab_only"
 	NotHTTPS          = "not_https"
 	NoSiteAccess      = "no_site_access"
 	NoForm            = "no_form"
@@ -55,6 +56,7 @@ var errorTexts = map[string]string{
 	"ambiguous_tab":      "Several tabs show that address. Call again with the choice of one of these tabs.",
 	"tab_busy":           "A sign-in is already running in that tab.",
 	"tab_not_loaded":     "The browser has not loaded that tab, so nothing was filled. Load its page, then call sign_in again.",
+	"private_tab_only":   "Sign-in requires a private window confirmed by the Yggdrasil extension.",
 	"tab_hidden":         "The page has a sign-in form that browsers only draw while the tab is shown. Show that tab with your browser tool, then call sign_in again.",
 	"not_https":          "Passwords are only filled on https pages, or on localhost.",
 	"no_site_access":     "The user has not given the extension access to this site.",

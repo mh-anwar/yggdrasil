@@ -62,10 +62,12 @@ func init() { // not a literal, since help refers back to the list
 	commands = []*command{
 		{"install", "[--browser LIST] [--agent LIST] [--dry-run]", "connect your browsers and agents with Yggdrasil", installHelp, installCmd},
 		{"uninstall", "[--purge]", "take back what install did", uninstallHelp, uninstallCmd},
-		{"status", "", "show what works and what to do next", "", statusCmd},
+		{"doctor", "[--json]", "check setup files offline and suggest repairs", "Checks installation records, configuration and rules. Starts no services and changes no settings. Use status for live connections.", doctorCmd},
+		{"status", "[--json]", "show what works and what to do next", "Use --json for a local sign-in readiness check. It does not start the background process.", statusCmd},
 		{"pair", "[keepassxc]", "connect to KeePassXC, once", pairHelp, pairCmd},
 		{"unlock", "<1password|bitwarden>", "unlock 1Password or Bitwarden until the computer restarts", unlockHelp, unlockCmd},
 		{"add-code", "<site> [--account NAME] [--image FILE]", "move an authenticator code from your phone", addCodeHelp, addCodeCmd},
+		{"check-code", "<site> [--account NAME]", "check whether your password manager can supply a code", checkCodeHelp, checkCodeCmd},
 		{"run", "[--agent NAME] NAME=<site>[#field] ... -- command", "run a command with API keys", runHelp, runCmd},
 		{"approve", "", "answer the questions of agents here instead of in the browser", approveHelp, approveCmd},
 		{"auto", "[on|off]", "let a small Claude model allow ordinary sign-ins without asking you", autoHelp, autoCmd},

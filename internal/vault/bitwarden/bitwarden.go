@@ -206,7 +206,7 @@ func (p *Provider) Get(ctx context.Context, s site.Site, id string, f vault.Fiel
 		if err != nil {
 			return vault.Secret{}, err
 		}
-		v = strings.TrimSpace(string(code))
+		return vault.NewAuthenticator(code, i.Login.TOTP)
 	default:
 		for _, x := range i.Fields {
 			if x.Name == string(f) {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/makiuchi-d/gozxing"
 	"github.com/makiuchi-d/gozxing/qrcode"
+	"github.com/mh-anwar/yggdrasil/internal/vault"
 )
 
 const key = "JBSWY3DPEHPK3PXP" // made up, as every key here
@@ -54,6 +55,8 @@ func TestRefusedForms(t *testing.T) {
 		"", "https://github.com", "not a key", "123456", "JBSW", "otpauth://totp/x", "otpauth://totp/x?secret=0189",
 		"otpauth://totp/x?secret=" + key + "&digits=4", "otpauth://totp/x?secret=" + key + "&digits=x",
 		"otpauth://totp/x?secret=" + key + "&period=0", "otpauth://totp/x?secret=" + key + "&algorithm=MD5",
+		"otpauth://totp/x?secret=" + key + "&secret=" + key, "otpauth://totp/x?secret=" + key + "&digits=6&digits=8",
+		"otpauth://totp/x?secret=" + key + "&period=%GG", "otpauth://totp/x?secret=" + key + "&issuer=x#fragment",
 		"otpauth-migration://offline", "otpauth-migration://offline?data=%%%", "otpauth-migration://offline?data=CgUKAw",
 		"otpauth-migration://offline?data=" + url.QueryEscape(base64.StdEncoding.EncodeToString([]byte{0x0a, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01})),
 	} {
@@ -64,6 +67,19 @@ func TestRefusedForms(t *testing.T) {
 			t.Errorf("the error repeats the input: %v", err)
 		}
 	}
+}
+
+func TestIssuerRoundTrip(t *testing.T) {
+	issuer := "A+B&digits=8"
+	code := Code{Issuer: issuer, Key: vault.NewSecret([]byte(key)), Algorithm: "SHA1", Digits: 6, Period: 30}
+	defer code.Key.Wipe()
+	link := code.Link()
+	defer link.Wipe()
+	got, _, err := Parse(string(link.Reveal()))
+	if err != nil || len(got) != 1 || got[0].Issuer != issuer || got[0].Digits != 6 {
+		t.Fatal("issuer changed the code settings", err)
+	}
+	got[0].Key.Wipe()
 }
 
 // field builds one length-delimited or number field of a protocol buffer.

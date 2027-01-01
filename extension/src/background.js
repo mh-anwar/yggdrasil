@@ -71,11 +71,11 @@ async function hasAccess(url) {
   try { return await api.permissions.contains({ origins: [`${u.protocol}//${u.hostname}/*`] }); } catch { return false; }
 }
 
-async function findTabs({ id, url, tab_id }) {
+async function findTabs({ id, url, tab_id, private_only }) {
   let reply = { match: 'none', tabs: [] };
   try {
     const tabs = await api.tabs.query({});
-    reply = matchTabs(url, tabs, tab_id);
+    reply = matchTabs(url, tabs, tab_id, private_only === true);
     if (reply.match === 'none' && parse(url) && !await hasAccess(url)) {
       // Addresses of such tabs are hidden from us. Naming one lets the daemon say what is wrong.
       const hidden = tabs.find(t => !t.url && (tab_id === undefined || t.id === tab_id));
@@ -94,6 +94,7 @@ let ticking = 0;
 async function start(m) {
   if (ops.has(m.id)) return;
   const op = {
+    privateOnly: m.private_only === true,
     id: m.id, tabId: m.tab_id, origin: m.origin, step: 0, phase: 'probe', since: Date.now(), port: null, doc: 0, docOrigin: null, filledDoc: -1,
     given: new Set(), sending: [], values: [], filled: null, settling: false, needs: [], action: null, submitAt: 0, moved: Date.now(), route: 0, gone: false, loading: false,
     streak: { key: '', n: 0 }, injecting: 0, blocked: false, weak: null, waiter: null, unseen: false,
@@ -106,6 +107,7 @@ async function start(m) {
   try { tab = await api.tabs.get(op.tabId); } catch { /* closed */ }
   if (op.phase !== 'probe') return;
   if (!tab) return finish(op, 'error', 'no_tab');
+  if (op.privateOnly && tab.incognito !== true) return finish(op, 'error', 'private_tab_only');
   if (tab.discarded) return finish(op, 'error', 'tab_not_loaded'); // no script can run there, and loading it is not ours to decide
   if (!await hasAccess(op.origin)) return finish(op, 'error', 'no_site_access');
   if (op.phase !== 'probe') return;
@@ -140,6 +142,8 @@ function pageConnected(port) {
   const s = port.sender;
   const op = [...ops.values()].find(o => o.tabId === s?.tab?.id && !o.port && ['probe', 'watch'].includes(o.phase));
   if (!op || s.id !== api.runtime.id || s.frameId !== 0 || !s.origin || parse(s.url)?.origin !== s.origin) return port.disconnect();
+  // Check the browser's sender on every document, including after a redirect.
+  if (op.privateOnly && s.tab.incognito !== true) { port.disconnect(); return finish(op, 'error', 'private_tab_only'); }
   op.injecting = 0;
   if (op.step === 0 && s.origin !== op.origin) { port.disconnect(); return finish(op, 'error', 'no_tab'); }
   op.port = port; op.doc++; op.docOrigin = s.origin; op.moved = Date.now(); op.streak = { key: '', n: 0 }; op.route = 0; op.gone = false; op.weak = null;
@@ -180,10 +184,13 @@ function twice(op, key) {
   return op.streak.n >= 2;
 }
 
+// Two different prompts can have the same verdict ("ask for the next form").
+const formKey = m => [m.route, m.needs, m.action, m.sendable, m.codeBy];
+
 function offered(op, m) {
   op.unseen = m.unseen.length > 0; // browsers stop animations in hidden tabs, so some forms never appear there
   const ready = m.ready === 'complete' || Date.now() - op.moved > 2500;
-  const settled = twice(op, JSON.stringify([m.needs, m.action, m.problem, m.codeBy, m.waitsFor, !!m.captcha]));
+  const settled = twice(op, JSON.stringify([formKey(m), m.problem, m.waitsFor, !!m.captcha, m.codeish]));
   if (!ready || !settled) return;
   if (m.problem) return finish(op, 'error', m.problem);
   if (m.needs.length) {
@@ -194,6 +201,7 @@ function offered(op, m) {
   if (Date.now() - op.moved > 1500) {
     if (m.captcha) return finish(op, 'needs_user', 'captcha');
     if (m.waitsFor && !m.busy) return finish(op, 'needs_user', m.waitsFor);
+    if (m.codeish && !m.busy) return finish(op, 'needs_user', 'unknown');
   }
 }
 
@@ -204,7 +212,7 @@ function watched(op, m) {
     given: op.given, changed, sameSite: looksSameSite(op.filledOrigin, op.docOrigin), age: Date.now() - op.submitAt,
   });
   op.weak = v?.weak ?? null;
-  const settled = twice(op, JSON.stringify(v));
+  const settled = twice(op, JSON.stringify(v?.form ? [v, formKey(m)] : v));
   if (v?.soon && settled && !op.loading && Date.now() - Math.max(op.moved, op.submitAt) > QUIET) return finish(op, v.weak.outcome, v.weak.reason);
   if (!v || v.weak || !settled) return;
   if (Date.now() - op.moved < SETTLE && (changed || !v.form)) return;
