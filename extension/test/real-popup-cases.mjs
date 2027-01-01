@@ -9,10 +9,10 @@ export default cases;
 
 const question = fixture('messages/approvals.json').message.items[0];
 const ask = (b, ...items) => b.daemon.send({ type: 'approvals', items });
-const sent = b => b.daemon.seen.filter(m => ['answer', 'get_rules', 'put_rule', 'delete_rule'].includes(m.type)).length;
+const sent = b => b.daemon.seen.filter(m => ['answer', 'get_rules', 'put_rule', 'delete_rule', 'sign_ins'].includes(m.type)).length;
 const popups = async b => (await b.help('tabs', 'query', {})).filter(t => t.url.includes('/popup.html'));
 
-const connects = `(() => { const port = (window.wrappedJSObject?.browser ?? globalThis.browser ?? chrome).runtime.connect({ name: 'popup' }); setTimeout(() => { port.postMessage({ t: 'answer', id: 'x', decision: 'allow_always' }); port.postMessage({ t: 'put_rule', rule: { agent: '*', site: '*', use: '*', action: 'allow' } }); port.postMessage({ t: 'get_rules' }); }, 700); return 1; })()`; // later, when somebody would be listening
+const connects = `(() => { const port = (window.wrappedJSObject?.browser ?? globalThis.browser ?? chrome).runtime.connect({ name: 'popup' }); setTimeout(() => { port.postMessage({ t: 'answer', id: 'x', decision: 'allow_always' }); port.postMessage({ t: 'put_rule', rule: { agent: '*', site: '*', use: '*', action: 'allow' } }); port.postMessage({ t: 'get_rules' }); port.postMessage({ t: 'sign_ins', mode: 'allow' }); }, 700); return 1; })()`; // later, when somebody would be listening
 const refused = p => until('the refusal', () => p.js(`document.getElementById('trouble').textContent.includes('toolbar')`));
 
 for (const query of ['', '?window']) {

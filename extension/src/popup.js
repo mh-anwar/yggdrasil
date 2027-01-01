@@ -103,10 +103,44 @@ const actionsFor = r => (r.use === 'code' ? ['never'] : r.use === '*' || (r.use 
 let draft = 0;
 $('add').addEventListener('input', () => draft++);
 
-function showRules({ rules, default: other, draft: saved }) {
+let currentMode;
+addEventListener('focus', () => { if (currentMode && !$('mode').disabled) askRules(); });
+function showMode(mode, pending = false) {
+  currentMode = mode;
+  $('sign-ins').hidden = !mode;
+  $('mode').disabled = !!closed || pending;
+  $('mode').value = pending ? 'allow' : mode;
+  $('confirm-mode').hidden = $('cancel-mode').hidden = !pending;
+  $('mode-note').textContent = pending
+    ? 'Any agent can sign in to saved sites, including sensitive accounts. This stays on after restart.'
+    : mode === 'allow'
+      ? 'Any agent can sign in to saved sites. Ask and never rules still apply. KeePassXC may still ask.'
+      : mode === 'check' ? 'Claude checks ordinary sign-ins until Yggdrasil stops.'
+      : 'Rules still apply. For “Ask only when unsure”, run ygg auto check in your terminal.';
+}
+function changeMode(mode) {
+  showMode(currentMode);
+  $('mode').disabled = true;
+  port.postMessage({ t: 'sign_ins', mode });
+}
+$('mode').addEventListener('change', e => {
+  if (!e.isTrusted || closed || performance.now() - movedAt <= GUARD) return showMode(currentMode);
+  if ($('mode').value === 'allow') {
+    showMode(currentMode, true);
+    movedAt = performance.now();
+  } else changeMode('ask');
+});
+press($('confirm-mode'), 'click', () => changeMode('allow'));
+press($('cancel-mode'), 'click', () => showMode(currentMode));
+
+function showRules({ rules, default: other, draft: saved, mode }) {
+  showMode(other === 'never' && mode !== 'allow' ? undefined : mode);
   if (saved === draft) $('new-site').value = '';
   movedAt = performance.now();
-  $('rules-note').textContent = `${saved === undefined ? '' : 'Rule saved. '}Everything without a rule: ${other === 'never' ? 'never' : 'ask'}.`;
+  const fallback = mode === 'allow' ? 'Without a rule, browser sign-ins are allowed. Other requests still ask.'
+    : mode === 'check' ? 'Claude checks sign-ins without a rule. Commands still ask.'
+    : `Everything without a rule: ${other === 'never' ? 'never' : 'ask'}.`;
+  $('rules-note').textContent = (saved === undefined ? '' : 'Rule saved. ') + fallback;
   $('rules').replaceChildren(...rules.map(r => {
     const use = USES[r.use] ?? r.use, what = `${r.agent}${r.through ? ' through ' + r.through : ''}, ${r.site}, ${use}${r.program ? ', ' + r.program : ''}`;
     const select = make('select', { 'aria-label': 'Answer for ' + what }, ...actionsFor(r).map(a => make('option', { value: a, selected: a === r.action }, a)));
@@ -145,6 +179,7 @@ function rulesAvailable(connected) {
   if (connected && $('add').disabled) $('rules-note').textContent = '';
   $('add').disabled = !connected;
   if (!connected) {
+    showMode(undefined);
     $('rules').replaceChildren();
     $('rules-note').textContent = 'Reconnect to Yggdrasil to view or change rules.';
   }
@@ -164,19 +199,26 @@ function open() {
       $('trouble').textContent = m.connected ? '' : TROUBLE[m.trouble] ?? 'Connecting…';
       $('trouble').hidden = m.connected;
       rulesAvailable(m.connected);
-      if (m.connected && $('rules-box').open && !$('rules').childElementCount) askRules();
+      if (m.connected && !currentMode) askRules();
       if (m.closed !== closed) { // every card is made anew, with or without buttons
         closed = m.closed;
         answered.clear();
         for (const c of cards.values()) c.el.remove();
         cards.clear();
+        showMode(currentMode);
         if ($('rules-box').open) askRules();
       }
       $('notice').textContent = m.notice ?? '';
       $('notice').hidden = !m.notice;
       show(latest = m.approvals);
     } else if (m.t === 'rules') showRules(m);
-    else if (m.t === 'error') { $('rules-note').textContent = m.message; if (m.code !== 'rules_invalid') askRules(); }
+    else if (m.t === 'error') {
+      $('rules-note').textContent = m.message;
+      $('notice').textContent = m.message;
+      $('notice').hidden = false;
+      if (m.code === 'rules_invalid') showMode(undefined);
+      else askRules();
+    }
   });
   port.onDisconnect.addListener(() => {
     if (refused) return;

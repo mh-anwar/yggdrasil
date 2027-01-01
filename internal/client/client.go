@@ -310,6 +310,10 @@ func (c *Client) Auto(ctx context.Context, command string) error {
 	return c.call(ctx, proto.Auto{On: command != "", Command: command}, nil)
 }
 
+func (c *Client) SignIns(ctx context.Context, mode string) error {
+	return c.call(ctx, proto.SignIns{Mode: mode}, nil)
+}
+
 // Stop ends the daemon.
 func (c *Client) Stop(ctx context.Context) error { return c.call(ctx, proto.Stop{}, nil) }
 

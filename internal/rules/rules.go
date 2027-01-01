@@ -37,9 +37,10 @@ const (
 
 // Set is a valid rules file. It is not changed after it was made.
 type Set struct {
-	Version int          `json:"version"`
-	Default string       `json:"default"`
-	Rules   []proto.Rule `json:"rules"`
+	BrowserAllow bool         `json:"allow_browser_sign_ins,omitempty"`
+	Version      int          `json:"version"`
+	Default      string       `json:"default"`
+	Rules        []proto.Rule `json:"rules"`
 }
 
 // Load reads and validates the file; the error names the line or rule. A
@@ -71,6 +72,9 @@ func Parse(b []byte) (*Set, error) {
 	}
 	if s.Default != string(Ask) && s.Default != string(Never) {
 		return nil, errors.New(`"default" must be "ask" or "never"`)
+	}
+	if s.BrowserAllow && s.Default == string(Never) {
+		return nil, errors.New(`"allow_browser_sign_ins" requires "default": "ask"`)
 	}
 	for i, r := range s.Rules {
 		if err := Check(r); err != nil {
@@ -221,6 +225,8 @@ func (s *Set) DecideFor(agent, use, host string, w Way) Action {
 	case found[Ask]:
 		return Ask
 	case found[Allow]:
+		return Allow
+	case use == SignIn && w.Through == "" && s.BrowserAllow && s.Default == string(Ask):
 		return Allow
 	}
 	return Action(s.Default)

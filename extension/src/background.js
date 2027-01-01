@@ -335,7 +335,7 @@ function answerPopup(m) {
   const { port, draft } = asked.get(m.id) ?? {};
   asked.delete(m.id);
   if (['remote_controlled', 'terminal_only'].includes(m.code)) { closed = m.code; tellPopups(); }
-  try { port?.postMessage(m.type === 'rules' ? { t: 'rules', draft, default: m.default, rules: m.rules } : { t: 'error', code: m.code, message: m.message }); } catch { /* closed */ }
+  try { port?.postMessage(m.type === 'rules' ? { t: 'rules', draft, mode: m.mode, default: m.default, rules: m.rules } : { t: 'error', code: m.code, message: m.message }); } catch { /* closed */ }
 }
 
 async function popupConnected(port) {
@@ -348,11 +348,11 @@ async function popupConnected(port) {
     if (m.t === 'answer') {
       notice = null;
       send({ type: 'answer', id: m.id, decision: m.decision, ...(m.account_id ? { account_id: m.account_id } : {}) });
-    } else if (['get_rules', 'put_rule', 'delete_rule'].includes(m.t)) {
+    } else if (['get_rules', 'put_rule', 'delete_rule', 'sign_ins'].includes(m.t)) {
       if (!welcome) return;
       const id = 'r' + ++requests;
       asked.set(id, { port, draft: m.draft });
-      send({ type: m.t, id, ...(m.rule ? { rule: m.rule } : {}) });
+      send({ type: m.t, id, ...(m.t === 'sign_ins' ? { mode: m.mode } : {}), ...(m.rule ? { rule: m.rule } : {}) });
     }
   });
   connect();

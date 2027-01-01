@@ -64,6 +64,7 @@ func TestInvalid(t *testing.T) {
 		``, `null`, `[]`, `{}`, `{"version":2,"default":"ask","rules":[]}`, `{"version":1,"default":"allow","rules":[]}`,
 		`{"version":1,"rules":[]}`, `{"version":1,"default":"ask","rules":[]} x`, `{"version":1,"default":"ask","rules":[]}{}`,
 		`{"version":1,"default":"ask","rule":[]}`,
+		`{"version":1,"default":"never","allow_browser_sign_ins":true}`,
 		`{"version":1,"default":"ask","rules":[` + good + `],"rules":[]}`,
 		`{"version":1,"default":"ask","rules":[` + good + `],"Rules":[]}`,
 		`{"version":1,"default":"ask","rules":[{"agent":"a","site":"x.test","use":"*","action":"never","action":"allow"}]}`,
@@ -247,5 +248,28 @@ func TestThrough(t *testing.T) {
 	ask, _ := s.With(proto.Rule{Agent: "a", Site: "x.test", Use: Any, Action: "ask"})
 	if ask.DecideFor("a", SignIn, "x.test", surf) != Ask {
 		t.Error("nor does ask")
+	}
+}
+
+func TestBrowserDefault(t *testing.T) {
+	s, err := Parse([]byte(`{"version":1,"default":"ask","allow_browser_sign_ins":true,"rules":[
+ {"agent":"*","site":"example.com","use":"sign_in","action":"never"},
+ {"agent":"*","site":"example.org","use":"sign_in","action":"ask"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		host, use, through string
+		want               Action
+	}{
+		{"mail.example.com", SignIn, "", Never},
+		{"example.org", SignIn, "", Ask},
+		{"example.net", SignIn, "", Allow},
+		{"example.net", SignIn, "agentsurf", Ask},
+		{"example.net", Command, "", Ask},
+	} {
+		if got := s.DecideFor("claude", c.use, c.host, Way{Through: c.through}); got != c.want {
+			t.Errorf("%+v: got %s", c, got)
+		}
 	}
 }

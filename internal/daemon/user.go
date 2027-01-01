@@ -249,7 +249,7 @@ func (s *server) status(ctx context.Context) proto.Status {
 	s.mu.Unlock()
 	out.Auto = s.auto.on()
 	if set, err := s.rules(); err == nil {
-		out.Rules = proto.RulesState{OK: true, Count: len(set.Rules)}
+		out.Rules = proto.RulesState{OK: true, BrowserAllow: set.BrowserAllow, Count: len(set.Rules)}
 	}
 	return out
 }

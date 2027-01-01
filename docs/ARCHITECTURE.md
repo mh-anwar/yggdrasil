@@ -112,8 +112,8 @@ host      {"type":"error","code":"daemon_unavailable","message":"Yggdrasil could
 | Role | Used by | May send |
 |---|---|---|
 | `agent` | `ygg mcp`, `ygg run` | `sign_in`, `secrets`, `cancel` |
-| `user` | other `ygg` commands | `status`, `pair`, `unlock`, `add_code`, `check_code`, `questions`, `answer`, `auto`, `stop`, `cancel` |
-| `browser` | native host | `tabs`, `form`, `done`, `answer`, `get_rules`, `put_rule`, `delete_rule`, `pong` |
+| `user` | other `ygg` commands | `status`, `pair`, `unlock`, `add_code`, `check_code`, `questions`, `answer`, `sign_ins`, `auto`, `stop`, `cancel` |
+| `browser` | native host | `tabs`, `form`, `done`, `answer`, `sign_ins`, `get_rules`, `put_rule`, `delete_rule`, `pong` |
 | `surface` | a program with pages of its own, such as agentsurf | `sign_in`, `cancel`, `tabs`, `form`, `done`, `pong` |
 
 A `surface` browses by itself and does the extension's part for its own pages: it finds its tabs, fills and clears. Its hello names the agent it works for and itself; that name may not contain the name of a real browser. Its `sign_in` looks only at its own tabs, and nobody else's finds them. It gets no `approvals`, and cannot answer questions or read or change rules. Everything it does is shown and recorded with its name: "claude through agentsurf" (section 6).
@@ -182,6 +182,7 @@ user      {"type":"add_code","id":"6","url":"https://github.com","account":"mo@e
 daemon    {"type":"error","id":"6","code":"manual_step","message":"This password manager cannot take the code from another program. Follow the steps shown.","vault":"keepassxc","name":"GitHub"}
 user      {"type":"check_code","id":"12","url":"https://example.org","account":"demo"}
 daemon    {"type":"result","id":"12","result":{}}
+user      {"type":"sign_ins","id":"9","mode":"allow"}
 user      {"type":"auto","id":"10","on":true,"command":"/home/mo/.local/bin/claude"}
 user      {"type":"auto","id":"11","on":false}
 user      {"type":"stop","id":"7"}
@@ -242,16 +243,17 @@ extension {"type":"answer","id":"a1","decision":"allow_always","account_id":"kee
 extension {"type":"answer","id":"a1","decision":"refuse"}
 daemon    {"type":"error","id":"a1","code":"internal","message":"Something went wrong inside Yggdrasil. Nothing secret is in this message."}
 daemon    {"type":"error","id":"a1","code":"remote_controlled","message":"This browser is under remote control, or Yggdrasil cannot tell. So it cannot answer questions or change rules. The user can run in a terminal: ygg approve"}
+extension {"type":"sign_ins","id":"r0","mode":"ask"}
 extension {"type":"get_rules","id":"r1"}
 extension {"type":"put_rule","id":"r2","rule":{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}}
 extension {"type":"put_rule","id":"r4","rule":{"agent":"claude","site":"github.com","use":"command","program":"/usr/bin/gh","action":"allow"}}
 extension {"type":"put_rule","id":"r5","rule":{"agent":"claude","through":"agentsurf","site":"github.com","use":"sign_in","action":"allow"}}
 extension {"type":"delete_rule","id":"r3","rule":{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}}
-daemon    {"type":"rules","id":"r1","default":"ask","rules":[{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}]}
+daemon    {"type":"rules","id":"r1","mode":"ask","default":"ask","rules":[{"agent":"claude","site":"github.com","use":"sign_in","action":"allow"}]}
 daemon    {"type":"error","id":"r1","code":"rules_invalid","message":"The rules file has a mistake, so everything is refused until the user fixes it."}
 ```
 
-`approvals` is always the complete list and goes to every browser on connecting and on each change. `decision` is `allow_once`, `allow_always`, `refuse` or `never`; the first answer counts, later ones are ignored. `account_id` is required with an allowing answer when several accounts were offered. For a command, `program`, `inline` and `replaceable` are as in the request, and `keys` lists what it gets; all keys from the same site and account are one question. `through` is there when a surface asks, and names it. `always` is false when a rule for this agent and host would not lead to `allow`, because an `ask` or `never` rule that covers more wins, the host is a public suffix, or the command is `inline` or `replaceable`: the popup then offers no *Always allow* and says why. If the rule of an *Always allow* or *Never* cannot be saved, the answer still counts this once and the browser gets an `error` with the id of the question. `get_rules`, `put_rule` and `delete_rule` answer with `rules`; `put_rule` replaces the rule with the same agent, `through`, site, use and program.
+`approvals` is always the complete list and goes to every browser on connecting and on each change. `decision` is `allow_once`, `allow_always`, `refuse` or `never`; the first answer counts, later ones are ignored. `account_id` is required with an allowing answer when several accounts were offered. For a command, `program`, `inline` and `replaceable` are as in the request, and `keys` lists what it gets; all keys from the same site and account are one question. `through` is there when a surface asks, and names it. `always` is false when a rule for this agent and host would not lead to `allow`, because an `ask` or `never` rule that covers more wins, the host is a public suffix, or the command is `inline` or `replaceable`: the popup then offers no *Always allow* and says why. If the rule of an *Always allow* or *Never* cannot be saved, the answer still counts this once and the browser gets an `error` with the id of the question. `get_rules`, `sign_ins`, `put_rule` and `delete_rule` answer with `rules`; `put_rule` replaces the rule with the same agent, `through`, site, use and program.
 
 Sequences for the common cases are in `testdata/protocol/conversations/`.
 
@@ -540,10 +542,10 @@ One closed list. Texts are fixed; text from a password manager, a page or the sy
 | `denied_by_rule` | a never rule | The user's rules do not allow this. Do not try again. |
 | `refused_by_user` | answer refuse or never | The user refused. |
 | `no_answer` | 120 s passed, or too many questions are open | The user did not answer in time, so this counts as a refusal. They can answer in a terminal: ygg approve, which also waits for the next question. Tell them, and try again when they are there. |
-| `remote_controlled` | answer, put_rule or delete_rule from a browser that runs under remote control, or cannot be identified | This browser is under remote control, or Yggdrasil cannot tell. So it cannot answer questions or change rules. The user can run in a terminal: ygg approve |
+| `remote_controlled` | answer, sign_ins, put_rule or delete_rule from a browser that runs under remote control, or cannot be identified | This browser is under remote control, or Yggdrasil cannot tell. So it cannot answer questions or change rules. The user can run in a terminal: ygg approve |
 | `terminal_only` | the same with "answers": "terminal" in config.json | The settings allow answers and new rules only in a terminal. The user can run there: ygg approve |
 | `question_closed` | answer of a user to a question that is not open, or for an account it does not offer | This question is not open any more, or it does not offer that account. |
-| `not_by_hand` | answer, or auto with on, from a ygg that was not started by hand in a terminal window | Only the user can do this, in a terminal window on their own screen. Ask them to do it. |
+| `not_by_hand` | answer, sign_ins or auto with on, from a ygg that was not started by hand in a terminal window | Only the user can do this, in a terminal window on their own screen. Ask them to do it. |
 | `no_judge` | auto with on, and claude is missing, not signed in with a subscription, or gives no usable answer | Claude Code could not be used for the automatic check, so it stays off. |
 | `rules_invalid` | rules.json does not parse or validate | The rules file has a mistake, so everything is refused until the user fixes it. |
 | `vault_not_running` | no KeePassXC socket; op or bw not found | The password manager is not running, or its browser integration is off. |
@@ -833,7 +835,7 @@ QR reading uses `gozxing`. It read codes of 80 to 900 characters, skewed by 3 %;
 - **`allow` for commands must name the program.** Without that, a web page could talk an agent into running any program with the key. So `use: "command"` with `allow` and no `program`, and `use: "*"` with `allow`, make the file invalid, with a message that says what to add. `ask` and `never` may leave `program` out and then cover all programs.
 - `use: "code"` may only be `never`. It keeps codes for that site to the user while passwords still work. `Decide` for `code` answers `never` if a `never` rule for `code` or `*` matches, else `allow`: the sign-in itself was already decided.
 - `default` is `ask` or `never`; a missing file means `{"version":1,"default":"ask","rules":[]}`. So nothing is released before the user said so once.
-- **Of all rules that match, the strictest wins: `never`, then `ask`, then `allow`.** Order and detail do not matter. No match: `default`. An `allow` for one agent works beside the default, but not beside an `ask` that also covers it.
+- **Of all rules that match, the strictest wins: `never`, then `ask`, then `allow`.** Order and detail do not matter. No match: `default`, with the browser exception below. An `allow` for one agent works beside the default, but not beside an `ask` that also covers it.
 - For commands, a `never` rule that matches any address of the entry also refuses, where the provider tells the addresses (KeePassXC does not). An address of which no host can be read, such as a pattern, counts as matching if the agent has any `never` rule for commands.
 - Unknown fields or values make the file invalid. An invalid file refuses everything (`rules_invalid`); `ygg rules` shows the mistake.
 - **An `allow` reaches through a surface only if it names it.** A surface is handed the password and the code itself, where in a browser our own extension takes them. So what the user allowed an agent in the browser does not count for `claude` through `agentsurf`: the first use of it on a site is a question, which shows both names, and *Always allow* writes a rule with `through`. *Never* does so, too. `ask` and `never` without `through` cover every way, so a `never` for an agent also holds when it comes through a surface.
@@ -858,9 +860,15 @@ QR reading uses `gozxing`. It read codes of 80 to 900 characters, skewed by 3 %;
 - How the browser is read: Linux `/proc` **[tried]** (Chromium rewrites its own command line there to one text without separators), macOS `sysctl` **[untried]**, Windows `NtQueryInformationProcess` **[untried]**. Where that fails, `ygg approve` is the way.
 - At most 5 open questions for one agent and 20 in all; more are refused.
 
+**Browser sign-ins.** The optional boolean `allow_browser_sign_ins` in `rules.json` defaults to false. When true, `DecideFor` treats an unmatched `sign_in` with no `through` and default `ask` as `allow`. A default of `never` cannot be relaxed this way. Explicit rules, address and tab checks, code restrictions, surfaces and commands are unchanged. As with other allows, multiple matches return `ambiguous_account` until the caller selects a unique entry. History records the sign-in as `decision: "rule"`. A later step on a different host checks whether the initial permission still holds before relying on it.
+
+`sign_ins` accepts `ask` or `allow` from the toolbar popup with permission to edit rules, or the user role with the same local terminal check as enabling the model. The user gets an empty result, the popup gets fresh rules. Agents and surfaces cannot send it. The existing file permissions and same-user limitations apply. Writes use the rules lock, atomic replacement and history (`use: "sign_ins"`, outcome `ask` or `allow`, via `browser` or `terminal`). Either choice stops the model. A successful model setup clears the saved allow, so stopping it returns to asking. Browser `rules.mode` reports `ask`, `allow` or `check`. User status exposes `rules.allow_browser_sign_ins` when true. The CLI also reads the file when the daemon is idle.
+
+KeePassXC still makes its own decision. Remembering approval in its prompt applies to the selected entry for that site. Keep its global approval prompts on.
+
 ### 6.1 The automatic check
 
-Off by default. `ygg auto on` turns it on: it says what is sent and to whom, wants the word yes, and then the daemon tries it once with a made-up site. It is held in the daemon's memory only, and the daemon then does not end by itself; `ygg auto off`, `ygg stop` and a restart end it. **There is no file for it**, so nothing can be written that would turn it on, and other programs cannot write into the daemon. `on` is accepted only from a terminal window as above, and not over ssh; `off` from any `ygg`. Turning it on or off is in the history.
+Off by default. `ygg auto check` (also `ygg auto on`) turns it on: it says what is sent and to whom, wants the word yes, and then the daemon tries it once with a made-up site. It is held in the daemon's memory only, and the daemon then does not end by itself; `ygg auto off`, `ygg stop` and a restart end it. **There is no file for it**, so nothing can be written that would turn it on, and other programs cannot write into the daemon. `on` is accepted only from a terminal window as above, and not over ssh; The legacy protocol can stop the model from any `ygg`. The CLI aliases `off` to `ask`, which changes the saved default and requires the local terminal. Turning it on or off is in the history.
 
 It is asked only about a sign-in for which no rule was found and `default` is `ask`. In this order, each of these goes to the user without asking the model:
 
@@ -1136,7 +1144,7 @@ Every method returns `*proto.Error` for an `error` message. Cancelling `ctx` sen
 
 End to end, off-screen, own HOME, `XDG_RUNTIME_DIR`, D-Bus and Xvfb, processes stopped by saved PID, all under `nice -n 19`; reuse `test/e2e.js` for KeePassXC and its pairing dialog: real `ygg`, real KeePassXC with a made-up database, both browsers at once. Sign in with a code in each; a tab open in both browsers is `ambiguous_tab`; a question answered in the popup; `never`; a locked database; a command whose output repeats the key; focus and typing in another window undisturbed (the prototype's test). Then search every reply, file and strace record for the secrets, and check section 10.3.
 
-Command line: `ygg install | uninstall [--purge] | doctor [--json] | status [--json] | pair | unlock <provider> | add-code <site> [--account NAME] [--image FILE] | check-code <site> [--account NAME] | run [--agent N] NAME=<site>[#field] ... -- command | approve | auto [on|off] | rules | history [--clear] | stop | version`. `ygg run` streams output and returns the command's exit code; 125 if it was refused.
+Command line: `ygg install | uninstall [--purge] | doctor [--json] | status [--json] | pair | unlock <provider> | add-code <site> [--account NAME] [--image FILE] | check-code <site> [--account NAME] | run [--agent N] NAME=<site>[#field] ... -- command | approve | auto [ask|check|allow] | rules | history [--clear] | stop | version`. `ygg run` streams output and returns the command's exit code; 125 if it was refused.
 
 Not tried against the real thing until someone does: `op`, `bw`, macOS, Windows, Edge, Brave, branded Chrome. The README lists them so.
 

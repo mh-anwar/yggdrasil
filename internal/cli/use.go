@@ -164,8 +164,8 @@ func parseRef(s string) (string, proto.SecretRef, error) {
 
 const rulesHelp = `
 Rules are changed in the Yggdrasil extension: click its button in the browser.
-"Always allow" and "Never" in ygg approve make rules, too. There is no other
-command for it, so that no agent stumbles on one. You can also edit the file
+"Always allow" and "Never" in ygg approve make rules, too. Use ygg auto to change the
+default for browser sign-ins. You can also edit the file
 yourself, for example to take a rule back.
 
 Of all rules that fit, the strictest wins: never, then ask, then allow.`
@@ -213,6 +213,8 @@ func rulesCmd(_ context.Context, _ *command, args []string) error {
 	}
 	if f.Default == "never" {
 		fmt.Println("Whatever no rule covers is refused.")
+	} else if set.BrowserAllow {
+		fmt.Println("Without a rule, browser sign-ins are allowed. Other requests still ask.")
 	} else {
 		fmt.Println("Whatever no rule covers, you are asked about in the browser.")
 	}
@@ -313,6 +315,8 @@ func historyLine(b []byte) string {
 		} else if u.Removed {
 			out = "deleted"
 		}
+	case "sign_ins":
+		who, what, out = "you", "browser sign-ins", signInLabel(u.Outcome == "allow", false)
 	case "auto":
 		who, what, out = "you", "automatic check", "turned "+u.Outcome
 	case "add_code":

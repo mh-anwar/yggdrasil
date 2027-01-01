@@ -390,3 +390,28 @@ test('the extension stops while a page is filled: the page empties itself', asyn
   await b.kill();
   await until('an empty field', () => b.eval(tab, 'document.forms[0].p.value === ""'), 1500);
 });
+
+test('popup: skipping questions needs confirmation and waits for the saved mode', async b => {
+  const initial = b.daemon.next(m => m.type === 'get_rules', 8000);
+  await withPopup(b, async p => {
+    const d = b.daemon;
+    const read = await initial;
+    const reply = (id, mode) => d.send({ type: 'rules', id, default: 'ask', rules: [], mode });
+    reply(read.id, 'ask');
+    await until('choice', () => p.js("!document.getElementById('sign-ins').hidden"));
+    await sleep(450);
+    await p.js("document.getElementById('mode').focus()");
+    if (b.kind === 'firefox') await p.key('\uE010');
+    else for (const type of ['keyDown', 'keyUp']) await p.cdp('Input.dispatchKeyEvent', { type, key: 'End', code: 'End', windowsVirtualKeyCode: 35 });
+    await until('confirmation', () => p.js("!document.getElementById('confirm-mode').hidden"));
+    assert.ok(!d.seen.slice(d.seen.indexOf(read)).some(m => m.type === 'sign_ins'));
+    await sleep(450);
+    const change = d.next(m => m.type === 'sign_ins', 8000);
+    await p.click('#confirm-mode');
+    const m = await change;
+    assert.equal(m.mode, 'allow');
+    assert.equal(await p.js("document.getElementById('mode').disabled"), true);
+    reply(m.id, 'allow');
+    await until('saved choice', () => p.js("document.getElementById('mode').value === 'allow' && !document.getElementById('mode').disabled"));
+  });
+});

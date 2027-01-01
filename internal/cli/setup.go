@@ -218,16 +218,24 @@ func statusCmd(ctx context.Context, _ *command, args []string) error {
 		}
 	}
 
-	if set, err := rules.Load(paths.Rules()); err != nil {
+	set, rulesErr := rules.Load(paths.Rules())
+	if rulesErr != nil {
 		row("Rules", "the file has a mistake, so everything is refused. Run: ygg rules")
 	} else {
 		v := ruleList(set)
-		row("Rules", "%d, and otherwise: %s. To see them, run: ygg rules", len(v.Rules), v.Default)
+		if v.Default == "never" {
+			row("Rules", "%d, otherwise: never. Run: ygg rules", len(v.Rules))
+		} else {
+			row("Rules", "%d. To see them, run: ygg rules", len(v.Rules))
+		}
 	}
 
 	row("Codes", "Check an entry with ygg check-code SITE or set it up with ygg add-code SITE.")
 	c, err := dialUser(ctx, false)
 	if errors.Is(err, proto.NewError(proto.DaemonUnavailable)) {
+		if set != nil && set.Default != "never" {
+			row("Sign-ins", "%s (browser)", signInLabel(set.BrowserAllow, false))
+		}
 		row("Running", "no. That is fine: it starts when a browser with the extension or an agent needs it.")
 		return nil
 	}
@@ -260,8 +268,8 @@ func statusCmd(ctx context.Context, _ *command, args []string) error {
 		}
 		row("Browser", "%s connected, extension %s%s", b.Browser, b.Version, note)
 	}
-	if st.Auto {
-		row("Automatic", "on: ordinary sign-ins may be allowed without asking you. Run: ygg auto")
+	if st.Rules.OK && set != nil && set.Default != "never" {
+		row("Sign-ins", "%s (browser)", signInLabel(st.Rules.BrowserAllow, st.Auto))
 	}
 	for _, p := range st.Providers {
 		row("Passwords", "%s: %s", p.Name, providerState(p))

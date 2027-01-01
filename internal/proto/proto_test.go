@@ -85,7 +85,7 @@ func TestMessages(t *testing.T) {
 				t.Errorf("a surface and %s: %v", f.Type, got)
 			}
 			for _, r := range []string{RoleAgent, RoleUser, RoleBrowser} {
-				want := r == role && f.Type != "hello" || f.Type == "cancel" && r != RoleBrowser || f.Type == "answer" && r != RoleAgent
+				want := r == role && f.Type != "hello" || f.Type == "cancel" && r != RoleBrowser || (f.Type == "answer" || f.Type == "sign_ins") && r != RoleAgent
 				if Allowed(r, f.Type) != want {
 					t.Errorf("Allowed(%s, %s) = %v", r, f.Type, !want)
 				}

@@ -65,6 +65,8 @@ func (a *auto) set(command string) (changed bool) {
 // shows that it works.
 func (s *server) setAuto(ctx context.Context, m proto.Auto) error {
 	if !m.On {
+		s.rulesMu.Lock()
+		defer s.rulesMu.Unlock()
 		if s.auto.set("") {
 			history.Append(history.Entry{Use: "auto", Outcome: "off", Via: "terminal"})
 		}
@@ -83,8 +85,13 @@ func (s *server) setAuto(ctx context.Context, m proto.Auto) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	s.rulesMu.Lock()
+	defer s.rulesMu.Unlock()
 	if _, now := s.auto.state(); now != turn { // turned off meanwhile
 		return proto.NewError(proto.Cancelled)
+	}
+	if err := s.browserDefault("ask", "terminal"); err != nil {
+		return err
 	}
 	if history.Append(history.Entry{Use: "auto", Outcome: "on", Via: "terminal"}) != nil {
 		return proto.NewError(proto.Internal) // not without a record

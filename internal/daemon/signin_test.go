@@ -120,6 +120,7 @@ func TestOrderOfChecks(t *testing.T) {
 		"no entry":                    {rules: allowAll, url: "https://none.org", tab: &proto.FoundTab{TabID: 1, Origin: "https://none.org", Access: true}, want: proto.NoEntry, vault: "find"},
 		"no entry, before asking":     {rules: `{"version":1,"default":"ask"}`, url: "https://none.org", tab: &proto.FoundTab{TabID: 1, Origin: "https://none.org", Access: true}, want: proto.NoEntry, vault: "find"},
 		"several accounts":            {rules: allowAll, url: "https://example.com", tab: &proto.FoundTab{TabID: 1, Origin: "https://example.com", Access: true}, want: proto.AmbiguousAccount, vault: "find"},
+		"several accounts with saved browser default": {rules: `{"version":1,"default":"ask","allow_browser_sign_ins":true}`, url: "https://example.com", tab: &proto.FoundTab{TabID: 1, Origin: "https://example.com", Access: true}, want: proto.AmbiguousAccount, vault: "find"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			bubble(t, func(h *harness) {

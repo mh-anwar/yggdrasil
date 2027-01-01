@@ -35,3 +35,9 @@ summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 button { overflow-wrap: anywhere; }
 #add label { display: grid; grid-template-columns: 64px 1fr; gap: 8px; align-items: center; }
 #add input, #add select { width: 100%; min-width: 0; }
+
+#sign-ins { border-block: 1px solid var(--line); padding: 10px 0; margin: 12px 0 4px; }
+#sign-ins label { display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
+#mode { max-width: 60%; }
+#mode-note { margin: 6px 0 0; }
+#sign-ins button { margin-top: 8px; }

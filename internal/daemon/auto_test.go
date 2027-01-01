@@ -439,3 +439,60 @@ func TestAutoIsNotTalkedRound(t *testing.T) {
 		h.logged(`"controlled":true`)
 	})
 }
+
+// Unlike a model verdict, the browser default survives a new daemon. It must
+// also stop applying before the next fill when the user turns it off.
+func TestBrowserSignIns(t *testing.T) {
+	bubble(t, func(h *harness) {
+		h.setRules(askDefault)
+		a, b, u := h.agent("claude"), h.browser("firefox"), h.user()
+		allow := proto.SignIns{Mode: "allow"}
+		a.send("agent", allow)
+		a.failsWith("agent", proto.NotAllowed)
+		h.notByHand = true
+		u.send("script", allow)
+		u.failsWith("script", proto.NotByHand)
+		h.notByHand = false
+		h.asks(a, b, "default", gh)
+		b.send("enable", allow)
+		if _, r := want[proto.Rules](b); r.Mode != "allow" {
+			t.Fatal(r)
+		}
+		h.logged(`"use":"sign_ins"`, `"outcome":"allow"`, `"via":"browser"`)
+		fresh := newServer("test", nil, false, func() {})
+		defer fresh.shutdown()
+		if !fresh.status(context.Background()).Rules.BrowserAllow {
+			t.Fatal("lost the setting at restart")
+		}
+		h.goes(a, b, "allowed", gh)
+		h.logged(`"decision":"rule"`, `"outcome":"signed_in"`)
+		// Turn it off between the username and password on another host.
+		op := h.begin(a, b, "later")
+		b.send(op, form(1, "username"))
+		want[proto.Fill](b)
+		u.send("disable", proto.SignIns{Mode: "ask"})
+		want[proto.Result](u)
+		h.logged(`"outcome":"ask"`, `"via":"terminal"`)
+		step := form(2, "password")
+		step.Origin, step.ActionOrigin = "https://auth.github.com", "https://auth.github.com"
+		b.send(op, step)
+		_, q := want[proto.Approvals](b)
+		b.allowed(q)
+		want[proto.Fill](b)
+		b.send(op, done("signed_in", ""))
+		a.result("later", "signed_in", "")
+		h.asks(a, b, "off", gh)
+		u.send("enable", allow)
+		want[proto.Result](u)
+		h.autoOn()
+		b.send("read", proto.GetRules{})
+		if _, r := want[proto.Rules](b); r.Mode != "check" {
+			t.Fatal(r)
+		}
+		b.send("enable2", allow)
+		want[proto.Rules](b)
+		if h.s.auto.on() {
+			t.Fatal("model still enabled")
+		}
+	})
+}

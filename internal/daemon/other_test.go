@@ -955,6 +955,8 @@ func TestBrowserThatMayNotAnswer(t *testing.T) {
 			c.failsWith("r1", why)
 			c.send("r2", proto.DeleteRule{Rule: rule})
 			c.failsWith("r2", why)
+			c.send("mode", proto.SignIns{Mode: "allow"})
+			c.failsWith("mode", why)
 			if after, _ := os.ReadFile(paths.Rules()); string(after) != string(before) {
 				t.Error("the rules changed")
 			}
