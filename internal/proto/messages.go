@@ -488,3 +488,15 @@ type Profile struct {
 	Directory string `json:"directory"`
 	Revision  string `json:"revision"`
 }
+
+// AgentAccess controls agent sign-ins independently of the daemon lifetime.
+type AgentAccess struct {
+	Mode string `json:"mode"`
+}
+
+func (AgentAccess) Type() string  { return "agent_access" }
+func (m AgentAccess) valid() bool { return m.Mode == "status" || m.Mode == "stop" || m.Mode == "allow" }
+
+type AgentState struct {
+	Stopped bool `json:"stopped"`
+}

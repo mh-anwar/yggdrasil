@@ -174,6 +174,12 @@ func (c *conn) handle(f proto.Frame, work *sync.WaitGroup) {
 		if cancel != nil {
 			cancel()
 		}
+	case proto.AgentAccess:
+		if m.Mode == "allow" && !s.byHand(c.rw, false) {
+			c.send(f.ID, proto.NewError(proto.NotByHand))
+			return
+		}
+		c.request(work, f.ID, func(context.Context) (any, error) { return s.setAccess(m.Mode) })
 	case proto.SurfaceAccess:
 		c.request(work, f.ID, func(ctx context.Context) (any, error) { return s.surfaceAccess(c, m) })
 	case proto.SignIn:

@@ -65,6 +65,7 @@ func init() { // not a literal, since help refers back to the list
 		{"uninstall", "[--purge]", "take back what install did", uninstallHelp, uninstallCmd},
 		{"doctor", "[--json]", "check setup files offline and suggest repairs", "Checks installation records, configuration and rules. Starts no services and changes no settings. Use status for live connections.", doctorCmd},
 		{"status", "[--json]", "show what works and what to do next", "Use --json for a local sign-in readiness check. It does not start the background process.", statusCmd},
+		{"agents", "status|stop|allow", "stop agent sign-ins and clear AgentSurf profiles, or allow new sign-ins", "", agentsCmd},
 		{"disconnect", "agentsurf", "forget the approved AgentSurf installation", "", disconnectCmd},
 		{"pair", "[keepassxc]", "connect to KeePassXC, once", pairHelp, pairCmd},
 		{"unlock", "<1password|bitwarden>", "unlock 1Password or Bitwarden until the computer restarts", unlockHelp, unlockCmd},
@@ -241,6 +242,27 @@ func openWindow(ctx context.Context, _ *command, args []string) error {
 	defer c.Close()
 	if err = c.OpenWindow(ctx); err != nil {
 		return errors.New("Could not open the password window. Use a Linux desktop with GTK 3 and start the daemon in that session.")
+	}
+	return nil
+}
+
+func agentsCmd(ctx context.Context, _ *command, args []string) error {
+	if len(args) != 1 || args[0] != "stop" && args[0] != "allow" && args[0] != "status" {
+		return usageError{"Use ygg agents status, stop or allow."}
+	}
+	c, err := dialUser(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	state, err := c.AgentAccess(ctx, args[0])
+	if err != nil {
+		return err
+	}
+	if state.Stopped {
+		fmt.Println("Agent sign-ins stopped. Websites may still have active sessions. Use ygg agents allow to allow new sign-ins.")
+	} else {
+		fmt.Println("Agent sign-ins are enabled. Site rules still apply.")
 	}
 	return nil
 }

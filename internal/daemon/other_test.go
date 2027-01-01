@@ -1330,3 +1330,38 @@ func TestSurface(t *testing.T) {
 		surf.result("1", "needs_code", "forbidden_by_rule")
 	})
 }
+
+// Ordinary daemon shutdown restarts on demand. An explicit agent stop must
+// instead cancel a pending request and survive a new server instance.
+func TestAgentStop(t *testing.T) {
+	bubble(t, func(h *harness) {
+		a, u, b := h.agent("reader"), h.user(), h.browser("firefox")
+		a.send("deny", proto.AgentAccess{Mode: "allow"})
+		a.failsWith("deny", proto.NotAllowed)
+		a.send("pending", signIn(gh))
+		want[proto.FindTabs](b)
+		if err := paths.MakePrivate(filepath.Join(profilesPath(), "initial")); err != nil {
+			t.Fatal(err)
+		}
+		u.send("stop", proto.AgentAccess{Mode: "stop"})
+		want[proto.Result](u)
+		a.failsWith("pending", proto.Cancelled)
+		if _, err := os.Stat(profilesPath()); !os.IsNotExist(err) {
+			t.Fatal("saved profiles remain")
+		}
+		if state, err := new(server).setAccess("status"); err != nil || !state.Stopped {
+			t.Fatal("restart lost stop")
+		}
+		a.send("next", signIn(gh))
+		a.failsWith("next", proto.DeniedByRule)
+		h.notByHand = true
+		u.send("script", proto.AgentAccess{Mode: "allow"})
+		u.failsWith("script", proto.NotByHand)
+		h.notByHand = false
+		u.send("owner", proto.AgentAccess{Mode: "allow"})
+		want[proto.Result](u)
+		if gen, err := generation(); err != nil || gen == "" || gen == "initial" {
+			t.Fatal("old generation restored")
+		}
+	})
+}

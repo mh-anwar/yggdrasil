@@ -69,6 +69,12 @@ func (s *server) connectSurface(ctx context.Context, c *conn, key string) (strin
 // The suffix carries the exact hosts checked during sign-in, including
 // redirect steps. Bind it into the revision so dropping a host cannot work.
 func (s *server) profile(c *conn, digest string, hosts []string, grant string) (*proto.Profile, error) {
+	s.access.Lock()
+	defer s.access.Unlock()
+	gen, err := generation()
+	if err != nil || gen == "" {
+		return nil, proto.NewError(proto.DeniedByRule)
+	}
 	if s.privateOnly || c.hello.Browser != "agentsurf" || !connected(digest) || len(hosts) == 0 || len(hosts) > 2*proto.MaxSteps+1 {
 		return nil, proto.NewError(proto.DeniedByRule)
 	}
@@ -84,8 +90,8 @@ func (s *server) profile(c *conn, digest string, hosts []string, grant string) (
 	}
 	policy := set.ForSignIn(c.hello.Agent, hosts, way)
 	suffix := base64.RawURLEncoding.EncodeToString([]byte(strings.Join(hosts, ",")))
-	sum := sha256.Sum256([]byte(digest + "\n" + grant + "\n" + c.hello.Agent + "\n" + suffix + "\n" + string(policy.JSON())))
-	dir := filepath.Join(paths.State(), "agentsurf-profiles")
+	sum := sha256.Sum256([]byte(gen + "\n" + digest + "\n" + grant + "\n" + c.hello.Agent + "\n" + suffix + "\n" + string(policy.JSON())))
+	dir := filepath.Join(profilesPath(), gen)
 	if paths.MakePrivate(dir) != nil {
 		return nil, proto.NewError(proto.Internal)
 	}
