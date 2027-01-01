@@ -1194,6 +1194,57 @@ func TestSurface(t *testing.T) {
 			t.Error("the vault was asked")
 		}
 
+		// A name alone must not inherit the browser default. Only a protected
+		// terminal may connect an installation, and revocation reaches a live tab.
+		h.setRules(`{"version":1,"default":"ask","allow_browser_sign_ins":true}`)
+		u := h.user()
+		keyed := signIn(gh)
+		keyed.SurfaceKey = strings.Repeat("ab", 32)
+		surf.send("pair", keyed)
+		surf.tabs("exact", at(7, gh))
+		if _, a := want[proto.Approvals](b); len(a.Items) != 0 {
+			t.Fatal("connection exposed to browser")
+		}
+		u.send("q", proto.Questions{Connections: true})
+		_, result := want[proto.Result](u)
+		var open proto.Approvals
+		if result.Into(&open) != nil || len(open.Items) != 1 || open.Items[0].Use != "connect" {
+			t.Fatal(open)
+		}
+		id := open.Items[0].ID
+		h.notByHand = true
+		u.send(id, proto.Answer{Decision: "connect"})
+		u.failsWith(id, proto.NotByHand)
+		h.notByHand = false
+		u.send(id, proto.Answer{Decision: "connect"})
+		want[proto.Result](u)
+		want[proto.Approvals](b)
+		op, _ = want[proto.Start](surf)
+		surf.send(op, done("signed_in", ""))
+		surf.result("pair", "signed_in", "")
+		wrong := keyed
+		wrong.SurfaceKey = strings.Repeat("cd", 32)
+		surf.send("wrong", wrong)
+		surf.tabs("exact", at(7, gh))
+		_, questions := want[proto.Approvals](b)
+		b.send(questions.Items[0].ID, proto.Answer{Decision: "refuse"})
+		want[proto.Approvals](b)
+		surf.failsWith("wrong", proto.RefusedByUser)
+		surf.send("again", keyed)
+		surf.tabs("exact", at(7, gh))
+		op, _ = want[proto.Start](surf)
+		surf.send(op, form(1, "username"))
+		want[proto.Fill](surf)
+		if err := os.Remove(paths.AgentSurf()); err != nil {
+			t.Fatal(err)
+		}
+		surf.send(op, form(2, "password"))
+		_, questions = want[proto.Approvals](b)
+		b.allowed(questions)
+		want[proto.Fill](surf)
+		surf.send(op, done("signed_in", ""))
+		surf.result("again", "signed_in", "")
+
 		// It goes away in the middle; nothing is left of it.
 		h.setRules(strings.Replace(allowAll, `[{`, `[{"agent":"claude","through":"agentsurf","site":"github.com","use":"sign_in","action":"allow"},{`, 1))
 		surf.send("8", signIn(gh))

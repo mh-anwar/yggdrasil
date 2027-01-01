@@ -106,6 +106,23 @@ func (s *server) signIn(ctx context.Context, c *conn, req proto.SignIn) (res pro
 	if action == rules.Never { // before any password manager hears of this
 		return res, proto.NewError(proto.DeniedByRule)
 	}
+	startConnect := time.Now()
+	digest, err := s.connectSurface(ctx, c, req.SurfaceKey)
+	if err != nil {
+		return res, err
+	}
+	if digest != "" {
+		way.Connected = connected(digest)
+		set, err = s.rules()
+		if err != nil {
+			return res, err
+		}
+		action = set.DecideFor(agent, rules.SignIn, page.Host(), way)
+		if action == rules.Never {
+			return res, proto.NewError(proto.DeniedByRule)
+		}
+	}
+	began = began.Add(time.Since(startConnect))
 	p := &paused{agent: agent, page: page, decision: "rule", asked: map[string]bool{}}
 	var asked time.Duration
 	// 2. An unfinished sign-in.
@@ -161,7 +178,7 @@ func (s *server) signIn(ctx context.Context, c *conn, req proto.SignIn) (res pro
 	h.Decision, h.Vault, h.Entry, h.Account = p.decision, p.entry.from.Name(), clip(p.entry.Name), p.entry.label()
 
 	f := &filling{
-		s: s, b: b, tab: tab.TabID, page: page, agent: agent, way: way, p: p, resumed: resumed, again: p.sentPassword, h: &h,
+		digest: digest, s: s, b: b, tab: tab.TabID, page: page, agent: agent, way: way, p: p, resumed: resumed, again: p.sentPassword, h: &h,
 		checked: map[string]bool{page.Host(): !resumed}, left: signInTime - time.Since(began) + asked,
 	}
 	v := f.run(ctx)
@@ -321,6 +338,7 @@ func (v *verdict) keep(resumed bool) bool {
 
 // filling is one sign-in while the extension works in the page.
 type filling struct {
+	digest  string
 	s       *server
 	b       *conn
 	tab     int
@@ -518,6 +536,7 @@ func (f *filling) permit(ctx context.Context, host string, password bool, page <
 	if set, err = f.s.rules(); err != nil {
 		return nil, false, err
 	}
+	f.way.Connected = connected(f.digest)
 	switch set.DecideFor(f.agent, rules.SignIn, host, f.way) {
 	case rules.Never:
 		return nil, false, proto.NewError(proto.DeniedByRule)

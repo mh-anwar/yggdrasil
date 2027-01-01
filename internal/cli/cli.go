@@ -64,6 +64,7 @@ func init() { // not a literal, since help refers back to the list
 		{"uninstall", "[--purge]", "take back what install did", uninstallHelp, uninstallCmd},
 		{"doctor", "[--json]", "check setup files offline and suggest repairs", "Checks installation records, configuration and rules. Starts no services and changes no settings. Use status for live connections.", doctorCmd},
 		{"status", "[--json]", "show what works and what to do next", "Use --json for a local sign-in readiness check. It does not start the background process.", statusCmd},
+		{"disconnect", "agentsurf", "forget the approved AgentSurf installation", "", disconnectCmd},
 		{"pair", "[keepassxc]", "connect to KeePassXC, once", pairHelp, pairCmd},
 		{"unlock", "<1password|bitwarden>", "unlock 1Password or Bitwarden until the computer restarts", unlockHelp, unlockCmd},
 		{"add-code", "<site> [--account NAME] [--image FILE]", "move an authenticator code from your phone", addCodeHelp, addCodeCmd},
@@ -99,6 +100,8 @@ func Main(args []string) int {
 	name, rest := args[0], args[1:]
 	var err error
 	switch name {
+	case "surface":
+		return surface(ctx, rest)
 	case "daemon":
 		err = daemon.Run(ctx, Version)
 	case "mcp":
