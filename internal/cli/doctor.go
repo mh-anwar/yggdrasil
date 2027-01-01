@@ -19,7 +19,7 @@ type setupReport struct {
 }
 
 var repairs = map[string]string{
-	"install_unknown": "Cannot read the installation record. Check the local file permissions and install.json.",
+	"install_unknown": "Cannot read the installation record. Run ygg status for the file location and repair instructions.",
 	"install_missing": "No installation recorded. Preview setup with ygg install --dry-run.",
 	"install_changed": "A recorded file or program changed. Review ygg status and ygg install --dry-run before reinstalling.",
 	"config_invalid":  "Correct config.json before starting the background process.",
