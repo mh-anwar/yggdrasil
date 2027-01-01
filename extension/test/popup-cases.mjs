@@ -323,6 +323,9 @@ test('popup: rules are listed, changed, removed and added', b => withPopup(b, as
   assert.deepEqual(m.rule, named);
   reply(m, [named, { agent: '*', site: 'x.test', use: 'command', action: 'ask' }]);
   await rows(2);
+  assert.equal(await p.js(`document.getElementById('new-site').value`), '');
+  assert.match(await p.js(`document.getElementById('rules-note').textContent`), /Rule saved/);
+  if (process.env.YGG_SHOTS) await p.shot(`${process.env.YGG_SHOTS}/${b.kind}-saved.png`);
   assert.match(await p.js(`document.getElementById('rules').innerText`), /keys for commands\s+\/usr\/bin\/gh/);
   assert.deepEqual(await p.js(`[...document.querySelectorAll('#rules select')].map(s => s.options.length)`), [3, 2]);
   await sleep(450);

@@ -100,9 +100,13 @@ const put = rule => port.postMessage({ t: 'put_rule', rule });
 /** Codes can only be kept back, and a key may only be allowed for a named program. */
 const actionsFor = r => (r.use === 'code' ? ['never'] : r.use === '*' || (r.use === 'command' && !r.program) ? ['ask', 'never'] : ['allow', 'ask', 'never']);
 
-function showRules({ rules, default: other }) {
+let draft = 0;
+$('add').addEventListener('input', () => draft++);
+
+function showRules({ rules, default: other, draft: saved }) {
+  if (saved === draft) $('new-site').value = '';
   movedAt = performance.now();
-  $('rules-note').textContent = `Everything without a rule: ${other === 'never' ? 'never' : 'ask'}.`;
+  $('rules-note').textContent = `${saved === undefined ? '' : 'Rule saved. '}Everything without a rule: ${other === 'never' ? 'never' : 'ask'}.`;
   $('rules').replaceChildren(...rules.map(r => {
     const use = USES[r.use] ?? r.use, what = `${r.agent}${r.through ? ' through ' + r.through : ''}, ${r.site}, ${use}${r.program ? ', ' + r.program : ''}`;
     const select = make('select', { 'aria-label': 'Answer for ' + what }, ...actionsFor(r).map(a => make('option', { value: a, selected: a === r.action }, a)));
@@ -127,7 +131,7 @@ limitNewRule();
 press($('new-save'), 'click', () => {
   const rule = newRule();
   if (!rule.site || !rule.agent) { $('rules-note').textContent = 'Please enter an agent and a site.'; return; }
-  put(rule);
+  port.postMessage({ t: 'put_rule', rule, draft });
 });
 
 // --- access to sites
