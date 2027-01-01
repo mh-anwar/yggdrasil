@@ -158,7 +158,7 @@ func (s *Server) handle(ctx context.Context, running *sync.WaitGroup, line []byt
 				RequestID json.RawMessage `json:"requestId"`
 			}
 			if json.Unmarshal(q.Params, &p) == nil {
-				s.cancel(string(p.RequestID))
+				s.cancel(callKey(p.RequestID))
 			}
 		}
 		return
@@ -226,9 +226,21 @@ func validID(id json.RawMessage) bool {
 	return id == nil || id[0] == '"' || id[0] == '-' || id[0] >= '0' && id[0] <= '9'
 }
 
+// A client may escape the same string differently when cancelling a call.
+// Keep numeric IDs distinct and exact, and echo the original ID in replies.
+func callKey(id json.RawMessage) string {
+	if len(id) > 0 && id[0] == '"' {
+		var value string
+		if json.Unmarshal(id, &value) == nil {
+			return "s:" + value
+		}
+	}
+	return string(id)
+}
+
 func (s *Server) start(ctx context.Context, running *sync.WaitGroup, id json.RawMessage, work func(context.Context) any) {
 	ctx, cancel := context.WithCancel(ctx)
-	c, key := &call{cancel: cancel}, string(id)
+	c, key := &call{cancel: cancel}, callKey(id)
 	s.mu.Lock()
 	_, twice := s.calls[key]
 	if !twice {
