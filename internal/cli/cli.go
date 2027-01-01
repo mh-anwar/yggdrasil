@@ -65,7 +65,7 @@ func init() { // not a literal, since help refers back to the list
 		{"uninstall", "[--purge]", "take back what install did", uninstallHelp, uninstallCmd},
 		{"doctor", "[--json]", "check setup files offline and suggest repairs", "Checks installation records, configuration and rules. Starts no services and changes no settings. Use status for live connections.", doctorCmd},
 		{"status", "[--json]", "show what works and what to do next", "Use --json for a local sign-in readiness check. It does not start the background process.", statusCmd},
-		{"agents", "status|stop|allow", "stop agent sign-ins and clear AgentSurf profiles, or allow new sign-ins", "", agentsCmd},
+		{"agents", "status|stop|allow", "stop agent sign-ins and key requests and clear AgentSurf profiles, or allow new requests", "", agentsCmd},
 		{"disconnect", "agentsurf", "forget the approved AgentSurf installation", "", disconnectCmd},
 		{"pair", "[keepassxc]", "connect to KeePassXC, once", pairHelp, pairCmd},
 		{"unlock", "<1password|bitwarden>", "unlock 1Password or Bitwarden until the computer restarts", unlockHelp, unlockCmd},
@@ -260,9 +260,9 @@ func agentsCmd(ctx context.Context, _ *command, args []string) error {
 		return err
 	}
 	if state.Stopped {
-		fmt.Println("Agent sign-ins stopped. Websites may still have active sessions. Use ygg agents allow to allow new sign-ins.")
+		fmt.Println("Agent sign-ins and key requests stopped. Websites may still have active sessions. Use ygg agents allow to allow new requests.")
 	} else {
-		fmt.Println("Agent sign-ins are enabled. Site rules still apply.")
+		fmt.Println("Agent sign-ins and key requests are enabled. Site rules still apply.")
 	}
 	return nil
 }

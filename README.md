@@ -302,15 +302,15 @@ Tried with the real programs: Linux, Firefox, Chromium and KeePassXC, together, 
 
 License: [MIT](LICENSE)
 
-### Stop agent sign-ins
+### Stop agent sign-ins and key requests
 
-Run `ygg agents stop` to cancel pending sign-ins, refuse new ones and delete
+Run `ygg agents stop` to cancel sign-ins and key requests from `ygg run`, refuse new ones and delete
 the local AgentSurf profiles managed by Yggdrasil. Updated AgentSurf clients
 close the associated tabs when they observe the removal. Check with
 `ygg agents status`. The stop survives a restart. Only a person at a trusted
-terminal can run `ygg agents allow` to permit fresh sign-ins. This differs
+terminal can run `ygg agents allow` to permit fresh requests. This differs
 from `ygg stop`, which just shuts down the background process.
 
-This cannot undo submitted actions, revoke sessions at a website, remove
+This cannot take back keys already released, undo submitted actions, revoke sessions at a website, remove
 earlier copies or close ordinary browser tabs. Use the website's own session
 controls for remote sign-out. It does not stop other password-manager tools.

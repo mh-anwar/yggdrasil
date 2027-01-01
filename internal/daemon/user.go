@@ -35,6 +35,11 @@ type wanted struct {
 
 // secrets releases the keys of one command: all or none.
 func (s *server) secrets(ctx context.Context, agent string, req proto.SecretsRequest) (res proto.SecretsResult, err error) {
+	ctx, finish, err := s.admit(ctx)
+	if err != nil {
+		return res, err
+	}
+	defer finish()
 	if !filepath.IsAbs(req.Program) || !program.Readable(req.Program) {
 		return res, proto.NewError(proto.BadRequest)
 	}

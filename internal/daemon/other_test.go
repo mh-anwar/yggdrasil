@@ -1340,12 +1340,28 @@ func TestAgentStop(t *testing.T) {
 		a.failsWith("deny", proto.NotAllowed)
 		a.send("pending", signIn(gh))
 		want[proto.FindTabs](b)
+		h.setRules(askAll)
+		keys := command(map[string]proto.SecretRef{"KEY": {URL: gh}})
+		a.send("keys", keys)
+		want[proto.Approvals](b)
 		if err := paths.MakePrivate(filepath.Join(profilesPath(), "initial")); err != nil {
 			t.Fatal(err)
 		}
 		u.send("stop", proto.AgentAccess{Mode: "stop"})
 		want[proto.Result](u)
-		a.failsWith("pending", proto.Cancelled)
+		seen := map[string]bool{}
+		for range 2 {
+			id, e := want[*proto.Error](a)
+			if e.Code != proto.Cancelled {
+				h.Fatal(e)
+			}
+			seen[id] = true
+		}
+		if !seen["pending"] || !seen["keys"] {
+			h.Fatal(seen)
+		}
+		a.send("later", keys)
+		a.failsWith("later", proto.DeniedByRule)
 		if _, err := os.Stat(profilesPath()); !os.IsNotExist(err) {
 			t.Fatal("saved profiles remain")
 		}
