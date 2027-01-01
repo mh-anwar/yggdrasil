@@ -836,6 +836,13 @@ func TestConfig(t *testing.T) {
 func TestPrograms(t *testing.T) {
 	refs := map[string]proto.SecretRef{"A": {URL: "github.com", Field: "api-key"}}
 	bubble(t, func(h *harness) {
+		// Model a system-owned folder. A real /opt can belong to the runner,
+		// and even a read-only temporary folder belongs to the test user.
+		const tool, other = "/system-tools/tool", "/system-tools/other"
+		replaceable := h.s.replaceable
+		h.s.replaceable = func(path string) bool {
+			return filepath.Dir(path) != "/system-tools" && replaceable(path)
+		}
 		a, b := h.agent("claude"), h.browser("firefox")
 		ask := func(id, path string, inline bool) proto.Approval {
 			h.Helper()
@@ -876,22 +883,22 @@ func TestPrograms(t *testing.T) {
 		}
 
 		// Always names the program, Never does not.
-		q = ask("6", "/opt/tool", false)
+		q = ask("6", tool, false)
 		if !q.Always || q.Inline {
 			t.Errorf("%+v", q)
 		}
 		b.send(q.ID, proto.Answer{Decision: "allow_always"})
 		want[proto.Approvals](b)
 		want[proto.Result](a)
-		h.logged(`"decision":"asked","answer":"yes","outcome":"released","program":"/opt/tool"`)
-		a.send("7", proto.SecretsRequest{Program: "/opt/tool", Secrets: refs})
+		h.logged(`"decision":"asked","answer":"yes","outcome":"released","program":"` + tool + `"`)
+		a.send("7", proto.SecretsRequest{Program: tool, Secrets: refs})
 		want[proto.Result](a)
-		q = ask("8", "/opt/other", false)
+		q = ask("8", other, false)
 		b.send(q.ID, proto.Answer{Decision: "never"})
 		want[proto.Approvals](b)
 		a.failsWith("8", proto.RefusedByUser)
 		calls := h.v.called()
-		for _, path := range []string{"/opt/tool", "/opt/other", "/usr/bin/gh"} {
+		for _, path := range []string{tool, other, "/usr/bin/gh"} {
 			a.send("9", proto.SecretsRequest{Program: path, Secrets: refs})
 			a.failsWith("9", proto.DeniedByRule)
 		}

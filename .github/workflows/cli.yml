@@ -23,4 +23,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      # The offline dependency check also lists Windows and macOS packages.
+      - run: go mod download
       - run: go test -race ./...
