@@ -41,9 +41,13 @@ It sets up the browsers and agents it finds. You need no administrator rights. `
 
 KeePassXC asks for a name for the connection; any name will do.
 
-**6. Let Yggdrasil do the asking.** In KeePassXC, turn on **Tools > Settings > Browser Integration > Advanced > Never ask before accessing credentials**. Without it KeePassXC opens a window of its own for each new entry, and an agent working alone gets stuck there. The setting counts for every program connected to KeePassXC, not only for this one: with it on, each of them gets the entry of any site it asks for without a window. Turn it on if you trust them all, and look at the list under **Database > Database Settings > Browser Integration** first. If you leave it off, you answer KeePassXC once for each entry; choose *Remember* there, or it asks again.
+**6. Keep KeePassXC approval prompts on.** Check the requesting program and site before allowing access. The setting *Never ask before accessing credentials* affects every connected program. Leave it off. Review connected programs under **Database Settings > Browser Integration**.
 
-`ygg status` shows what works and what is still to do.
+### Check your setup
+
+Start with `ygg doctor`. It checks installation records, configuration and rules on disk. It lists repairs without contacting the background process, starting a password manager or changing settings. If you installed manually, a missing installation record can be expected.
+
+Then use `ygg status` to see live browser and password manager connections. Keep this output local. It can include paths and provider names.
 
 Use `ygg status --json` in a host app to show whether the local browser and vault are ready. It leaves an idle daemon asleep. The [readiness contract](docs/ARCHITECTURE.md#host-readiness) explains what a host may display and when it must ask the owner to continue in Yggdrasil.
 

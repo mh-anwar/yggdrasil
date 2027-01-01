@@ -1132,7 +1132,7 @@ Every method returns `*proto.Error` for an `error` message. Cancelling `ctx` sen
 
 End to end, off-screen, own HOME, `XDG_RUNTIME_DIR`, D-Bus and Xvfb, processes stopped by saved PID, all under `nice -n 19`; reuse `test/e2e.js` for KeePassXC and its pairing dialog: real `ygg`, real KeePassXC with a made-up database, both browsers at once. Sign in with a code in each; a tab open in both browsers is `ambiguous_tab`; a question answered in the popup; `never`; a locked database; a command whose output repeats the key; focus and typing in another window undisturbed (the prototype's test). Then search every reply, file and strace record for the secrets, and check section 10.3.
 
-Command line: `ygg install | uninstall [--purge] | status | pair | unlock <provider> | add-code <site> | run [--agent N] NAME=<site>[#field] ... -- command | approve | auto [on|off] | rules | history [--clear] | stop | version`. `ygg run` streams output and returns the command's exit code; 125 if it was refused.
+Command line: `ygg install | uninstall [--purge] | doctor [--json] | status [--json] | pair | unlock <provider> | add-code <site> | run [--agent N] NAME=<site>[#field] ... -- command | approve | auto [on|off] | rules | history [--clear] | stop | version`. `ygg run` streams output and returns the command's exit code; 125 if it was refused.
 
 Not tried against the real thing until someone does: `op`, `bw`, macOS, Windows, Edge, Brave, branded Chrome. The README lists them so.
 
@@ -1166,6 +1166,25 @@ Not tried against the real thing until someone does: `op`, `bw`, macOS, Windows,
 A desktop client, coding tool or browser controller needs to tell the owner what to do next. Giving every client its own vault integration would duplicate policy, expose account inventories and make future upgrades difficult. The existing local daemon remains the single authority for policy. The host asks the installed CLI for an observation, the browser owns tab selection and the provider owns vault access. An owner approval still goes through the existing trusted UI.
 
 ### Contract
+
+### Offline diagnosis
+
+Use `ygg doctor --json` when a user opens setup or requests a diagnosis. It reads the installation record and validates local files with the same parsers that the daemon uses. It never contacts the daemon, a browser, a password manager or a network service. It does not write repairs.
+
+A successfully generated report exits zero even when there are issues. For example, `{"schema":1,"issues":["install_changed","invalid_rules"]}` means the local installation needs review and rules were rejected. Consume codes only. Never display raw parser errors, stderr or local paths in a shared UI.
+
+| Code | What the host should show |
+| --- | --- |
+| `install_missing` | No registration found. Check whether this was a manual installation. |
+| `install_unknown` | The installation record could not be read. Review its format and permissions locally. |
+| `install_changed` | A recorded file changed or the program moved. Review the installation preview. |
+| `config_invalid` | The configuration file cannot be read or parsed. Correct it locally. |
+| `providers_empty` | The configuration selects no password manager. |
+| `invalid_rules` | Rules are unreadable or invalid. Review them locally. |
+
+An empty list only confirms file consistency. A timeout, unknown code, unsupported schema, nonzero exit or malformed output means the check is inconclusive. Live connections, policy decisions and owner approvals remain separate.
+
+### Live connections
 
 Run `ygg status --json` as the local user. Parse one object on successful exit. Treat a timeout, malformed reply, nonzero exit or unknown schema as unknown readiness. Never reuse a previous green result in those cases. Do not forward stderr to a shared dashboard. The command makes one bounded query without starting a daemon or unlocking a vault.
 

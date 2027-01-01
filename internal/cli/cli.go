@@ -62,6 +62,7 @@ func init() { // not a literal, since help refers back to the list
 	commands = []*command{
 		{"install", "[--browser LIST] [--agent LIST] [--dry-run]", "connect your browsers and agents with Yggdrasil", installHelp, installCmd},
 		{"uninstall", "[--purge]", "take back what install did", uninstallHelp, uninstallCmd},
+		{"doctor", "[--json]", "check setup files offline and suggest repairs", "Checks installation records, configuration and rules. Starts no services and changes no settings. Use status for live connections.", doctorCmd},
 		{"status", "[--json]", "show what works and what to do next", "Use --json for a local sign-in readiness check. It does not start the background process.", statusCmd},
 		{"pair", "[keepassxc]", "connect to KeePassXC, once", pairHelp, pairCmd},
 		{"unlock", "<1password|bitwarden>", "unlock 1Password or Bitwarden until the computer restarts", unlockHelp, unlockCmd},

@@ -30,16 +30,33 @@ type browserPolicy struct {
 // used at all, and ygg status shows config.json with state error. terminal
 // means that no browser may answer, which then holds as well.
 func configured() (ps []vault.Provider, policy browserPolicy) {
-	b, err := os.ReadFile(filepath.Join(paths.Config(), "config.json"))
+	ps, policy, err := readConfig()
+	if err != nil {
+		return []vault.Provider{badConfig{}}, browserPolicy{terminal: true}
+	}
+	return ps, policy
+}
+
+// CheckConfig uses the daemon's parser without starting any provider or
+// returning names, paths or parser messages to a host.
+func CheckConfig() (valid, hasProviders bool) {
+	ps, _, err := readConfig()
+	return err == nil, len(ps) > 0
+}
+
+func readConfig() ([]vault.Provider, browserPolicy, error) {
+	dir := paths.Config()
+	if dir == "" {
+		return nil, browserPolicy{}, errors.New("unknown config folder")
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "config.json"))
 	if errors.Is(err, fs.ErrNotExist) {
-		return []vault.Provider{keepassxc.New()}, browserPolicy{}
+		return []vault.Provider{keepassxc.New()}, browserPolicy{}, nil
 	}
-	if err == nil {
-		if ps, policy, err = parseConfig(b); err == nil {
-			return ps, policy
-		}
+	if err != nil {
+		return nil, browserPolicy{}, err
 	}
-	return []vault.Provider{badConfig{}}, browserPolicy{terminal: true}
+	return parseConfig(b)
 }
 
 func parseConfig(b []byte) (ps []vault.Provider, policy browserPolicy, err error) {

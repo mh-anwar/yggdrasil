@@ -263,6 +263,34 @@ func TestNotRunning(t *testing.T) {
 	}
 }
 
+// The live status fixture cannot tell us about broken files while the daemon
+// sleeps. Exercise the shipped CLI, including what a host is allowed to log.
+func TestOfflineSetup(t *testing.T) {
+	dir := filepath.Join(home(t), "ygg")
+	d := startDaemon(t, func(proto.Hello, proto.Frame) proto.Message { return result(nil) })
+	check := func(issues string) {
+		t.Helper()
+		o := do(t, "", "doctor", "--json")
+		if o.code != 0 || strings.TrimSpace(o.out) != `{"schema":1,"issues":[`+issues+`]}` || o.errOut != "" {
+			t.Fatalf("%+v", o)
+		}
+	}
+	check(`"install_missing"`)
+	write(t, filepath.Join(dir, "config.json"), `{"version":1,"private-example":true}`)
+	write(t, filepath.Join(dir, "rules.json"), "bad rules")
+	write(t, filepath.Join(dir, "install.json"), `{"version":1,"program":"/missing/private-example"}`)
+	check(`"install_changed","config_invalid","invalid_rules"`)
+	write(t, filepath.Join(dir, "install.json"), `{"version":1,"browsers":["firefox"]}`)
+	write(t, filepath.Join(dir, "rules.json"), `{"version":1,"default":"never","rules":[]}`)
+	write(t, filepath.Join(dir, "config.json"), `{"version":1,"providers":[]}`)
+	check(`"providers_empty"`)
+	write(t, filepath.Join(dir, "config.json"), `{"version":1,"answers":"terminal"}`)
+	check("")
+	if len(d.helloed()) != 0 {
+		t.Fatal("offline diagnosis contacted the daemon")
+	}
+}
+
 func TestStatus(t *testing.T) {
 	dir := home(t)
 	write(t, filepath.Join(dir, "ygg", "rules.json"), `{"version":1,"default":"never","rules":[]}`)
