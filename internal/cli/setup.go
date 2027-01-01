@@ -20,6 +20,11 @@ import (
 	"github.com/mh-anwar/yggdrasil/internal/vault"
 )
 
+const keepassAdvice = `Keep KeePassXC approval prompts on. Check the program and site before
+allowing access. Leave "Never ask before accessing credentials" off.
+It affects every connected program. Review connections under Database
+Settings > Browser Integration.`
+
 const installHelp = `
 Without options it sets up the browsers and agents it finds. It needs no
 administrator rights and is safe to run again.
@@ -70,16 +75,13 @@ What is left for you to do:
 2. Open and unlock KeePassXC, then run: ygg pair
    For 1Password or Bitwarden run instead: ygg unlock 1password, or
    ygg unlock bitwarden
-3. In KeePassXC, turn on Tools > Settings > Browser Integration > Advanced >
-   "Never ask before accessing credentials". Yggdrasil then asks you instead,
-   in the browser, and keeps to your rules. Note that the setting counts for
-   every program connected to KeePassXC, also for its own browser extension.
+3. %s
 
 Another agent that knows MCP servers can use this command:
    "%s" mcp --agent NAME
 
 To see how things stand, run: ygg status
-`, s.Program)
+`, strings.ReplaceAll(keepassAdvice, "\n", "\n   "), s.Program)
 	return nil
 }
 
@@ -316,13 +318,7 @@ func pairCmd(ctx context.Context, _ *command, args []string) error {
 	if err := c.Pair(ctx, provider); err != nil {
 		return err
 	}
-	fmt.Print(`Connected.
-
-One setting makes agents work without KeePassXC asking each time: Tools >
-Settings > Browser Integration > Advanced > "Never ask before accessing
-credentials". Yggdrasil asks you itself, in the browser, and keeps to your rules.
-The setting counts for every program connected to KeePassXC, not only for ygg.
-`)
+	fmt.Println("Connected.\n\n" + keepassAdvice)
 	return nil
 }
 
