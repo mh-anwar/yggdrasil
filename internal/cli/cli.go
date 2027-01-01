@@ -23,7 +23,7 @@ import (
 )
 
 // Version of the program and of the extension built with it.
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 // Exit codes besides those of a command under ygg run.
 const (

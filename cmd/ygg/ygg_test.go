@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mh-anwar/yggdrasil/internal/cli"
 	"github.com/mh-anwar/yggdrasil/internal/paths"
 	"github.com/mh-anwar/yggdrasil/internal/proto"
 	"github.com/mh-anwar/yggdrasil/internal/vault"
@@ -301,11 +302,11 @@ func TestStatus(t *testing.T) {
 		if f.Type == "stop" {
 			return result(nil)
 		}
-		return result(proto.Status{Version: "0.1.0", PID: 4242, Browsers: []proto.Browser{{Browser: "firefox", Version: "0.0.9"}},
+		return result(proto.Status{Version: cli.Version, PID: 4242, Browsers: []proto.Browser{{Browser: "firefox", Version: "0.0.9"}},
 			Providers: []proto.ProviderState{{Name: "keepassxc", State: "not_paired"}, {Name: "bitwarden", State: "locked"}}})
 	})
 	o := do(t, "", "status")
-	for _, want := range []string{"process 4242", "firefox connected, extension 0.0.9. The program is 0.1.0", "keepassxc: not connected yet. Run: ygg pair", "ygg unlock bitwarden", "otherwise: never", "ygg check-code SITE"} {
+	for _, want := range []string{"process 4242", "firefox connected, extension 0.0.9. The program is " + cli.Version, "keepassxc: not connected yet. Run: ygg pair", "ygg unlock bitwarden", "otherwise: never", "ygg check-code SITE"} {
 		if !strings.Contains(o.out, want) {
 			t.Errorf("%q is missing in\n%s", want, o.out)
 		}

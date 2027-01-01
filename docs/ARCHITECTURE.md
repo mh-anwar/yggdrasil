@@ -953,7 +953,7 @@ Not caught: a secret that is cut into pieces, compressed or encrypted, a line un
 
 ## 8. Install and remove
 
-`ygg install [--browser LIST] [--agent LIST] [--dry-run]` works for the current user, without administrator rights. Defaults: browsers whose profile folder exists, agents whose program is in `PATH`. It writes host manifests, registers with the agents, and prints what only the user can do: add the extension, run `ygg pair`, switch the KeePassXC setting. It refuses to run from a temporary folder, because the manifests hold the program's absolute path.
+`ygg install [--local] [--browser LIST] [--agent LIST] [--dry-run]` works for the current user, without administrator rights. Defaults: browsers whose profile folder exists, agents whose program is in `PATH`. On Linux it installs a desktop launcher. The release script uses `--local --browser none --agent none` to copy the executable into `~/.local/bin` and record its checksum for upgrades and removal. For ordinary tabs it writes host manifests and registers with the agents. AgentSurf can call the program directly without registration. It refuses to run from a temporary folder, because the manifests hold the program's absolute path.
 
 Everything it creates is listed in `install.json`, with the settings folder of each agent (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). `ygg uninstall` removes what is listed, and only if the content is still ours. What is not listed but is exactly what this `ygg` would write is treated as listed, in case the list was lost; anything else of our name is named and left alone. The daemon is stopped after that, before anything is purged; `--purge` also deletes config, rules, history and pairing. The user removes the extension in the browser, and in KeePassXC the connection (Database Settings > Browser Integration); the command says so.
 
@@ -997,7 +997,7 @@ Both entries also carry `YGG_HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG
 Shared part:
 
 ```json
-{"manifest_version":3,"name":"Yggdrasil","version":"0.1.0",
+{"manifest_version":3,"name":"Yggdrasil","version":"0.2.0",
  "permissions":["nativeMessaging","scripting","alarms","notifications"],
  "host_permissions":["https://*/*","http://localhost/*","http://127.0.0.1/*","http://[::1]/*"],
  "action":{"default_popup":"popup.html"},

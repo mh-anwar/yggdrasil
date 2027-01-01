@@ -1,22 +1,46 @@
 # Yggdrasil
 
-AI agents such as Claude Code and Codex can sign in to websites and use API keys from your own password manager. They do not get to see the password, the code or the key. You decide for each agent and each site whether it may, may not, or has to ask you first.
+Yggdrasil lets your agent sign in to websites without putting your password or verification code in the chat. You choose which sites the agent can use and when it needs to ask.
 
-Use `ygg` with the browser extension for ordinary tabs. **The extension is optional in AgentSurf’s own Chromium.** When an agent wants to sign in on an open tab, the extension fills in the form, sends it, empties the fields, and tells the agent only how it went. It works beside whatever tool the agent uses to control the browser.
+[<img src="https://raw.githubusercontent.com/mh-anwar/agentsurf/11ececc8e88ee036e4808b9b4ad09d7812441e22/docs/screenshots/invoice-demo.png" alt="An agent opens an invoice after the owner approves a sign-in" width="390">](https://github.com/mh-anwar/agentsurf/blob/11ececc8e88ee036e4808b9b4ad09d7812441e22/docs/screenshots/invoice-demo.mp4)
 
-## AgentSurf without an extension
+[Watch the 30-second demo](https://github.com/mh-anwar/agentsurf/blob/11ececc8e88ee036e4808b9b4ad09d7812441e22/docs/screenshots/invoice-demo.mp4) · [Upgrade from 0.1.0](CHANGELOG.md)
 
-With versions that support `ygg surface` and `signin`, put `ygg` on PATH and connect your password manager as below. Skip the browser and agent installation in steps 3 and 4 if you only use AgentSurf. Have the agent open the site in AgentSurf with `engine('chrome')` and call `signin('codex')` on the selected tab, using its own agent name.
+## Install
 
-On Linux, open **Yggdrasil Passwords** with `ygg open` and choose **Requests**, or start `ygg approve` in your own terminal. Choose **Connect** only if you just asked AgentSurf to sign in. This trusts one installation to receive passwords and codes. Answer site questions in the same window. **Access** lets you disconnect AgentSurf, choose when to ask and edit rules. To see rules for a saved login, select it and choose **Site rules**. Private-only mode still requires the extension.
+For 0.2.0, use a Linux desktop with GTK 3. Your agent needs [AgentSurf](https://github.com/mh-anwar/agentsurf) with Yggdrasil sign-in and its own Chromium. No browser extension or separate password manager is required.
 
-The connection lets AgentSurf follow **Don't ask** if you choose it. A name alone cannot do that. AgentSurf keeps a random key, and Yggdrasil remembers its digest. This cannot protect you from programs running as you that can read the key or change your settings. Agent names and existing rules naming a surface are still based on labels.
+```sh
+curl -fsSL https://github.com/mh-anwar/yggdrasil/releases/download/v0.2.0/install.sh | sh
+```
 
-`ygg status` lists the connection. `ygg disconnect agentsurf` forgets it, including for the next fill in a running sign-in. Existing site rules and signed-in sessions stay in place.
+1. Open **Yggdrasil Passwords** from the applications menu or run `ygg open`. Create a password file or open a KeePass 4 file. Keep the master password safe. There is no reset.
+2. Choose **Add login** and save the website, username and password. Under **Give an agent access**, choose a duration and confirm your master password. Access starts off.
+3. Copy the message in **Requests** to your agent, for example “Use AgentSurf with Yggdrasil to sign in to shop.example.com.” Choose **Connect** only if you started the request. Check the agent, site and account, then choose **Allow once**.
+
+Recognized purchases, transfers, cancellations and deletions still need separate approval. Never send a password to an agent in chat.
+
+### If you already have logins
+
+Select a login and choose **Give an agent access** if access is off. **Site rules** lets you choose Codex, Claude Code or a custom agent name with **New rule**. Rules apply to every account at that site and its subdomains. Other agents keep their existing rules.
+
+Run `ygg status` for the next step. If the release is not available yet, build from source as described below. If your agent cannot find Yggdrasil, check that `~/.local/bin` is on its PATH and restart the agent. If it cannot find the form, ask it to open the site's sign-in page first. Private-only mode requires the [browser extension](#ordinary-browser-tabs).
+
+### What gets installed
+
+The script downloads the Linux x86-64 or ARM64 archive, checks it against the release’s `SHA256SUMS` and installs `~/.local/bin/ygg` and a menu entry. On NixOS it installs the release flake in your Nix profile, including GTK 3. Review [the script](packaging/install.sh) or [download the archive](https://github.com/mh-anwar/yggdrasil/releases) yourself and verify its checksum before unpacking. Inside the unpacked Linux archive, run `sh install.sh --offline` to check and install the binary.
+
+To build from source, run `make packages` with Go 1.26 or later, Node 22 or later and Make. The archives, installer, optional extensions and checksums go into `packaging/dist/`.
+
+### Who can use a connection
+
+**Connect** trusts this AgentSurf installation to receive the password and codes for the form. An agent name is self-reported. A program running as you can read files you can read, change rules or operate the desktop. Use agents and sites you trust. [Read the limits](#what-it-does-not-protect-against).
+
+**Access** lets you disconnect AgentSurf, edit rules or stop all agents. `ygg disconnect agentsurf` forgets the connection without deleting site rules or signing you out of websites. [Stop all agents](#stop-agent-sign-ins-and-key-requests) also clears managed local browser profiles.
 
 ## Password window on Linux
 
-Run `ygg open` on a desktop with GTK 3. To add **Yggdrasil Passwords** to the applications menu without connecting a browser or agent, use `ygg install --browser none --agent none`. The normal install adds it too. The window needs only the program and the desktop libraries. Browser sign-ins still need the extension.
+Run `ygg open` on a desktop with GTK 3. To add **Yggdrasil Passwords** to the applications menu without connecting a browser or agent, use `ygg install --browser none --agent none`. The normal install adds it too. The window needs only the program and the desktop libraries.
 
 Create a KeePass 4 file or open an existing password-only file. Try a copy first. Save the master password somewhere safe. There is no password reset. **Import** previews standard login fields from KeePass or a browser, 1Password or Bitwarden CSV. Import adds entries, including duplicates, and leaves out attachments, notes and custom fields. Delete the plaintext CSV afterward.
 
@@ -24,50 +48,36 @@ The first unlock defaults to **Not at all** for agents. You can allow access for
 
 While agent access is on, the daemon keeps the decrypted file in memory alongside your other providers. Closing the window or leaving it idle for five minutes hides your logins and discards drafts. Agents can still use the file under your rules. Reopening the window requires the master password. Check the current access with `ygg status`. **Show** reveals a login password for 15 seconds or until the window loses focus. **Lock now** or `ygg stop` revokes access and cancels ongoing fills. Previously signed-in websites may stay signed in.
 
-The access section shows site rules for browser sign-ins. These cover all accounts on the site. Use the extension to change them. History shows recent requests across providers.
+The access section shows site rules for browser sign-ins. These cover all accounts on the site. Choose **Site rules** to change them. History shows recent requests across providers.
 
 Use Ctrl+F to search, Enter to open the selected result, Ctrl+N to add, Escape to go back, Ctrl+W to close the window and Ctrl+L to lock the file. Copy clears after 30 seconds. Clipboard managers can retain copies. You can undo the last deletion until another save or lock.
 
 Keep separate backups. Each save rotates up to three encrypted copies alongside the file. To restore, copy the desired `.ygg-1.bak`, `.ygg-2.bak` or `.ygg-3.bak` to a new `.kdbx` file and open that copy. If another editor changed the file, reopen it before making further edits.
 
-## Install
+## Ordinary browser tabs
 
-Yggdrasil is a **Linux beta**, tested with Firefox, Chromium and KeePassXC. macOS, Windows, Chrome, Edge, Brave, 1Password and Bitwarden are experimental and have not been tried on a real system yet (see [What has been tried](#what-has-been-tried)).
+Use the optional extension to sign in on tabs in your usual browser. The extension fills and submits the form and tells the agent how it went. For this path, use Firefox 140 or later, Chromium, Chrome, Edge or Brave. Linux is in beta. [See what has been tried](#what-has-been-tried) before using experimental platforms.
 
-For browser sign-ins, use the password window, KeePassXC, [1Password or Bitwarden](#1password-and-bitwarden) with Firefox 140 or newer, Chrome, Chromium, Edge or Brave.
+**1. Download the extension** for Firefox or Chromium from the [same release as ygg](https://github.com/mh-anwar/yggdrasil/releases). If you installed manually, put `ygg` in a permanent location before you connect a browser.
 
-**1. Get the files.** Download the `ygg` package for your system and the extension package (`yggdrasil-*-firefox.zip` or `yggdrasil-*-chromium.zip`) from the [GitHub releases](https://github.com/mh-anwar/yggdrasil/releases). You can check the downloads against `SHA256SUMS`.
-
-If you have Go 1.26 or newer, you can install `ygg` on its own with:
-
-    go install github.com/mh-anwar/yggdrasil/cmd/ygg@latest
-
-To build both `ygg` and the extension packages yourself, you need Go 1.26, Node 22 and `make`:
-
-    make packages
-
-This puts one package for each system into `packaging/dist/`, and one extension package for Firefox and one for the other browsers.
-
-**2. Put `ygg` where it can stay.** Unpack the package for your system and move the program to a folder that lasts, for example `~/.local/bin`. The browsers remember the place. On macOS and Windows the system warns about it, because the program is not signed.
-
-**3. Connect browsers and agents.**
+**2. Register browsers and agents.**
 
     ygg install
 
 It sets up the browsers and agents it finds. You need no administrator rights. `ygg install --dry-run` shows beforehand what it would do. Browsers from Snap or Flatpak are not supported, since they start other programs differently. For an agent other than Claude Code and Codex, `ygg install` prints the command line to enter in its settings.
 
-**4. Add the extension.** Unpack the extension package into a folder that lasts.
+**3. Add the extension.** Unpack the extension package into a folder that lasts.
 
 - *Chrome, Chromium, Edge, Brave*: open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick the folder.
 - *Firefox*: the normal Firefox keeps only extensions signed by Mozilla, and this one is not signed. Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and pick `manifest.json` in the folder. You have to repeat this each time Firefox starts.
 
-**5. Connect KeePassXC if you use it.** In KeePassXC, turn on **Tools > Settings > Browser Integration > Enable browser integration**. Then, with your database unlocked:
+**4. Connect KeePassXC if you use it.** In KeePassXC, turn on **Tools > Settings > Browser Integration > Enable browser integration**. Then, with your database unlocked:
 
     ygg pair
 
 KeePassXC asks for a name for the connection; any name will do.
 
-**6. Keep KeePassXC approval prompts on.** Check the requesting program and site before allowing access. The setting *Never ask before accessing credentials* affects every connected program. Leave it off. Review connected programs under **Database Settings > Browser Integration**.
+**5. Keep KeePassXC approval prompts on.** Check the requesting program and site before allowing access. The setting *Never ask before accessing credentials* affects every connected program. Leave it off. Review connected programs under **Database Settings > Browser Integration**.
 
 ### Check your setup
 
@@ -77,7 +87,7 @@ Then use `ygg status` to see live browser and password manager connections. Keep
 
 Use `ygg status --json` in a host app to show whether the local browser and vault are ready. It leaves an idle daemon asleep. The [readiness contract](docs/ARCHITECTURE.md#host-readiness) explains what a host may display and when it must ask the owner to continue in Yggdrasil.
 
-## First sign-in
+### First sign-in in an ordinary tab
 
 1. In KeePassXC, the entry needs the address of the site in its URL field, for example `https://github.com`.
 2. Open the site's sign-in page in your browser, or let your agent open it.
@@ -238,7 +248,9 @@ shows when which agent used which entry on which site, and how it went, includin
 
     ygg uninstall
 
-takes back what `ygg install` did and keeps your rules and history. `ygg uninstall --purge` deletes those too. Then remove the extension in your browser, the connection in KeePassXC (**Database > Database Settings > Browser Integration**), and the program itself.
+removes the menu entry, managed Linux executable and registrations it installed. It preserves password files, rules, history and pairings. Run `ygg uninstall --purge` instead to remove settings and history too. Password files and backups stay in place.
+
+On NixOS, follow the printed `nix --extra-experimental-features 'nix-command flakes' profile remove yggdrasil` command after uninstalling. Remove any manually installed executable, optional browser extension and KeePassXC connection separately.
 
 ## No data leaves your computer
 
@@ -264,7 +276,7 @@ You do not have to take our word for it:
 
 - Any program that runs as you can call itself "claude", change the rules file, or ask your password manager itself. The name of an agent is a label, not a proof.
 - It can also pretend to be your browser. Then `ygg` hands it the password and the current code of any site where a rule says **allow**. That is as easy as asking your password manager, which also answers it.
-- **An agent might answer its own question.** One whose tool started the browser cannot: see [above](#first-sign-in). But Yggdrasil does not notice when remote debugging is switched on in a browser that is already running, or when a tool moves your mouse and types for you. And an agent that may run any command can write the rules file. It cannot simply run `ygg approve`, `ygg auto allow` or `ygg auto check`: on Linux those look at which program they were started from. One that is out to get around that can. Give an agent that much only if you trust it that much.
+- **An agent might answer its own question.** One whose tool started the browser cannot: see [above](#first-sign-in-in-an-ordinary-tab). But Yggdrasil does not notice when remote debugging is switched on in a browser that is already running, or when a tool moves your mouse and types for you. And an agent that may run any command can write the rules file. It cannot simply run `ygg approve`, `ygg auto allow` or `ygg auto check`: on Linux those look at which program they were started from. One that is out to get around that can. Give an agent that much only if you trust it that much.
 - A command that is given a key has that key. On Linux, other programs of yours can read it from the command while it runs.
 - On Linux other programs cannot look into the memory of `ygg` itself. That closes the easiest way only; the ones above remain. On Windows not even that is so.
 - The site gets your password, as always, and so do the scripts the site itself loads.
