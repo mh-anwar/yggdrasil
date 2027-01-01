@@ -5,8 +5,8 @@ const GUARD = 400; // ms without effect after the page moved under the pointer
 
 const TROUBLE = {
   no_host: 'Yggdrasil is not connected. Install the program and run "ygg install".',
-  daemon_unavailable: 'Yggdrasil could not start.',
-  version_mismatch: 'The program and this extension speak different versions. Please update Yggdrasil.',
+  daemon_unavailable: 'Yggdrasil could not start. Run ygg doctor in a terminal to check the installation.',
+  version_mismatch: 'Update both Yggdrasil and its browser extension so their versions match.',
 };
 const CLOSED = {
   remote_controlled: 'This browser is being controlled by another program, so answers are not accepted here. Run ygg approve in a terminal.',
@@ -100,9 +100,13 @@ const put = rule => port.postMessage({ t: 'put_rule', rule });
 /** Codes can only be kept back, and a key may only be allowed for a named program. */
 const actionsFor = r => (r.use === 'code' ? ['never'] : r.use === '*' || (r.use === 'command' && !r.program) ? ['ask', 'never'] : ['allow', 'ask', 'never']);
 
-function showRules({ rules, default: other }) {
+let draft = 0;
+$('add').addEventListener('input', () => draft++);
+
+function showRules({ rules, default: other, draft: saved }) {
+  if (saved === draft) $('new-site').value = '';
   movedAt = performance.now();
-  $('rules-note').textContent = `Everything without a rule: ${other === 'never' ? 'never' : 'ask'}.`;
+  $('rules-note').textContent = `${saved === undefined ? '' : 'Rule saved. '}Everything without a rule: ${other === 'never' ? 'never' : 'ask'}.`;
   $('rules').replaceChildren(...rules.map(r => {
     const use = USES[r.use] ?? r.use, what = `${r.agent}${r.through ? ' through ' + r.through : ''}, ${r.site}, ${use}${r.program ? ', ' + r.program : ''}`;
     const select = make('select', { 'aria-label': 'Answer for ' + what }, ...actionsFor(r).map(a => make('option', { value: a, selected: a === r.action }, a)));
@@ -127,8 +131,7 @@ limitNewRule();
 press($('new-save'), 'click', () => {
   const rule = newRule();
   if (!rule.site || !rule.agent) { $('rules-note').textContent = 'Please enter an agent and a site.'; return; }
-  put(rule);
-  $('new-site').value = '';
+  port.postMessage({ t: 'put_rule', rule, draft });
 });
 
 // --- access to sites
@@ -138,7 +141,17 @@ $('grant').addEventListener('click', () => { api.permissions.request(everywhere)
 checkAccess();
 
 // --- connection
+function rulesAvailable(connected) {
+  if (connected && $('add').disabled) $('rules-note').textContent = '';
+  $('add').disabled = !connected;
+  if (!connected) {
+    $('rules').replaceChildren();
+    $('rules-note').textContent = 'Reconnect to Yggdrasil to view or change rules.';
+  }
+}
+
 function open() {
+  rulesAvailable(false);
   port = api.runtime.connect({ name: 'popup' });
   let refused = false;
   port.onMessage.addListener(m => {
@@ -150,6 +163,7 @@ function open() {
     } else if (m.t === 'state') {
       $('trouble').textContent = m.connected ? '' : TROUBLE[m.trouble] ?? 'Connecting…';
       $('trouble').hidden = m.connected;
+      rulesAvailable(m.connected);
       if (m.connected && $('rules-box').open && !$('rules').childElementCount) askRules();
       if (m.closed !== closed) { // every card is made anew, with or without buttons
         closed = m.closed;
@@ -164,6 +178,10 @@ function open() {
     } else if (m.t === 'rules') showRules(m);
     else if (m.t === 'error') { $('rules-note').textContent = m.message; if (m.code !== 'rules_invalid') askRules(); }
   });
-  port.onDisconnect.addListener(() => { if (!refused) setTimeout(open, 500); }); // the background was restarted
+  port.onDisconnect.addListener(() => {
+    if (refused) return;
+    rulesAvailable(false);
+    setTimeout(open, 500);
+  });
 }
 open();

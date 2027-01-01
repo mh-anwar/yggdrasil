@@ -332,10 +332,10 @@ function refusePopup(port) { try { port.postMessage({ t: 'refused' }); port.disc
 const state = () => ({ t: 'state', connected: welcome, trouble, closed, approvals, notice });
 function tellPopups() { for (const p of popups) { try { p.postMessage(state()); } catch { popups.delete(p); } } }
 function answerPopup(m) {
-  const p = asked.get(m.id);
+  const { port, draft } = asked.get(m.id) ?? {};
   asked.delete(m.id);
   if (['remote_controlled', 'terminal_only'].includes(m.code)) { closed = m.code; tellPopups(); }
-  try { p?.postMessage(m.type === 'rules' ? { t: 'rules', default: m.default, rules: m.rules } : { t: 'error', code: m.code, message: m.message }); } catch { /* closed */ }
+  try { port?.postMessage(m.type === 'rules' ? { t: 'rules', draft, default: m.default, rules: m.rules } : { t: 'error', code: m.code, message: m.message }); } catch { /* closed */ }
 }
 
 async function popupConnected(port) {
@@ -351,7 +351,7 @@ async function popupConnected(port) {
     } else if (['get_rules', 'put_rule', 'delete_rule'].includes(m.t)) {
       if (!welcome) return;
       const id = 'r' + ++requests;
-      asked.set(id, port);
+      asked.set(id, { port, draft: m.draft });
       send({ type: m.t, id, ...(m.rule ? { rule: m.rule } : {}) });
     }
   });

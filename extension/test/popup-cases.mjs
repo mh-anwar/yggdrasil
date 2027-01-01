@@ -305,6 +305,7 @@ test('popup: rules are listed, changed, removed and added', b => withPopup(b, as
   assert.deepEqual(m.rule, { agent: '*', site: 'example.com', use: 'sign_in', action: 'allow' });
   d.send({ ...fixture('messages/error-rules_invalid.json').message, id: m.id });
   await until('the error', () => p.js(`document.getElementById('rules-note').textContent.includes('mistake')`));
+  assert.equal(await p.js(`document.getElementById('new-site').value.trim()`), 'Example.COM');
   // Keys for commands: a rule that allows names the program.
   const disabled = () => p.js(`[...document.getElementById('new-action').options].map(o => o.disabled)`);
   const pickUse = async (use, program) => p.js(`(() => { const u = document.getElementById('new-use'), q = document.getElementById('new-program'); u.value = '${use}'; u.dispatchEvent(new Event('change')); q.value = '${program}'; q.dispatchEvent(new Event('input')); return 1; })()`);
@@ -322,6 +323,9 @@ test('popup: rules are listed, changed, removed and added', b => withPopup(b, as
   assert.deepEqual(m.rule, named);
   reply(m, [named, { agent: '*', site: 'x.test', use: 'command', action: 'ask' }]);
   await rows(2);
+  assert.equal(await p.js(`document.getElementById('new-site').value`), '');
+  assert.match(await p.js(`document.getElementById('rules-note').textContent`), /Rule saved/);
+  if (process.env.YGG_SHOTS) await p.shot(`${process.env.YGG_SHOTS}/${b.kind}-saved.png`);
   assert.match(await p.js(`document.getElementById('rules').innerText`), /keys for commands\s+\/usr\/bin\/gh/);
   assert.deepEqual(await p.js(`[...document.querySelectorAll('#rules select')].map(s => s.options.length)`), [3, 2]);
   await sleep(450);
@@ -363,11 +367,17 @@ test('popup: says so when the program is missing', async b => {
   const p = await b.popup();
   try {
     await until('a new connection', () => b.daemon !== old && b.daemon.seen.length);
+    b.daemon.send(fixture('messages/version-mismatch.json').message);
+    await until('update instructions', () => p.js(`document.getElementById('trouble').textContent.includes('Update both')`));
     b.daemon.send(fixture('messages/error-daemon_unavailable.json').message);
-    await until('the text', () => p.js(`document.getElementById('trouble').textContent === 'Yggdrasil could not start.'`));
+    await until('the text', () => p.js(`document.getElementById('trouble').textContent.includes('ygg doctor')`));
+    await p.click('summary');
+    if (process.env.YGG_SHOTS) await p.shot(`${process.env.YGG_SHOTS}/${b.kind}-offline.png`);
+    assert.equal(await p.js(`document.getElementById('new-save').matches(':disabled')`), true);
     b.silent = false;
     b.daemon.send(fixture('messages/welcome.json').message);
     await until('no text', () => p.js(`document.getElementById('trouble').hidden`));
+    assert.equal(await p.js(`document.getElementById('new-save').matches(':disabled')`), false);
   } finally { b.silent = false; await p.close(); }
 });
 
