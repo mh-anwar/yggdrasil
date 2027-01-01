@@ -176,12 +176,17 @@ func TestParallelAndCancel(t *testing.T) {
 	if got := s.read(); !strings.Contains(got, `"id":2`) {
 		t.Fatalf("the second call waited for the first: %s", got)
 	}
-	s.send(toolCall(`"x"`, "sign_in", `{"url":"https://dropped"}`))
+	s.send(toolCall(`"1"`, "sign_in", `{"url":"https://dropped"}`))
 	<-entered
 	<-entered
-	s.send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"x"}}`)
-	if u := <-gone; u != "https://dropped" {
-		t.Fatalf("cancelled %s", u)
+	s.send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"\u0031"}}`)
+	select {
+	case u := <-gone:
+		if u != "https://dropped" {
+			t.Fatalf("cancelled %s", u)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the call was not cancelled")
 	}
 	close(release)
 	if got := s.read(); !strings.Contains(got, `"id":1`) {
