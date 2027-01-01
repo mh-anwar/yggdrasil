@@ -1,0 +1,8 @@
+{
+  "from": "extension",
+  "message": {
+    "type": "sign_ins",
+    "id": "r4",
+    "mode": "allow"
+  }
+}

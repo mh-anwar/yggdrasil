@@ -307,6 +307,11 @@ func (s *server) changeRules(r proto.Rule, removed bool, change func(*rules.Set)
 	if set, err = change(set); err != nil {
 		return proto.NewError(proto.BadRequest)
 	}
+	return s.saveRules(before, set, history.Entry{Use: "rules", Outcome: "changed", Via: "browser", Removed: removed, Rule: &r})
+}
+
+// rulesMu is held across the read, write and history update.
+func (s *server) saveRules(before []byte, set *rules.Set, event history.Entry) error {
 	b := set.JSON()
 	if bytes.Equal(b, before) {
 		return nil
@@ -315,15 +320,47 @@ func (s *server) changeRules(r proto.Rule, removed bool, change func(*rules.Set)
 		return proto.NewError(proto.Internal)
 	}
 	s.rulesFile = b
-	history.Append(history.Entry{Use: "rules", Outcome: "changed", Via: "browser", Removed: removed, Rule: &r})
+	history.Append(event)
 	return nil
+}
+
+func (s *server) setSignIns(mode, via string) error {
+	s.rulesMu.Lock()
+	defer s.rulesMu.Unlock()
+	if err := s.browserDefault(mode, via); err != nil {
+		return err
+	}
+	if s.auto.set("") {
+		history.Append(history.Entry{Use: "auto", Outcome: "off", Via: via})
+	}
+	return nil
+}
+
+// Caller holds rulesMu. Switching to the model also clears the saved allow.
+func (s *server) browserDefault(mode, via string) error {
+	set, err := s.loadRules()
+	if err != nil {
+		return err
+	}
+	before := set.JSON()
+	if mode == "allow" && set.Default == "never" {
+		return proto.NewError(proto.BadRequest)
+	}
+	set.BrowserAllow = mode == "allow"
+	return s.saveRules(before, set, history.Entry{Use: "sign_ins", Outcome: mode, Via: via})
 }
 
 func (c *conn) sendRules(id string, err error) {
 	if err == nil {
 		var set *rules.Set
 		if set, err = c.s.rules(); err == nil {
-			c.send(id, proto.Rules{Default: set.Default, Rules: set.Rules})
+			mode := "ask"
+			if set.BrowserAllow {
+				mode = "allow"
+			} else if c.s.auto.on() {
+				mode = "check"
+			}
+			c.send(id, proto.Rules{Mode: mode, Default: set.Default, Rules: set.Rules})
 			return
 		}
 	}

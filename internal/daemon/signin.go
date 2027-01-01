@@ -534,7 +534,8 @@ func (f *filling) permit(ctx context.Context, host string, password bool, page <
 		// A step on another host of the site asks only because of a rule that
 		// does not cover a host allowed before.
 		if host != f.page.Host() && !model {
-			covered := !set.AsksFor(f.agent, host, "", f.way)
+			// An earlier allow may have been switched off between steps.
+			covered := set.DecideFor(f.agent, rules.SignIn, f.page.Host(), f.way) == rules.Allow && !set.AsksFor(f.agent, host, "", f.way)
 			for allowed := range f.p.asked {
 				covered = covered || !set.AsksFor(f.agent, host, allowed, f.way)
 			}

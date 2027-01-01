@@ -908,11 +908,19 @@ func TestAuto(t *testing.T) {
 	if o := do(t, "yes\n", "auto", "on"); o.code != 1 || !strings.Contains(o.errOut, "terminal") {
 		t.Errorf("without a terminal: %+v", o)
 	}
-	if o := do(t, "", "auto"); o.code != 0 || !strings.Contains(o.out, "is off") {
+	if o := do(t, "", "auto"); o.code != 0 || !strings.Contains(o.out, "Browser sign-ins: Ask me") {
 		t.Errorf("%+v", o)
 	}
-	if o := do(t, "", "auto", "off"); o.code != 0 {
-		t.Errorf("%+v", o)
+	for _, mode := range []string{"off", "allow", "ask"} {
+		if o := do(t, "yes\n", "auto", mode); o.code != 1 || !strings.Contains(o.errOut, "terminal") {
+			t.Errorf("%s without a terminal: %+v", mode, o)
+		}
+	}
+	write(t, filepath.Join(dir, "ygg", "rules.json"), `{"version":1,"default":"ask","allow_browser_sign_ins":true}`)
+	for _, cmd := range []string{"auto", "status", "rules"} {
+		if o := do(t, "", cmd); o.code != 0 || !strings.Contains(o.out, "Don't ask") && !strings.Contains(o.out, "browser sign-ins are allowed") {
+			t.Errorf("%s while stopped: %+v", cmd, o)
+		}
 	}
 	claude := filepath.Join(dir, "bin", "claude")
 	write(t, claude, "#!/bin/sh\n")
@@ -942,10 +950,17 @@ func TestAuto(t *testing.T) {
 	p = atTerminal(t, ygg, "auto", "on")
 	p.waitFor("Type yes to turn it on: ")
 	p.types("yes\n")
-	p.waitFor("It works, and is on now.")
+	p.waitFor("Browser sign-ins: Ask only when unsure")
 	p.end()
 	if m := d.requests()[1].Message; m != (proto.Auto{On: true, Command: claude}) {
 		t.Errorf("%+v", m)
+	}
+	p = atTerminal(t, ygg, "auto", "allow")
+	p.waitFor("Type yes to continue: ")
+	p.types("yes\n")
+	p.waitFor("Browser sign-ins: Don't ask")
+	if p.end() != 0 || d.requests()[2].Message != (proto.SignIns{Mode: "allow"}) {
+		t.Error(d.requests())
 	}
 }
 
@@ -979,7 +994,7 @@ esac
 	p.types("yes\n")
 	p.waitFor("in an ordinary terminal window on this computer")
 	p.end()
-	if o := do(t, "", "auto"); !strings.Contains(o.out, "is off") {
+	if o := do(t, "", "auto"); !strings.Contains(o.out, "Browser sign-ins: Ask me") {
 		t.Errorf("%+v", o)
 	}
 	t.Run("trusted window", func(t *testing.T) {
@@ -990,19 +1005,19 @@ esac
 		// A window launched by an agent is still an agent's window. The clean
 		// CI runner must always exercise the successful path.
 		if code == 1 && strings.Contains(p.screen(), "in an ordinary terminal window on this computer") && os.Getenv("CI") == "" {
-			if o := do(t, "", "auto"); !strings.Contains(o.out, "is off") {
+			if o := do(t, "", "auto"); !strings.Contains(o.out, "Browser sign-ins: Ask me") {
 				t.Fatal(o)
 			}
 			t.Skip("the process tree above the test window is not trusted")
 		}
-		if code != 0 || !strings.Contains(p.screen(), "It works, and is on now.") {
+		if code != 0 || !strings.Contains(p.screen(), "Browser sign-ins: Ask only when unsure") {
 			t.Fatal(p.screen())
 		}
-		if o := do(t, "", "auto"); !strings.Contains(o.out, "is on") {
+		if o := do(t, "", "auto"); !strings.Contains(o.out, "Browser sign-ins: Ask only when unsure") {
 			t.Errorf("%+v", o)
 		}
 		do(t, "", "stop")
-		if o := do(t, "", "auto"); !strings.Contains(o.out, "is off") {
+		if o := do(t, "", "auto"); !strings.Contains(o.out, "Browser sign-ins: Ask me") {
 			t.Errorf("a new daemon has it on: %+v", o)
 		}
 	})

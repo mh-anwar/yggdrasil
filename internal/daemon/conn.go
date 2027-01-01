@@ -151,7 +151,7 @@ func (c *conn) handle(f proto.Frame, work *sync.WaitGroup) {
 		return
 	}
 	switch f.Type {
-	case "answer", "put_rule", "delete_rule":
+	case "answer", "sign_ins", "put_rule", "delete_rule":
 		if c.refusal != "" {
 			c.send(f.ID, proto.NewError(c.refusal))
 			return
@@ -159,7 +159,7 @@ func (c *conn) handle(f proto.Frame, work *sync.WaitGroup) {
 	}
 	if c.hello.Role == proto.RoleUser {
 		a, turns := f.Message.(proto.Auto)
-		if (f.Type == "answer" || f.Type == "check_code" || turns && a.On) && !c.s.byHand(c.rw, f.Type == "answer") {
+		if (f.Type == "answer" || f.Type == "check_code" || f.Type == "sign_ins" || turns && a.On) && !c.s.byHand(c.rw, f.Type == "answer") {
 			c.send(f.ID, proto.NewError(proto.NotByHand))
 			return
 		}
@@ -188,6 +188,14 @@ func (c *conn) handle(f proto.Frame, work *sync.WaitGroup) {
 		c.request(work, f.ID, func(ctx context.Context) (any, error) { return nil, s.addCode(ctx, m) })
 	case proto.CheckCode:
 		c.request(work, f.ID, func(ctx context.Context) (any, error) { return nil, s.checkCode(ctx, m) })
+	case proto.SignIns:
+		if c.hello.Role == proto.RoleBrowser {
+			c.sendRules(f.ID, s.setSignIns(m.Mode, "browser"))
+		} else if err := s.setSignIns(m.Mode, "terminal"); err != nil {
+			c.send(f.ID, asError(err))
+		} else {
+			c.sendResult(f.ID, nil)
+		}
 	case proto.Auto:
 		c.request(work, f.ID, func(ctx context.Context) (any, error) { return nil, s.setAuto(ctx, m) })
 	case proto.Stop:

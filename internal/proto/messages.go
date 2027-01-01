@@ -169,8 +169,9 @@ type ProviderState struct {
 }
 
 type RulesState struct {
-	OK    bool `json:"ok"`
-	Count int  `json:"count"`
+	BrowserAllow bool `json:"allow_browser_sign_ins,omitempty"`
+	OK           bool `json:"ok"`
+	Count        int  `json:"count"`
 }
 
 type Pair struct {
@@ -417,6 +418,15 @@ type Rule struct {
 	Action  string `json:"action"`
 }
 
+// SignIns changes only the fallback for browser sign-ins. Starting the
+// model requires a separate Auto message with a locally confirmed program.
+type SignIns struct {
+	Mode string `json:"mode"`
+}
+
+func (SignIns) Type() string  { return "sign_ins" }
+func (m SignIns) valid() bool { return m.Mode == "ask" || m.Mode == "allow" }
+
 type GetRules struct{}
 
 func (GetRules) Type() string { return "get_rules" }
@@ -438,6 +448,7 @@ func (DeleteRule) Type() string  { return "delete_rule" }
 func (m DeleteRule) valid() bool { return m.Rule != Rule{} }
 
 type Rules struct {
+	Mode    string `json:"mode,omitempty"`
 	Default string `json:"default"`
 	Rules   []Rule `json:"rules"`
 }
