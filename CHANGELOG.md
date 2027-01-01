@@ -8,7 +8,7 @@
 - Use AgentSurf’s Chromium without a browser extension. Review the connection and each sign-in in **Requests**. Start with agent access off and choose a duration for each file.
 - Review recognized purchases, transfers, cancellations and deletions separately. A sign-in rule never approves one of these actions.
 - Choose **Stop all agents** or run `ygg agents stop` to cancel requests and clear local managed profiles. This does not undo completed actions or end sessions on the website.
-- Optionally connect Tether to approve one phone code after the password step when the password manager has no code. Both sides start off.
+- If you use [Tether](https://github.com/mh-anwar/tether) 1.6.0 or later on Linux, let it fill a code from your phone after the password. Tether asks you every time, and the agent never sees the code. It starts off. [Connect Tether](docs/TETHER.md).
 - Run `ygg status` to see the next step. Use `ygg doctor` for offline diagnosis.
 
 ### Upgrading from 0.1.0

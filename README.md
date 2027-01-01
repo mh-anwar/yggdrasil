@@ -110,7 +110,7 @@ It waits for the next question if none is open yet, so you can start it first. O
 
 **To require a private window**, add `"sign_in_tabs": "private"` to [`config.json`](#1password-and-bitwarden) and restart the daemon with `ygg stop` before the next sign-in. For a new file with KeePassXC, use `{"version":1,"sign_in_tabs":"private"}`. Update the extension and allow it in private windows only if you trust it with access to those pages. Open the sign-in there. Yggdrasil refuses ordinary tabs, older extensions that cannot confirm private mode, and tools that provide their own pages without the extension. The default is `"any"`. Your approval rules still apply.
 
-If the site wants something only you can do, such as a code from a text message, an approval on your phone, a security key or a captcha, the agent says so and the tab waits. Do that step in the tab, then tell the agent to go on.
+If the site wants something only you can do, such as an approval on your phone, a security key or a captcha, the agent says so and the tab waits. Do that step in the tab, then tell the agent to go on. For codes from text messages or your phone's authenticator, you can [connect Tether](docs/TETHER.md) and approve each one with a click.
 
 ## When to ask about browser sign-ins
 
