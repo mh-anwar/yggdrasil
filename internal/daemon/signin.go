@@ -336,7 +336,7 @@ func (s *server) findTab(ctx context.Context, c *conn, req proto.SignIn) (*conn,
 	switch {
 	case len(hits) == 1:
 		return hits[0].b, hits[0].tab, nil
-	case len(hits) == 0 && gone == len(browsers):
+	case len(hits) == 0 && gone == len(browsers) && req.Choice == "":
 		return fail(proto.NoBrowser)
 	case len(hits) == 0:
 		return fail(proto.NoTab)

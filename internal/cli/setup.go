@@ -33,6 +33,7 @@ administrator rights and is safe to run again.
 
   --browser LIST   firefox, chrome, chromium, edge, brave, or none
   --agent LIST     claude, codex, or none
+  --local          install the Linux program in ~/.local/bin
   --dry-run        only show what would be done
 
 Separate several names with commas.`
@@ -43,6 +44,7 @@ func installCmd(ctx context.Context, _ *command, args []string) error {
 	others, err := flags(args, func(f *flag.FlagSet) {
 		f.StringVar(&browsers, "browser", "", "")
 		f.StringVar(&agents, "agent", "", "")
+		f.BoolVar(&o.Local, "local", false, "")
 		f.BoolVar(&o.DryRun, "dry-run", false, "")
 	})
 	if err != nil {
@@ -146,14 +148,21 @@ func uninstallCmd(ctx context.Context, _ *command, args []string) error {
 		return err
 	}
 	fmt.Printf(`
-Two things only you can remove:
+If you used these optional connections, remove them separately:
 - the extension, in your browser's list of extensions
 - the connection in KeePassXC: Database > Database Settings > Browser Integration
 
-After that you can delete the program itself: %s
-`, clean(s.Program))
+`)
+	exe, _ := os.Executable()
+	nix := strings.HasPrefix(exe, "/nix/store/") && strings.Contains(exe, "-yggdrasil-passwords-") && strings.HasSuffix(exe, "/bin/ygg")
+	if _, err := os.Lstat(s.Program); err == nil && !nix {
+		fmt.Printf("If you installed the program manually, remove it from %s\n", clean(s.Program))
+	}
 	if !purge {
 		fmt.Println("Your rules and history were kept. To delete them too, run: ygg uninstall --purge")
+	}
+	if nix {
+		fmt.Println("To remove the profile package, run: nix --extra-experimental-features 'nix-command flakes' profile remove yggdrasil")
 	}
 	return nil
 }

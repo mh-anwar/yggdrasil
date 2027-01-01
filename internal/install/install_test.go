@@ -842,3 +842,46 @@ func TestProgramPath(t *testing.T) {
 		t.Error("a link in a temporary folder is accepted")
 	}
 }
+
+func TestLocalProgramLifecycle(t *testing.T) {
+	c := newComputer(t, "linux")
+	source := filepath.Join(t.TempDir(), "ygg")
+	target := filepath.Join(c.Home, ".local", "bin", "ygg")
+	db := filepath.Join(c.Home, "Passwords.kdbx")
+	if err := os.WriteFile(db, []byte("saved"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, release := range []string{"first", "updated"} {
+		if err := os.WriteFile(source, []byte(release), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		c.Program = source
+		c.mustInstall(Options{Local: true})
+		b, err := os.ReadFile(target)
+		if err != nil || string(b) != release {
+			t.Fatalf("installed %q: %v", b, err)
+		}
+		if info, err := os.Stat(target); err != nil || info.Mode()&0o100 == 0 {
+			t.Fatal("cannot execute installed program")
+		}
+	}
+	if err := c.Uninstall(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(target); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal("managed program remains")
+	}
+	if b, err := os.ReadFile(db); err != nil || string(b) != "saved" {
+		t.Fatal("password file changed")
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("unrelated"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c.Program = source
+	if err := c.install(Options{Local: true}); err == nil {
+		t.Fatal("replaced another program")
+	}
+}
