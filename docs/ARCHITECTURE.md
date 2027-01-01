@@ -1230,3 +1230,17 @@ Run `ygg status --json` as the local user. Parse one object on successful exit. 
 The highest-risk boundary is shared user authority, described in section 0. A process with the same OS privileges cannot be made a separate trusted principal by adding a client name. Keep account selection, private-window enforcement and final approval checks inside the existing trusted components. The public result is an explicit list of fields. It cannot carry arbitrary provider messages, tab titles, paths or vault identifiers. Do not stream internal daemon status into agent logs.
 
 For a multi-machine installation query each signed-in device locally. Cache no authentication material in the host. Display unavailable when a device disconnects. A future remote integration needs device-bound authorization, a way to revoke it and an independent owner approval surface before it can request actions. Version this read-only contract separately from those operations. Test mixed browser versions, stale policies and disconnected providers before enabling an adapter.
+
+### Returning to an AgentSurf session
+
+A connected AgentSurf receives a private profile directory and rule revision
+in the sign-in result. Before reopening a saved session it sends
+`surface_access` with the original origin, installation key and revision.
+The daemon checks the connection, agent label, site and current rules again.
+The revision covers the defaults and relevant rules for the agent and login hosts.
+Only a password-file sign-in is bound to that specific file grant. A one-time approval covers that session only.
+
+This separates cooperative clients. The label is self-reported and processes
+running as the owner can read the files. Strong isolation would require a
+trusted launcher, separate OS identities and authenticated private channels
+to a broker that keeps the browser, policy and files outside the agent.

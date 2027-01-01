@@ -1,0 +1,8 @@
+{
+  "from": "surface",
+  "message": {
+    "type": "surface_access", "id": "1", "url": "https://example.test/",
+    "surface_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  }
+}
