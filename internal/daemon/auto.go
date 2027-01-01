@@ -64,11 +64,14 @@ func (a *auto) set(command string) (changed bool) {
 // setAuto turns the check on or off. Before it is on, one made-up question
 // shows that it works.
 func (s *server) setAuto(ctx context.Context, m proto.Auto) error {
+	return s.setAutoFrom(ctx, m, "terminal")
+}
+func (s *server) setAutoFrom(ctx context.Context, m proto.Auto, via string) error {
 	if !m.On {
 		s.rulesMu.Lock()
 		defer s.rulesMu.Unlock()
 		if s.auto.set("") {
-			history.Append(history.Entry{Use: "auto", Outcome: "off", Via: "terminal"})
+			history.Append(history.Entry{Use: "auto", Outcome: "off", Via: via})
 		}
 		return nil
 	}
@@ -90,10 +93,10 @@ func (s *server) setAuto(ctx context.Context, m proto.Auto) error {
 	if _, now := s.auto.state(); now != turn { // turned off meanwhile
 		return proto.NewError(proto.Cancelled)
 	}
-	if err := s.browserDefault("ask", "terminal"); err != nil {
+	if err := s.browserDefault("ask", via); err != nil {
 		return err
 	}
-	if history.Append(history.Entry{Use: "auto", Outcome: "on", Via: "terminal"}) != nil {
+	if history.Append(history.Entry{Use: "auto", Outcome: "on", Via: via}) != nil {
 		return proto.NewError(proto.Internal) // not without a record
 	}
 	s.auto.set(m.Command)

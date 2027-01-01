@@ -8,6 +8,9 @@ import "github.com/ebitengine/purego"
 type ptr = uintptr
 
 var (
+	gtk_label_set_line_wrap_mode              func(ptr, int32)
+	gtk_widget_set_sensitive                  func(ptr, int32)
+	gtk_button_set_label                      func(ptr, string)
 	gtk_combo_box_get_active                  func(ptr) int32
 	gtk_combo_box_set_active                  func(ptr, int32)
 	gtk_combo_box_text_append_text            func(ptr, string)
@@ -18,6 +21,7 @@ var (
 	gtk_window_set_default_size               func(ptr, int32, int32)
 	gtk_window_present                        func(ptr)
 	gtk_widget_get_allocated_width            func(ptr) int32
+	gtk_widget_set_visible                    func(ptr, int32)
 	gtk_widget_show_all                       func(ptr)
 	gtk_widget_destroy                        func(ptr)
 	gtk_widget_set_name                       func(ptr, string)
@@ -82,12 +86,16 @@ func bind() (ok bool) {
 	purego.RegisterLibFunc(&gtk_combo_box_text_append_text, lib, "gtk_combo_box_text_append_text")
 	purego.RegisterLibFunc(&gtk_combo_box_set_active, lib, "gtk_combo_box_set_active")
 	purego.RegisterLibFunc(&gtk_combo_box_get_active, lib, "gtk_combo_box_get_active")
+	purego.RegisterLibFunc(&gtk_button_set_label, lib, "gtk_button_set_label")
+	purego.RegisterLibFunc(&gtk_widget_set_sensitive, lib, "gtk_widget_set_sensitive")
+	purego.RegisterLibFunc(&gtk_label_set_line_wrap_mode, lib, "gtk_label_set_line_wrap_mode")
 	purego.RegisterLibFunc(&gtk_init_check, lib, "gtk_init_check")
 	purego.RegisterLibFunc(&gtk_window_new, lib, "gtk_window_new")
 	purego.RegisterLibFunc(&gtk_window_set_title, lib, "gtk_window_set_title")
 	purego.RegisterLibFunc(&gtk_window_set_default_size, lib, "gtk_window_set_default_size")
 	purego.RegisterLibFunc(&gtk_window_present, lib, "gtk_window_present")
 	purego.RegisterLibFunc(&gtk_widget_get_allocated_width, lib, "gtk_widget_get_allocated_width")
+	purego.RegisterLibFunc(&gtk_widget_set_visible, lib, "gtk_widget_set_visible")
 	purego.RegisterLibFunc(&gtk_widget_show_all, lib, "gtk_widget_show_all")
 	purego.RegisterLibFunc(&gtk_widget_destroy, lib, "gtk_widget_destroy")
 	purego.RegisterLibFunc(&gtk_widget_set_name, lib, "gtk_widget_set_name")

@@ -49,6 +49,14 @@ func TestFileAccess(t *testing.T) {
 				}
 				a, b := h.agent("codex"), h.browser("firefox")
 				op := h.begin(a, b, "1")
+				if end == "lock" {
+					if _, _, err := w.Controls.Settings(); err == nil {
+						h.Fatal("access settings visible while locked")
+					}
+					if err := w.File.Open(path, master, false, mode); err != nil || w.File.Agents() != grant {
+						h.Fatal("reopening interrupted the pending request", err)
+					}
+				}
 				b.send(op, form(1, "password"))
 				_, fill := want[proto.Fill](b)
 				if values(fill) != password {

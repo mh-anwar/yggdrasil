@@ -83,6 +83,7 @@ func newServer(version string, providers []vault.Provider, terminal bool, quit f
 		auto:        auto{one: make(chan struct{}, 1), ready: judge.Ready, ask: judge.Ask},
 		open:        map[*conn]bool{}, busy: map[tabKey]bool{}, paused: map[tabKey]paused{},
 	}
+	s.window.Controls = desktop{s, terminal}
 	s.idle = time.AfterFunc(idleTime, s.idled)
 	s.rules() // from here on, changes of the file are noticed
 	return s

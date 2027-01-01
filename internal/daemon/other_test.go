@@ -1195,7 +1195,7 @@ func TestSurface(t *testing.T) {
 		}
 
 		// A name alone must not inherit the browser default. Only a protected
-		// terminal may connect an installation, and revocation reaches a live tab.
+		// terminal or the desktop may connect an installation, and revocation reaches a live tab.
 		h.setRules(`{"version":1,"default":"ask","allow_browser_sign_ins":true}`)
 		u := h.user()
 		keyed := signIn(gh)
@@ -1212,6 +1212,14 @@ func TestSurface(t *testing.T) {
 			t.Fatal(open)
 		}
 		id := open.Items[0].ID
+		d := h.s.window.Controls
+		if qs := d.Pending(); len(qs) != 1 || qs[0].ID != id || !h.s.window.Alert.Load() {
+			t.Fatal("window missed connection")
+		}
+		restricted := desktop{h.s, true}
+		if len(restricted.Pending()) != 0 || restricted.Answer(id, proto.Answer{Decision: "connect"}) == nil {
+			t.Fatal("terminal-only setting ignored")
+		}
 		h.notByHand = true
 		u.send(id, proto.Answer{Decision: "connect"})
 		u.failsWith(id, proto.NotByHand)
@@ -1227,7 +1235,9 @@ func TestSurface(t *testing.T) {
 		surf.send("wrong", wrong)
 		surf.tabs("exact", at(7, gh))
 		_, questions := want[proto.Approvals](b)
-		b.send(questions.Items[0].ID, proto.Answer{Decision: "refuse"})
+		if err := d.Answer(questions.Items[0].ID, proto.Answer{Decision: "refuse"}); err != nil {
+			t.Fatal(err)
+		}
 		want[proto.Approvals](b)
 		surf.failsWith("wrong", proto.RefusedByUser)
 		surf.send("again", keyed)

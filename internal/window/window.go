@@ -11,6 +11,8 @@ import (
 )
 
 type Window struct {
+	Controls Controls
+	Alert    atomic.Bool
 	File     kdbx.Provider
 	Visible  atomic.Bool
 	once     sync.Once
