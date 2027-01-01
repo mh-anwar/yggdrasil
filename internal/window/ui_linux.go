@@ -370,6 +370,22 @@ func (u *ui) start(create bool) {
 	if !create && u.path == "" {
 		note(b, "Yggdrasil keeps your logins in an encrypted KeePass file. You choose when agents can use them to sign in.")
 	}
+	if !create && u.agents && u.Controls.CanStopAgents() {
+		if stopped, err := u.Controls.Agents("status"); err != nil || !stopped {
+			row := add(b, named(box(0, 8, 0), "row"))
+			grow(row, text("Agent access is on", "strong"))
+			u.button(row, "_Stop all agents", func() {
+				if _, err := u.Controls.Agents("stop"); err != nil {
+					u.say(err.Error())
+					return
+				}
+				u.start(false)
+			})
+			note(b, "Stopping cancels requests and deletes local AgentSurf profiles. The file stays unlocked in memory.")
+		} else {
+			note(b, "All agents are stopped. Unlock the window and open Access to allow them again.")
+		}
+	}
 	path := u.path
 	if create {
 		home, _ := os.UserHomeDir()

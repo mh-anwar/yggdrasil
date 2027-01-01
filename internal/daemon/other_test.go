@@ -13,6 +13,7 @@ import (
 	"github.com/mh-anwar/yggdrasil/internal/paths"
 	"github.com/mh-anwar/yggdrasil/internal/proto"
 	"github.com/mh-anwar/yggdrasil/internal/vault"
+	"github.com/mh-anwar/yggdrasil/internal/vault/kdbx"
 )
 
 const askAll = `{"version":1,"default":"ask"}`
@@ -1424,6 +1425,12 @@ func TestAgentStop(t *testing.T) {
 		u.failsWith("script", proto.NotByHand)
 		h.notByHand = false
 		window := h.s.window.Controls
+		file := &h.s.window.File
+		path := filepath.Join(h.home, "stop.kdbx")
+		if err := file.Open(path, master, true, kdbx.UntilLock); err != nil {
+			t.Fatal(err)
+		}
+		defer file.Lock()
 		if stopped, err := window.Agents("status"); err != nil || !stopped {
 			t.Fatal("window missed the terminal stop")
 		}
@@ -1434,11 +1441,22 @@ func TestAgentStop(t *testing.T) {
 		if stopped, err := window.Agents("allow"); err != nil || stopped {
 			t.Fatal("could not resume from the window")
 		}
+		h.s.window.CloseView()
+		if restricted.CanStopAgents() || !window.CanStopAgents() {
+			t.Fatal("wrong locked window controls")
+		}
 		if _, err := restricted.Agents("stop"); err == nil {
 			t.Fatal("desktop changed terminal-only setting")
 		}
 		if stopped, err := window.Agents("stop"); err != nil || !stopped {
 			t.Fatal("could not stop from the window")
+		}
+		if _, err := window.Agents("allow"); err == nil {
+			t.Fatal("locked window resumed agents")
+		}
+		file.Lock()
+		if _, err := window.Agents("allow"); err == nil {
+			t.Fatal("revoking the file grant bypassed the unlock requirement")
 		}
 		u.send("owner", proto.AgentAccess{Mode: "allow"})
 		want[proto.Result](u)
