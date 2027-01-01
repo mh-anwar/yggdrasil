@@ -67,7 +67,7 @@ func (p *Provider) Open(path, password string, create bool, mode Access) error {
 	}
 	p.lock()
 	p.path, p.data, p.db, p.view = path, data, db, true
-	p.enable(mode)
+	p.enable(mode, time.Now)
 	return nil
 }
 

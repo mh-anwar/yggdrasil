@@ -21,7 +21,7 @@ type Window struct {
 // independent agent grant. The GTK thread also destroys all draft widgets.
 func (w *Window) CloseView() { w.File.Hide(); w.Visible.Store(false) }
 func (w *Window) Idle(last time.Time) bool {
-	if time.Since(last) < 5*time.Minute {
+	if elapsed := time.Now().Round(0).Sub(last.Round(0)); elapsed >= 0 && elapsed < 5*time.Minute {
 		return false
 	}
 	w.File.Hide()
