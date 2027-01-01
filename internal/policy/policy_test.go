@@ -26,6 +26,19 @@ const module = "github.com/mh-anwar/yggdrasil/"
 // linked is every package outside the standard library that may be in ygg, one
 // by one: other packages of the same modules do reach the network.
 var linked = strings.Fields(`
+	github.com/boombuler/barcode
+	github.com/boombuler/barcode/utils
+	github.com/boombuler/barcode/qr
+	github.com/pquerna/otp
+	github.com/pquerna/otp/internal
+	github.com/pquerna/otp/hotp
+	github.com/pquerna/otp/totp
+	github.com/tobischo/argon2
+	github.com/tobischo/gokeepasslib/v3
+	github.com/tobischo/gokeepasslib/v3/crypto
+	github.com/tobischo/gokeepasslib/v3/wrappers
+	golang.org/x/crypto/chacha20
+	golang.org/x/crypto/twofish
 	github.com/makiuchi-d/gozxing
 	github.com/makiuchi-d/gozxing/common
 	github.com/makiuchi-d/gozxing/common/reedsolomon
@@ -62,7 +75,7 @@ var linked = strings.Fields(`
 `)
 
 var linkedOnly = map[string][]string{
-	"linux":  {"golang.org/x/sys/unix"},
+	"linux":  {"golang.org/x/sys/unix", "github.com/ebitengine/purego", "github.com/ebitengine/purego/internal/fakecgo", "github.com/ebitengine/purego/internal/strings"},
 	"darwin": {"golang.org/x/sys/unix"},
 	"windows": {
 		"golang.org/x/sys/windows", "golang.org/x/sys/windows/registry",
@@ -118,6 +131,7 @@ func checkLinked(root, goos, overlay string) ([]string, error) {
 // Who may import what. Paths are relative to the module, and cover what is
 // below them.
 var importers = map[string][]string{
+	"github.com/ebitengine/purego":  {"internal/window"},
 	"net":                           {"internal/ipc"},
 	"github.com/Microsoft/go-winio": {"internal/ipc"},
 	"os/exec":                       {"internal/run", "internal/program", "internal/vault/child", "internal/client", "internal/install", "internal/notify"},
@@ -130,11 +144,12 @@ var importers = map[string][]string{
 // start a program in another way. Whoever needs a new name has to add it here
 // and can see what for.
 var allowedNames = map[string][]string{
+	"github.com/ebitengine/purego": strings.Fields("Dlopen RTLD_NOW RTLD_LOCAL NewCallback RegisterLibFunc"),
 	// Nothing but unix sockets.
 	"net":     strings.Fields(`DialUnix ListenUnix UnixAddr UnixConn UnixListener Conn Listener Error ErrClosed`),
 	"os/exec": strings.Fields(`Command CommandContext Cmd ExitError LookPath ErrNotFound ErrWaitDelay`),
 	"syscall": strings.Fields(`Kill SIGKILL SIGTERM Stat_t SysProcAttr WaitStatus`),
-	"golang.org/x/sys/unix": strings.Fields(`Flock LOCK_EX LOCK_NB EWOULDBLOCK
+	"golang.org/x/sys/unix": strings.Fields(`Renameat2 AT_FDCWD RENAME_EXCHANGE Flock LOCK_EX LOCK_NB EWOULDBLOCK
 		GetsockoptUcred GetsockoptXucred SOL_SOCKET SO_PEERCRED SOL_LOCAL LOCAL_PEERCRED
 		Getpgrp IoctlGetInt IoctlSetPointerInt TIOCGPGRP TIOCSPGRP Kill SIGCHLD SIGCONT SIGKILL SIGTSTP SIGTTOU
 		Waitid Siginfo P_PID WNOHANG WSTOPPED SysctlKinfoProc SysctlRaw GetsockoptInt LOCAL_PEERPID

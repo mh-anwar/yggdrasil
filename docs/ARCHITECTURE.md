@@ -22,7 +22,7 @@ browser ──stdio─> ygg host ┘                       └── bw  (child 
    └── extension: background.js ── page.js (in the sign-in page only)
 ```
 
-One static binary, `ygg`. The role comes from the arguments, tested in this order:
+One binary, `ygg`. Linux desktop builds use the system dynamic loader. The role comes from the arguments, tested in this order:
 
 | Arguments | Role |
 |---|---|
@@ -773,6 +773,16 @@ After a restart of the computer, 1Password and Bitwarden need one `ygg unlock`, 
 - Get: `bw get item <id>` (`login.password`, `fields[]`), code: `bw get totp <id> --raw`.
 - Store a code: `bw get item <id>`; if `login.totp` is empty set it, encode as base64 and pipe to `bw edit item <id>`. Unknown JSON keys must survive the round trip. Steam codes are stored as `steam://<secret>`.
 - `bw serve` is not used: it opens a network port. We never run `bw sync`; `ygg status` does not judge how old the copy is.
+
+### Linux password window
+
+The user command `open` sends the empty `open_window` request. The daemon presents one native GTK 3 window on its desktop. There is no web origin or HTTP listener. The daemon owns the GTK thread and the file provider. Only a person at the window chooses a file or enters a password. The normal provider lookup includes the file only during a session that opted in. Every field read rechecks the site and entry. Lock drops drafts, the decrypted tree and undo state and clears the stored key bytes. Go and GTK can retain copies in process memory.
+
+Linux amd64 and arm64 load the desktop's `libgtk-3.so.0` through purego on first open. This keeps GTK out of the binary and supports the existing cross-build. A trusted desktop, display, GTK installation and system loader are required. On NixOS give the binary a runpath to the GTK 3 library directory when packaging. The Go dependency checks limit purego to the window package. They cannot audit native desktop libraries or clipboard managers.
+
+[gokeepasslib v3.7.2](https://github.com/tobischo/gokeepasslib/tree/v3.7.2) is MIT licensed. Its December 2026 release added Argon2id support after fixes for truncated input. The library handles the complete KDBX codec in Go, using tobischo/argon2 and x/crypto. New files use KDBX 4.1 and Argon2id with 64 MiB, three iterations and two lanes. The library skips unknown XML, so the reader checks element paths and attributes against the modeled document and rejects detected omissions. Arbitrary extensions may still have unsupported semantics. Direct editing is limited to password-only KDBX 4 files up to 128 MiB. The import path can also read KDBX 3.1.
+
+The editor modifies a separate decoded snapshot and stages only ciphertext with owner-only permissions. It syncs the file and backups, checks for changes before replacement and uses Linux rename exchange to verify the displaced file too. A racing edit is retained alongside the new file and reported. Filesystems without atomic exchange cannot save edits. Undo restores the prior encrypted snapshot through the same save path.
 
 ## 5. Moving a code from a phone (R13)
 

@@ -203,10 +203,11 @@ func (e entry) get(ctx context.Context, s site.Site, f vault.Field) (vault.Secre
 // that account names, if it is not empty. None at all is an error: that of a
 // locked provider before others, or no_entry.
 func (s *server) find(ctx context.Context, page site.Site, account string) ([]entry, error) {
-	found := make([][]entry, len(s.providers))
-	errs := make([]error, len(s.providers))
+	providers := s.activeProviders()
+	found := make([][]entry, len(providers))
+	errs := make([]error, len(providers))
 	var wg sync.WaitGroup
-	for i, p := range s.providers {
+	for i, p := range providers {
 		wg.Go(func() { found[i], errs[i] = findIn(ctx, p, page) })
 	}
 	wg.Wait()
@@ -260,4 +261,16 @@ func ambiguous(es []entry) error {
 	err := proto.NewError(proto.AmbiguousAccount)
 	err.Accounts = accounts(es)
 	return err
+}
+
+func (s *server) activeProviders() []vault.Provider {
+	if s.window.File.State(context.Background()) != vault.Ready {
+		return s.providers
+	}
+	if len(s.providers) > 0 {
+		if _, bad := s.providers[0].(badConfig); bad {
+			return s.providers
+		}
+	}
+	return append(s.providers[:len(s.providers):len(s.providers)], &s.window.File)
 }

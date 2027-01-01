@@ -67,6 +67,12 @@ func installCmd(ctx context.Context, _ *command, args []string) error {
 		fmt.Println("Nothing was changed.")
 		return nil
 	}
+	if s.OS == "linux" {
+		fmt.Println("Open Yggdrasil Passwords in the applications menu or run ygg open.")
+		if browsers == "none" && agents == "none" {
+			return nil
+		}
+	}
 	fmt.Printf(`
 What is left for you to do:
 

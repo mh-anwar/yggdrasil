@@ -18,6 +18,7 @@ import (
 	"github.com/mh-anwar/yggdrasil/internal/proto"
 	"github.com/mh-anwar/yggdrasil/internal/remote"
 	"github.com/mh-anwar/yggdrasil/internal/vault"
+	"github.com/mh-anwar/yggdrasil/internal/window"
 )
 
 // The limits of testdata/protocol/limits.json that the daemon keeps.
@@ -41,6 +42,7 @@ const (
 
 type server struct {
 	pairing     atomic.Bool
+	window      window.Window
 	privateOnly bool // sign in only in tabs the extension confirms are private
 	version     string
 	providers   []vault.Provider
@@ -167,6 +169,14 @@ func (s *server) serve(rw io.ReadWriteCloser) {
 }
 
 func (s *server) idled() {
+	if s.window.Visible.Load() {
+		s.mu.Lock()
+		if !s.closing {
+			s.idle.Reset(idleTime)
+		}
+		s.mu.Unlock()
+		return
+	}
 	if s.auto.on() {
 		return // ending would turn it off
 	}

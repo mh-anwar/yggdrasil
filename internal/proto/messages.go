@@ -463,3 +463,8 @@ func validSecret(s vault.Secret) bool {
 	n := len(s.Reveal())
 	return n > 0 && n <= MaxSecret
 }
+
+type OpenWindow struct{}
+
+func (OpenWindow) Type() string { return "open_window" }
+func (OpenWindow) valid() bool  { return true }

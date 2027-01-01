@@ -178,6 +178,13 @@ func (c *conn) handle(f proto.Frame, work *sync.WaitGroup) {
 		c.request(work, f.ID, func(ctx context.Context) (any, error) { return s.signIn(ctx, c, m) })
 	case proto.SecretsRequest:
 		c.request(work, f.ID, func(ctx context.Context) (any, error) { return s.secrets(ctx, agent, m) })
+	case proto.OpenWindow:
+		c.request(work, f.ID, func(context.Context) (any, error) {
+			if !s.window.Show() {
+				return nil, proto.NewError(proto.Internal)
+			}
+			return nil, nil
+		})
 	case proto.StatusRequest:
 		c.request(work, f.ID, func(ctx context.Context) (any, error) { return s.status(ctx), nil })
 	case proto.Pair:
