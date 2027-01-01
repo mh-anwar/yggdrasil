@@ -255,7 +255,7 @@ func TestNotRunning(t *testing.T) {
 		t.Errorf("%+v", o)
 	}
 	o := do(t, "", "status")
-	if o.code != 0 || !strings.Contains(o.out, "ygg install") || !strings.Contains(o.out, "That is fine") {
+	if o.code != 0 || strings.Contains(o.out, "ygg install") || !strings.Contains(o.out, "Run ygg open") || strings.Count(o.out, "Next ") != 1 {
 		t.Errorf("%+v", o)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "ygg")); !errors.Is(err, fs.ErrNotExist) {

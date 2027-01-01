@@ -368,7 +368,7 @@ func (u *ui) start(create bool) {
 	u.agents = u.File.Agents() != nil
 	b := u.form(title)
 	if !create && u.path == "" {
-		note(b, "Yggdrasil keeps your logins in an encrypted KeePass file. You choose when agents can use them to sign in.")
+		note(b, "Create a file below or browse to a KeePass file. To sign in with AgentSurf, choose how long agents can use it. You can review each request here.")
 	}
 	if !create && u.agents && u.Controls.CanStopAgents() {
 		if stopped, err := u.Controls.Agents("status"); err != nil || !stopped {

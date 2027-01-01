@@ -145,7 +145,7 @@ func (u *ui) list() {
 			if len(found) == 0 {
 				msg := "No matching logins. Try another name or website."
 				if len(u.rows) == 0 {
-					msg = "No logins yet. Add a login or import a file."
+					msg = "Add a login with the website’s sign-in address or import a file. Then select the login to set up AgentSurf."
 				}
 				empty := grow(details, box(1, 8, 22))
 				gtk_widget_set_valign(empty, 3)
@@ -301,6 +301,9 @@ func (u *ui) detail(parent ptr, l kdbx.Login) func() {
 			}
 			if info, err := os.Stat(paths.AgentSurf()); err == nil && info.Size() == 64 {
 				note(col, "AgentSurf is connected. Its own site rules can differ.")
+			} else {
+				note(col, "Choose an agent in Site rules, or decide one request at a time. Ask your agent to open this site in AgentSurf’s Chromium and sign in.")
+				u.button(col, "Connect AgentSurf…", u.requestsPage)
 			}
 		}
 	}

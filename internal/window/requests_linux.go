@@ -53,7 +53,7 @@ func (u *ui) requestsPage() {
 	grow(top, text("Requests", "title"))
 	u.button(top, "_Back", u.back)
 	empty := add(b, box(1, 0, 0))
-	note(empty, "No requests are waiting. Start a sign-in in AgentSurf to connect it here.")
+	note(empty, "No requests are waiting. In AgentSurf, use engine('chrome'), open the sign-in page and call signin('codex') with your agent’s name. Choose Connect only if you started the request.")
 	// Append new rows at the bottom. A closed row stays disabled until
 	// we leave this page, so the buttons below it never slide up.
 	rows := map[string]func(bool){}
