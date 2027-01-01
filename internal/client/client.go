@@ -325,3 +325,9 @@ func (c *Client) Close() error {
 }
 
 func (c *Client) OpenWindow(ctx context.Context) error { return c.call(ctx, proto.OpenWindow{}, nil) }
+
+// AgentAccess is the user control shared by the CLI and desktop.
+func (c *Client) AgentAccess(ctx context.Context, mode string) (out proto.AgentState, err error) {
+	err = c.call(ctx, proto.AgentAccess{Mode: mode}, &out)
+	return
+}

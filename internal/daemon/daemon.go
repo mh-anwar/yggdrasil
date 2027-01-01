@@ -41,6 +41,7 @@ const (
 )
 
 type server struct {
+	access      agentAccess
 	pairing     atomic.Bool
 	window      window.Window
 	privateOnly bool // sign in only in tabs the extension confirms are private

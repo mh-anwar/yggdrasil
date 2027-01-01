@@ -70,6 +70,7 @@ const (
 var kinds = map[string]kind{
 	"hello":          {withoutID, decode[Hello]},
 	"welcome":        {withoutID, decode[Welcome]},
+	"agent_access":   {withID, decode[AgentAccess]},
 	"surface_access": {withID, decode[SurfaceAccess]},
 	"sign_in":        {withID, decode[SignIn]},
 	"secrets":        {withID, decode[SecretsRequest]},
@@ -190,7 +191,7 @@ func marshal(v any) ([]byte, error) {
 
 var allowed = map[string]map[string]bool{
 	RoleAgent:   set("sign_in", "secrets", "cancel"),
-	RoleUser:    set("open_window", "status", "pair", "unlock", "add_code", "check_code", "questions", "answer", "sign_ins", "auto", "stop", "cancel"),
+	RoleUser:    set("agent_access", "open_window", "status", "pair", "unlock", "add_code", "check_code", "questions", "answer", "sign_ins", "auto", "stop", "cancel"),
 	RoleBrowser: set("tabs", "form", "done", "answer", "sign_ins", "get_rules", "put_rule", "delete_rule", "pong"),
 	RoleSurface: set("surface_access", "sign_in", "cancel", "tabs", "form", "done", "pong"),
 }

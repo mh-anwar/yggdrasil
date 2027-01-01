@@ -43,6 +43,11 @@ var (
 
 // signIn makes the checks in the order of section 3.2.
 func (s *server) signIn(ctx context.Context, c *conn, req proto.SignIn) (res proto.SignInResult, err error) {
+	ctx, finish, err := s.admit(ctx)
+	if err != nil {
+		return res, err
+	}
+	defer finish()
 	began, agent, way := time.Now(), c.hello.Agent, rules.Way{}
 	if c.hello.Role == proto.RoleSurface {
 		// A surface owns the pages it presents. It cannot attest to a browser window.
@@ -127,8 +132,9 @@ func (s *server) signIn(ctx context.Context, c *conn, req proto.SignIn) (res pro
 	began = began.Add(time.Since(startConnect))
 	p := &paused{hosts: []string{page.Host()}, agent: agent, page: page, decision: "rule", asked: map[string]bool{}}
 	if digest != "" {
+		admission := ctx
 		defer func() {
-			if err == nil {
+			if err == nil && admission.Err() == nil {
 				g, _ := p.entry.from.(*kdbx.Grant)
 				res.Profile, _ = s.profile(c, digest, p.hosts, g.ID())
 				if g != nil && g != s.window.File.Agents() {
@@ -224,7 +230,7 @@ func (s *server) signIn(ctx context.Context, c *conn, req proto.SignIn) (res pro
 	defer s.mu.Unlock()
 	switch {
 	case v.keep(resumed):
-		if s.open[b] {
+		if s.open[b] && ctx.Err() == nil {
 			s.paused[key] = *p
 		}
 	case v.err == nil || v.mid: // this sign-in is over, and an older one with it
