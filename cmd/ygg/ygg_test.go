@@ -276,6 +276,8 @@ func TestOfflineSetup(t *testing.T) {
 		}
 	}
 	check(`"install_missing"`)
+	write(t, filepath.Join(dir, "install.json"), "broken record")
+	check(`"install_unknown"`)
 	write(t, filepath.Join(dir, "config.json"), `{"version":1,"private-example":true}`)
 	write(t, filepath.Join(dir, "rules.json"), "bad rules")
 	write(t, filepath.Join(dir, "install.json"), `{"version":1,"program":"/missing/private-example"}`)
@@ -361,11 +363,12 @@ func TestHistory(t *testing.T) {
 {"v":1,"time":"2026-01-01T00:08:00.000Z","agent":"claude","use":"sign_in","site":"a.example.com","decision":"asked","answer":"yes","outcome":"signed_in"}
 {"v":1,"time":"2026-01-01T00:08:00.000Z","agent":"claude","use":"sign_in","site":"a.example.com","decision":"model","check":"Claude: harmless","outcome":"signed_in"}
 {"v":1,"time":"2026-01-01T00:08:00.000Z","use":"auto","outcome":"on","via":"terminal"}
+{"v":1,"time":"2026-01-01T00:09:00.000Z","use":"check_code","site":"x.example","vault":"bitwarden","outcome":"ready"}
 {broken
 `)
 	o := do(t, "", "history")
 	lines := strings.Split(strings.TrimSpace(o.out), "\n")
-	if o.code != 0 || len(lines) != 14 || strings.Contains(o.out, "\x1b") {
+	if o.code != 0 || len(lines) != 15 || strings.Contains(o.out, "\x1b") {
 		t.Errorf("%+v", o)
 	}
 	for i, want := range []string{
@@ -382,6 +385,7 @@ func TestHistory(t *testing.T) {
 		"claude     sign in to a.example.com: signed in, you said yes",
 		"claude     sign in to a.example.com: signed in, allowed by the automatic check [Claude: harmless]",
 		"you        automatic check: turned on",
+		"you        check authenticator for x.example in bitwarden: ready",
 		"(a line that cannot be read)",
 	} {
 		if !strings.HasSuffix(lines[i], want) {
