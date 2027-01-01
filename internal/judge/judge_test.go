@@ -41,6 +41,7 @@ func TestParse(t *testing.T) {
 		good + good:                                       "error",
 		strings.Replace(good, `"is_error":false,`, "", 1): "error",
 		strings.Replace(good, `false`, "true", 1):         "error",
+
 		strings.Replace(good, `success`, "error_max_turns", 1):                    "error",
 		strings.Replace(good, `"structured_output"`, `"other"`, 1):                "error",
 		`{"type":"result","subtype":"success","is_error":false,"result":"allow"}`: "error",

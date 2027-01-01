@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mh-anwar/yggdrasil/internal/history"
+	"github.com/mh-anwar/yggdrasil/internal/otpimport"
 	"github.com/mh-anwar/yggdrasil/internal/program"
 	"github.com/mh-anwar/yggdrasil/internal/proto"
 	"github.com/mh-anwar/yggdrasil/internal/redact"
@@ -229,7 +231,7 @@ func recordSecrets(agent string, prog rules.Way, outcome string, ws []*wanted) e
 }
 
 func (s *server) status(ctx context.Context) proto.Status {
-	out := proto.Status{Version: s.version, PID: os.Getpid(), Providers: make([]proto.ProviderState, len(s.providers))}
+	out := proto.Status{Version: s.version, PID: os.Getpid(), PrivateOnly: s.privateOnly, Providers: make([]proto.ProviderState, len(s.providers))}
 	var wg sync.WaitGroup
 	for i, p := range s.providers {
 		out.Providers[i] = proto.ProviderState{Name: p.Name(), State: string(vault.Broken)}
@@ -299,26 +301,68 @@ func (s *server) unlock(ctx context.Context, m proto.Unlock) error {
 	return err
 }
 
-func (s *server) addCode(ctx context.Context, m proto.AddCode) error {
-	defer m.OTPAuth.Wipe()
-	page, err := site.Named(m.URL)
-	otp := string(m.OTPAuth.Reveal())
-	if err != nil || !page.Known() || !strings.HasPrefix(otp, "otpauth://totp/") && !strings.HasPrefix(otp, "steam://") {
-		return proto.NewError(proto.BadRequest)
+func (s *server) codeEntry(ctx context.Context, address, account string) (site.Site, entry, error) {
+	page, err := site.Named(address)
+	if err != nil || !page.Known() {
+		return site.Site{}, entry{}, proto.NewError(proto.BadRequest)
 	}
-	es, err := s.find(ctx, page, m.Account)
+	es, err := s.find(ctx, page, account)
+	if err != nil {
+		return site.Site{}, entry{}, err
+	}
+	if len(es) > 1 {
+		return site.Site{}, entry{}, ambiguous(es)
+	}
+	return page, es[0], nil
+}
+
+// checkCode is an explicit user diagnostic. It never signs in, unblocks an
+// approval, or returns the code to the caller.
+func (s *server) checkCode(ctx context.Context, m proto.CheckCode) error {
+	page, e, err := s.codeEntry(ctx, m.URL, m.Account)
 	if err != nil {
 		return err
 	}
-	if len(es) > 1 {
-		return ambiguous(es)
+	if history.Check() != nil {
+		return proto.NewError(proto.Internal)
 	}
-	e := es[0]
+	code, err := e.get(ctx, page, vault.Code)
+	if err == nil && (len(code.Reveal()) == 0 || code.CodePeriod() <= codeMinLeft) {
+		err = proto.NewError(proto.VaultError)
+	}
+	code.Wipe()
+	h := history.Entry{Use: "check_code", Site: page.Host(), Vault: e.from.Name(), Outcome: "ready"}
+	if err != nil {
+		h.Outcome = asError(err).Code
+	}
+	if history.Append(h) != nil {
+		return proto.NewError(proto.Internal)
+	}
+	return err
+}
+
+func (s *server) addCode(ctx context.Context, m proto.AddCode) error {
+	defer m.OTPAuth.Wipe()
+	otp := string(m.OTPAuth.Reveal())
+	if !strings.HasPrefix(otp, "otpauth://totp/") && !strings.HasPrefix(otp, "steam://") {
+		return proto.NewError(proto.BadRequest)
+	}
+	codes, _, err := otpimport.Parse(otp)
+	if err != nil || len(codes) != 1 {
+		return proto.NewError(proto.BadRequest)
+	}
+	codes[0].Key.Wipe()
+	page, e, err := s.codeEntry(ctx, m.URL, m.Account)
+	if err != nil {
+		return err
+	}
 	h := history.Entry{Use: "add_code", Site: page.Host(), Vault: e.from.Name(), Entry: clip(e.Name)}
 	err = func() error {
 		if old, err := e.get(ctx, page, vault.Code); err == nil {
 			old.Wipe()
 			return proto.NewError(proto.CodeExists)
+		} else if !errors.Is(err, proto.NewError(proto.NoField)) {
+			return err // a vault error is not evidence that the field is empty
 		}
 		store, ok := e.from.(vault.CodeStore)
 		if !ok {

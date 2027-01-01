@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,6 +45,7 @@ type fakeVault struct {
 	name    string
 	entries []vault.Entry
 	fields  map[string]map[vault.Field]string // by entry id; code is computed
+	period  int                               // optional authenticator time step in seconds
 
 	mu     sync.Mutex
 	calls  []string
@@ -94,14 +96,21 @@ func (v *fakeVault) Get(ctx context.Context, s site.Site, id string, f vault.Fie
 		return vault.Secret{}, err
 	}
 	val := v.fields[id][f]
+	period := v.period
+	if period == 0 {
+		period = 30
+	}
 	if f == vault.Code && val == "yes" {
-		val = map[int64]string{0: code1, 1: code2, 2: code3}[int64(time.Since(start)/(30*time.Second))]
+		val = map[int64]string{0: code1, 1: code2, 2: code3}[int64(time.Since(start)/(time.Duration(period)*time.Second))]
 		if val == "" {
 			val = "999111"
 		}
 	}
 	if val == "" {
 		return vault.Secret{}, vault.ErrNoField
+	}
+	if f == vault.Code {
+		return vault.NewAuthenticator([]byte(val), "otpauth://totp/test?period="+strconv.Itoa(period))
 	}
 	return vault.NewSecret([]byte(val)), nil
 }

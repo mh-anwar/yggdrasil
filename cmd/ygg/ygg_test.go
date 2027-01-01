@@ -263,6 +263,34 @@ func TestNotRunning(t *testing.T) {
 	}
 }
 
+// The live status fixture cannot tell us about broken files while the daemon
+// sleeps. Exercise the shipped CLI, including what a host is allowed to log.
+func TestOfflineSetup(t *testing.T) {
+	dir := filepath.Join(home(t), "ygg")
+	d := startDaemon(t, func(proto.Hello, proto.Frame) proto.Message { return result(nil) })
+	check := func(issues string) {
+		t.Helper()
+		o := do(t, "", "doctor", "--json")
+		if o.code != 0 || strings.TrimSpace(o.out) != `{"schema":1,"issues":[`+issues+`]}` || o.errOut != "" {
+			t.Fatalf("%+v", o)
+		}
+	}
+	check(`"install_missing"`)
+	write(t, filepath.Join(dir, "config.json"), `{"version":1,"private-example":true}`)
+	write(t, filepath.Join(dir, "rules.json"), "bad rules")
+	write(t, filepath.Join(dir, "install.json"), `{"version":1,"program":"/missing/private-example"}`)
+	check(`"install_changed","config_invalid","invalid_rules"`)
+	write(t, filepath.Join(dir, "install.json"), `{"version":1,"browsers":["firefox"]}`)
+	write(t, filepath.Join(dir, "rules.json"), `{"version":1,"default":"never","rules":[]}`)
+	write(t, filepath.Join(dir, "config.json"), `{"version":1,"providers":[]}`)
+	check(`"providers_empty"`)
+	write(t, filepath.Join(dir, "config.json"), `{"version":1,"answers":"terminal"}`)
+	check("")
+	if len(d.helloed()) != 0 {
+		t.Fatal("offline diagnosis contacted the daemon")
+	}
+}
+
 func TestStatus(t *testing.T) {
 	dir := home(t)
 	write(t, filepath.Join(dir, "ygg", "rules.json"), `{"version":1,"default":"never","rules":[]}`)
@@ -275,7 +303,7 @@ func TestStatus(t *testing.T) {
 			Providers: []proto.ProviderState{{Name: "keepassxc", State: "not_paired"}, {Name: "bitwarden", State: "locked"}}})
 	})
 	o := do(t, "", "status")
-	for _, want := range []string{"process 4242", "firefox connected, extension 0.0.9. The program is 0.1.0", "keepassxc: not connected yet. Run: ygg pair", "ygg unlock bitwarden", "otherwise: never"} {
+	for _, want := range []string{"process 4242", "firefox connected, extension 0.0.9. The program is 0.1.0", "keepassxc: not connected yet. Run: ygg pair", "ygg unlock bitwarden", "otherwise: never", "ygg check-code SITE"} {
 		if !strings.Contains(o.out, want) {
 			t.Errorf("%q is missing in\n%s", want, o.out)
 		}
@@ -427,6 +455,46 @@ func TestUnlock(t *testing.T) {
 	}
 	if o := do(t, "", "unlock", "bitwarden"); o.code != 1 || len(d.requests()) != n {
 		t.Errorf("%+v", o)
+	}
+}
+
+func TestCheckCode(t *testing.T) {
+	home(t)
+	d := startDaemon(t, func(h proto.Hello, f proto.Frame) proto.Message {
+		r, ok := f.Message.(proto.CheckCode)
+		if !ok || h.Role != proto.RoleUser || r.URL != "https://example.com" {
+			return proto.NewError(proto.BadRequest)
+		}
+		switch r.Account {
+		case "":
+			e := proto.NewError(proto.AmbiguousAccount)
+			e.Accounts = []proto.Account{{ID: "bitwarden:01", Name: "One"}, {ID: "bitwarden:02", Name: "Two"}}
+			return e
+		case "bitwarden:02":
+			return result(nil)
+		default:
+			return proto.NewError(proto.NoField)
+		}
+	})
+	if o := do(t, "", "check-code", "example.com"); o.code != 1 || !strings.Contains(o.errOut, "terminal") || len(d.requests()) != 0 {
+		t.Fatal("redirected input must not check the vault")
+	}
+	p := atTerminal(t, ygg, "check-code", "example.com/accounts?demo=1")
+	p.waitFor("Which one?")
+	p.types("2\n")
+	if p.end() != 0 || !strings.Contains(p.screen(), "Nothing was sent to the site") {
+		t.Error(p.screen())
+	}
+	p = atTerminal(t, ygg, "check-code", "example.com", "--account", "one")
+	if p.end() != 1 || !strings.Contains(p.screen(), "ygg add-code") {
+		t.Error(p.screen())
+	}
+	n := len(d.requests())
+	for _, action := range []string{"add-code", "check-code"} {
+		o := do(t, "", action, "http://example.com")
+		if o.code != 2 || len(d.requests()) != n {
+			t.Error("insecure origin was not rejected before checking the terminal")
+		}
 	}
 }
 

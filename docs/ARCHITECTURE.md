@@ -74,6 +74,8 @@ Config: `rules.json`, `config.json`. State: `history.jsonl`, `keepassxc.json` (p
 
 `providers` may be left out, too, and then means KeePassXC. `answers` is `browser` (the default) or `terminal`: then no browser may answer questions or change rules, only `ygg approve` and the user's editor. If the file has a mistake, no password manager is used and answers are taken only in a terminal. It is read when the daemon starts.
 
+`sign_in_tabs` is `any` (the default) or `private`. The latter requires an extension-confirmed private tab for every sign-in, including a resumed one. The daemon refuses surfaces in this mode since they supply their own pages. This setting does not authorize any account, site, or agent.
+
 `command` must be an absolute path, because a daemon started by a browser has a short `PATH`.
 
 **Who an agent is.** The name after `ygg mcp --agent`, written into the agent's settings by `ygg install`. Without it, `unnamed`; for `ygg run`, `terminal` unless `--agent` is given. Names match `[a-z0-9][a-z0-9._-]{0,63}`, also those of surfaces. This is a label, not proof: any program of the user can start `ygg mcp --agent claude`. A rule for `claude` therefore reads "whoever says it is claude". The name MCP clients report about themselves is no better and changes, so it is not used.
@@ -214,6 +216,7 @@ extension {"type":"done","id":"op1","outcome":"error","reason":"no_form","cleare
 ```
 
 - `find_tabs` goes to every connected browser. `match` is the best group that has a tab: `exact`, `no_fragment`, `no_query`, `origin`, or `none` (section 3.1).
+- Only with `sign_in_tabs: "private"` does the daemon send `private_only: true` on `find_tabs` and `start`. Only then does the extension include `private: true` for a match the browser marks as incognito. Selection and ambiguity checks stay the same. A missing or false flag on the selected tab stops the sign-in before any vault lookup. The extension rechecks the tab before injection and the browser's sender on each page connection.
 - `start` begins a sign-in, `id` names it from then on. At most one per tab.
 - `form` says what the page asks for now. `needs` is a non-empty subset of `username`, `password`, `code`. `action_origin` is where the form would be sent. `rejected`: the last code was refused. `stale`: the code got too old before it was submitted. `filled`: what of the last `fill` really got into the page, for a page may send itself after the user name; missing means all of it. `step` counts up from 1; after 6 the daemon ends with `failed`/`unclear`.
 - `fill` answers one `form` with the same `step`, and only with values in its `needs`. A name the vault does not have is left out; if `password` or `code` is missing the daemon sends `end` instead. `expires_at` (milliseconds since 1970) is present exactly when `code` is.
@@ -519,6 +522,7 @@ One closed list. Texts are fixed; text from a password manager, a page or the sy
 | `ambiguous_tab` | more than one candidate; carries tabs | Several tabs show that address. Call again with the choice of one of these tabs. |
 | `tab_busy` | second sign_in for the same tab | A sign-in is already running in that tab. |
 | `tab_not_loaded` | the browser unloaded the tab to save memory, or restored it without loading it | The browser has not loaded that tab, so nothing was filled. Load its page, then call sign_in again. |
+| `private_tab_only` | the extension did not confirm private mode, or a surface requested sign-in under the private-only policy | Sign-in requires a private window confirmed by the Yggdrasil extension. |
 | `tab_hidden` | nothing usable is visible, the tab is hidden, and it holds sign-in fields that cannot be seen; also after a step, with after_submit | The page has a sign-in form that browsers only draw while the tab is shown. Show that tab with your browser tool, then call sign_in again. |
 | `not_https` | scheme check on the origin the browser reports | Passwords are only filled on https pages, or on localhost. |
 | `no_site_access` | host permission missing, or a page extensions may not touch | The user has not given the extension access to this site. |
@@ -665,7 +669,9 @@ A site's own scripts are trusted with the password, as always. A page can call `
 
 We tell agents not to touch the page during the call. We cannot lock a tab against other extensions or a debugger. Reloading before filling would remove planted scripts, but breaks forms opened by a click and does not stop a tool that plants them on every load, so it is not done.
 
-A secret exists in: the provider's reply and one `fill` in the daemon, one message passing the host, one in the background, the page. No layer stores it in a longer-lived variable, on disk or in extension storage. Go and JavaScript cannot promise to wipe memory; `vault.Secret` overwrites its bytes as a best effort.
+The provider's reply, one `fill` in the daemon, one message passing the host, one in the background and the page carry the secret. Yggdrasil does not deliberately persist it on disk or in extension storage. Go and JavaScript cannot promise to wipe memory. `vault.Secret` overwrites its bytes as a best effort.
+
+Clearing the DOM cannot retract a submitted request or remove browser-managed copies, including session restore data. The private-tab policy checks where the extension can fill. It cannot verify what the browser retains or defend against software posing as a browser.
 
 ## 4. Password managers (R8)
 
@@ -1126,7 +1132,7 @@ Every method returns `*proto.Error` for an `error` message. Cancelling `ctx` sen
 
 End to end, off-screen, own HOME, `XDG_RUNTIME_DIR`, D-Bus and Xvfb, processes stopped by saved PID, all under `nice -n 19`; reuse `test/e2e.js` for KeePassXC and its pairing dialog: real `ygg`, real KeePassXC with a made-up database, both browsers at once. Sign in with a code in each; a tab open in both browsers is `ambiguous_tab`; a question answered in the popup; `never`; a locked database; a command whose output repeats the key; focus and typing in another window undisturbed (the prototype's test). Then search every reply, file and strace record for the secrets, and check section 10.3.
 
-Command line: `ygg install | uninstall [--purge] | status | pair | unlock <provider> | add-code <site> | run [--agent N] NAME=<site>[#field] ... -- command | approve | auto [on|off] | rules | history [--clear] | stop | version`. `ygg run` streams output and returns the command's exit code; 125 if it was refused.
+Command line: `ygg install | uninstall [--purge] | doctor [--json] | status [--json] | pair | unlock <provider> | add-code <site> | run [--agent N] NAME=<site>[#field] ... -- command | approve | auto [on|off] | rules | history [--clear] | stop | version`. `ygg run` streams output and returns the command's exit code; 125 if it was refused.
 
 Not tried against the real thing until someone does: `op`, `bw`, macOS, Windows, Edge, Brave, branded Chrome. The README lists them so.
 
@@ -1154,3 +1160,43 @@ Not tried against the real thing until someone does: `op`, `bw`, macOS, Windows,
 - **A password and its authenticator code in the same vault are no longer two separate factors.** Codes then still protect against a password that leaked from the site or was guessed or phished, but whoever opens the vault has both. For accounts where that matters, keep the code on the phone, or add a rule `{"agent":"*","site":"...","use":"code","action":"never"}`: the password is filled and the user enters the code. The rule binds our program only; to separate the factors for real, the code must not be in the vault. `ygg add-code` prints this before it stores anything.
 - Screenshots of a code field in the moment before it is cleared; a code is worthless after about 30 s and usually after one use.
 - An outdated Public Suffix List in an old release.
+
+## Host readiness
+
+A desktop client, coding tool or browser controller needs to tell the owner what to do next. Giving every client its own vault integration would duplicate policy, expose account inventories and make future upgrades difficult. The existing local daemon remains the single authority for policy. The host asks the installed CLI for an observation, the browser owns tab selection and the provider owns vault access. An owner approval still goes through the existing trusted UI.
+
+### Contract
+
+### Offline diagnosis
+
+Use `ygg doctor --json` when a user opens setup or requests a diagnosis. It reads the installation record and validates local files with the same parsers that the daemon uses. It never contacts the daemon, a browser, a password manager or a network service. It does not write repairs.
+
+A successfully generated report exits zero even when there are issues. For example, `{"schema":1,"issues":["install_changed","invalid_rules"]}` means the local installation needs review and rules were rejected. Consume codes only. Never display raw parser errors, stderr or local paths in a shared UI.
+
+| Code | What the host should show |
+| --- | --- |
+| `install_missing` | No registration found. Check whether this was a manual installation. |
+| `install_unknown` | The installation record could not be read. Review its format and permissions locally. |
+| `install_changed` | A recorded file changed or the program moved. Review the installation preview. |
+| `config_invalid` | The configuration file cannot be read or parsed. Correct it locally. |
+| `providers_empty` | The configuration selects no password manager. |
+| `invalid_rules` | Rules are unreadable or invalid. Review them locally. |
+
+An empty list only confirms file consistency. A timeout, unknown code, unsupported schema, nonzero exit or malformed output means the check is inconclusive. Live connections, policy decisions and owner approvals remain separate.
+
+### Live connections
+
+Run `ygg status --json` as the local user. Parse one object on successful exit. Treat a timeout, malformed reply, nonzero exit or unknown schema as unknown readiness. Never reuse a previous green result in those cases. Do not forward stderr to a shared dashboard. The command makes one bounded query without starting a daemon or unlocking a vault.
+
+    {"schema":1,"state":"blocked","blockers":["vault_locked"],"private_only":true,"browser_can_answer":false}
+
+- `idle` means the daemon is asleep. Offer normal local startup when the owner starts a task.
+- `blocked` reports all independent setup gaps. `daemon_version` calls for a restart after an upgrade. `invalid_rules` requires a local policy check. `browser_missing` and `extension_version` call for opening a compatible browser or updating its extension. `vault_locked`, `vault_unpaired` and `vault_unavailable` direct the owner to unlock, pair or check the vault locally.
+- `ready` means a matching browser and at least one usable provider are connected with valid rules. This says nothing about the current tab, a particular account, permission to act or the success of a future request.
+- `private_only` tells the host to explain private browsing before starting. It does not prove there is an eligible tab. `browser_can_answer` means at least one compatible browser may answer. It grants no authority to the calling client.
+
+### Integration review
+
+The highest-risk boundary is shared user authority, described in section 0. A process with the same OS privileges cannot be made a separate trusted principal by adding a client name. Keep account selection, private-window enforcement and final approval checks inside the existing trusted components. The public result is an explicit list of fields. It cannot carry arbitrary provider messages, tab titles, paths or vault identifiers. Do not stream internal daemon status into agent logs.
+
+For a multi-machine installation query each signed-in device locally. Cache no authentication material in the host. Display unavailable when a device disconnects. A future remote integration needs device-bound authorization, a way to revoke it and an independent owner approval surface before it can request actions. Version this read-only contract separately from those operations. Test mixed browser versions, stale policies and disconnected providers before enabling an adapter.

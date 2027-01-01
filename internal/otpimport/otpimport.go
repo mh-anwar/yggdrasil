@@ -93,14 +93,23 @@ func parseLink(text string) (Code, error) {
 	default:
 		return Code{}, ErrFormat
 	}
-	q := u.Query()
-	c := Code{Digits: 6, Period: 30, Algorithm: "SHA1"}
-	if c.Key, err = normalize(q.Get("secret")); err != nil {
-		return Code{}, err
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil || u.User != nil || u.Fragment != "" {
+		return Code{}, ErrFormat
 	}
+	for _, key := range []string{"secret", "period", "digits", "algorithm", "encoder", "issuer"} {
+		if len(q[key]) > 1 {
+			return Code{}, ErrFormat
+		}
+	}
+	c := Code{Digits: 6, Period: 30, Algorithm: "SHA1"}
 	c.Issuer, c.Name = label(strings.TrimPrefix(u.Path, "/"), q.Get("issuer"))
 	if strings.EqualFold(u.Host, "steam") || strings.EqualFold(q.Get("encoder"), "steam") || strings.EqualFold(c.Issuer, "Steam") && q.Get("digits") == "5" {
-		s := steam(c.Key)
+		key, err := normalize(q.Get("secret"))
+		if err != nil {
+			return Code{}, err
+		}
+		s := steam(key)
 		s.Name = c.Name
 		return s, nil
 	}
@@ -121,6 +130,9 @@ func parseLink(text string) (Code, error) {
 			return Code{}, errors.New("this link uses a way of computing codes that is not supported")
 		}
 		c.Algorithm = v
+	}
+	if c.Key, err = normalize(q.Get("secret")); err != nil {
+		return Code{}, err
 	}
 	return c, nil
 }
@@ -153,7 +165,8 @@ func (c Code) Link() vault.Secret {
 	b := []byte("otpauth://totp/" + url.PathEscape(name) + "?secret=")
 	b = append(b, key...)
 	if c.Issuer != "" {
-		b = append(b, "&issuer="+url.PathEscape(c.Issuer)...)
+		issuer := strings.ReplaceAll(url.QueryEscape(c.Issuer), "+", "%20")
+		b = append(b, "&issuer="+issuer...)
 	}
 	if c.Algorithm != "SHA1" {
 		b = append(b, "&algorithm="+c.Algorithm...)

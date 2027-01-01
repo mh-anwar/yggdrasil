@@ -151,7 +151,7 @@ func (p *Provider) Get(ctx context.Context, s site.Site, id string, f vault.Fiel
 	}
 	defer clear(b)
 	var i item
-	if json.Unmarshal(b, &i) != nil || len(vault.Best([]vault.Entry{i.entry()}, s)) == 0 {
+	if json.Unmarshal(b, &i) != nil || i.ID != id || i.Vault.ID != inVault || len(vault.Best([]vault.Entry{i.entry()}, s)) == 0 {
 		return vault.Secret{}, vault.ErrRefused
 	}
 	for _, x := range i.Fields {
@@ -163,7 +163,7 @@ func (p *Provider) Get(ctx context.Context, s site.Site, id string, f vault.Fiel
 			if err != nil {
 				return vault.Secret{}, err
 			}
-			return some(strings.TrimSpace(string(code)))
+			return vault.NewAuthenticator(code, x.Value)
 		}
 		hit := false
 		switch f {

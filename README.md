@@ -41,9 +41,15 @@ It sets up the browsers and agents it finds. You need no administrator rights. `
 
 KeePassXC asks for a name for the connection; any name will do.
 
-**6. Let Yggdrasil do the asking.** In KeePassXC, turn on **Tools > Settings > Browser Integration > Advanced > Never ask before accessing credentials**. Without it KeePassXC opens a window of its own for each new entry, and an agent working alone gets stuck there. The setting counts for every program connected to KeePassXC, not only for this one: with it on, each of them gets the entry of any site it asks for without a window. Turn it on if you trust them all, and look at the list under **Database > Database Settings > Browser Integration** first. If you leave it off, you answer KeePassXC once for each entry; choose *Remember* there, or it asks again.
+**6. Keep KeePassXC approval prompts on.** Check the requesting program and site before allowing access. The setting *Never ask before accessing credentials* affects every connected program. Leave it off. Review connected programs under **Database Settings > Browser Integration**.
 
-`ygg status` shows what works and what is still to do.
+### Check your setup
+
+Start with `ygg doctor`. It checks installation records, configuration and rules on disk. It lists repairs without contacting the background process, starting a password manager or changing settings. If you installed manually, a missing installation record can be expected.
+
+Then use `ygg status` to see live browser and password manager connections. Keep this output local. It can include paths and provider names.
+
+Use `ygg status --json` in a host app to show whether the local browser and vault are ready. It leaves an idle daemon asleep. The [readiness contract](docs/ARCHITECTURE.md#host-readiness) explains what a host may display and when it must ask the owner to continue in Yggdrasil.
 
 ## First sign-in
 
@@ -59,6 +65,8 @@ You have two minutes to answer. No answer counts as no. You can also answer in a
 It waits for the next question if none is open yet, so you can start it first. On Linux, a notification appears on your desktop when no browser can show the question, and its **Answer** button opens such a window. Answers count only from an ordinary terminal window or over ssh, not from tmux, screen or the terminal of an editor, since an agent could type there. (On macOS and Windows this is not checked.)
 
 **Some browsers cannot answer.** Many browser tools for agents start a browser that they control completely. They could click *Allow* for you, so Yggdrasil takes no answers and no changes of rules from such a browser; signing in works there as usual. Answer in your own browser or with `ygg approve`. `ygg status` shows which browsers cannot answer.
+
+**To require a private window**, add `"sign_in_tabs": "private"` to [`config.json`](#1password-and-bitwarden) and restart the daemon with `ygg stop` before the next sign-in. For a new file with KeePassXC, use `{"version":1,"sign_in_tabs":"private"}`. Update the extension and allow it in private windows only if you trust it with access to those pages. Open the sign-in there. Yggdrasil refuses ordinary tabs, older extensions that cannot confirm private mode, and tools that provide their own pages without the extension. The default is `"any"`. Your approval rules still apply.
 
 If the site wants something only you can do, such as a code from a text message, an approval on your phone, a security key or a captcha, the agent says so and the tab waits. Do that step in the tab, then tell the agent to go on.
 
@@ -79,6 +87,14 @@ If the site wants something only you can do, such as a code from a text message,
 ## Authenticator codes
 
 If an entry in your password manager also makes the six-digit codes, Yggdrasil fills those in too, on the same page or the next one. The agent does not get the code.
+
+To check an entry before relying on it, open your own local terminal on the browser computer and run
+
+    ygg check-code example.org
+
+Use the site's actual hostname. Pick the entry if asked, or supply `--account NAME`. Your password manager may ask for permission. The check confirms the manager can supply a usable code without showing it, sending it to the site or signing in. History records the site, provider and result. The check cannot tell whether the site will accept that code. On Linux, use a local terminal window outside an editor, multiplexer or SSH connection. The check is deliberately unavailable to agents.
+
+On sign-in, Yggdrasil checks the challenge again before filling a code. If the site asks for a different method, finish it in the browser. An automatic fill needs time to complete. Where available, the Bitwarden and 1Password integrations use the period stored with the entry. Entries without that information use a 30-second period.
 
 To move a code from your phone:
 
@@ -219,6 +235,8 @@ Your password is on the page for a short moment while it is filled in and sent. 
 | Afterwards | the password inside the recorded request | a browser tool that records network traffic. Nothing can be done about that here |
 
 If an agent's browser tool records traffic or puts scripts into pages, use a **never** rule for that agent on sites that matter.
+
+Clearing a field cannot erase copies the browser has already made. Browsers may keep submitted values as part of session restore. Requiring a private window keeps Yggdrasil from filling an ordinary tab, but cannot guarantee erasure. If a secret must never reach browser-managed storage, use a **never** rule and keep it out of the browser.
 
 Forms inside a frame of another site are not filled, nor are forms that would send the password to another site. Pages without https are not either, except on your own computer. "Signed in" means that no sign-in form is left; the agent is told to look at the page. Requests for a code by text message or email are recognised in English, German, French and Spanish.
 
