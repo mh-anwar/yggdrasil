@@ -21,7 +21,7 @@ func (u *ui) list() {
 	u.rows = u.File.List()
 	u.narrow = gtk_widget_get_allocated_width(u.win) < 720
 	body := u.page()
-	side := named(box(1, 9, 0), "side")
+	side := named(box(1, 6, 0), "side")
 	if u.narrow {
 		grow(body, side)
 	} else {
@@ -108,10 +108,15 @@ func (u *ui) list() {
 				style = "selected"
 			}
 			named(p, style)
-			col := box(1, 3, 0)
+			col := box(1, 1, 0)
 			gtk_container_add(p, col)
 			add(col, text(title(l), "strong"))
-			add(col, text(l.Username, "muted"))
+			if host, err := site.HostOf(l.URL); err == nil && host != title(l) {
+				add(col, text(host, "site"))
+			}
+			if l.Username != "" {
+				add(col, text(l.Username, "muted"))
+			}
 			u.on(p, "clicked", func() {
 				u.selected = l.ID
 				if u.narrow {
@@ -184,11 +189,42 @@ func (u *ui) detail(parent ptr, l kdbx.Login) func() {
 	bar := add(col, box(0, 6, 0))
 	grow(bar, text(title(l), "title"))
 	u.button(bar, "_Edit", func() { u.edit(l) })
+	var hidePassword func()
 	row := func(name, value string, copyFn func()) ptr {
 		b := add(col, named(box(0, 10, 0), "row"))
 		v := grow(b, box(1, 4, 0))
 		add(v, text(name, "muted"))
 		label := add(v, text(value, "value"))
+		if name == "Password" && l.Password != "" {
+			var show ptr
+			var until time.Time
+			hide := func() {
+				until = time.Time{}
+				gtk_label_set_text(label, value)
+				gtk_label_set_ellipsize(label, 3)
+				gtk_button_set_label(show, "_Show")
+			}
+			show = u.button(b, "_Show", func() {
+				if !until.IsZero() {
+					hide()
+					return
+				}
+				until = time.Now().Round(0).Add(15 * time.Second)
+				gtk_label_set_line_wrap_mode(label, 2)
+				gtk_label_set_line_wrap(label, 1)
+				gtk_label_set_ellipsize(label, 0)
+				gtk_label_set_text(label, l.Password)
+				gtk_button_set_label(show, "Hide")
+			})
+			hidePassword = func() {
+				if !until.IsZero() {
+					remaining := until.Sub(time.Now().Round(0))
+					if remaining <= 0 || remaining > 15*time.Second || gtk_window_has_toplevel_focus(u.win) == 0 {
+						hide()
+					}
+				}
+			}
+		}
 		if copyFn != nil {
 			u.button(b, "Copy", copyFn)
 		}
@@ -196,7 +232,11 @@ func (u *ui) detail(parent ptr, l kdbx.Login) func() {
 	}
 	row("Website", l.URL, func() { u.copy(l.URL) })
 	row("Username", l.Username, func() { u.copy(l.Username) })
-	row("Password", "••••••••••••", func() { u.copy(l.Password) })
+	if l.Password == "" {
+		row("Password", "No password saved", nil)
+	} else {
+		row("Password", "••••••••••••", func() { u.copy(l.Password) })
+	}
 	var tick func()
 	if l.OTP != "" {
 		label := row("Authenticator", "", func() {
@@ -226,9 +266,13 @@ func (u *ui) detail(parent ptr, l kdbx.Login) func() {
 	access := add(col, box(0, 8, 0))
 	grow(access, text("Agent access", "section"))
 	if host, e := site.HostOf(l.URL); e == nil {
-		u.button(access, "Site r_ules", func() { u.siteRules(host) })
+		u.button(access, "Si_te rules", func() { u.siteRules(host) })
 	}
-	if !u.agents {
+	if stopped, err := u.Controls.Agents("status"); err != nil {
+		note(col, "Cannot determine whether agents are stopped.")
+	} else if stopped {
+		note(col, "All agents are stopped. Open Access to allow requests again.")
+	} else if !u.agents {
 		note(col, "Off for this file. Lock and unlock to enable agent requests.")
 	} else {
 		set, err := rules.Load(paths.Rules())
@@ -236,24 +280,38 @@ func (u *ui) detail(parent ptr, l kdbx.Login) func() {
 		if err != nil || e != nil {
 			note(col, "Cannot determine access. Check the website and site rules.")
 		} else {
-			note(col, "Browser rules apply to every account on "+host+". Agent names are self-reported.")
-			if info, err := os.Stat(paths.AgentSurf()); err == nil && info.Size() == 64 {
-				note(col, "AgentSurf is connected. Its own site rules can differ.")
-			}
+			note(col, "Browser rules cover every login on "+host+". Agent names are self-reported.")
+			_, mode, _ := u.Controls.Settings()
 			for _, a := range []string{"codex", "claude"} {
 				line := add(col, named(box(0, 6, 0), "row"))
 				grow(line, text(map[string]string{"codex": "Codex", "claude": "Claude Code"}[a], "strong"))
-				labels := map[rules.Action]string{rules.Ask: "Ask me", rules.Never: "Never", rules.Allow: "Allow"}
-				for _, use := range []string{rules.SignIn, rules.Code} {
-					v := add(line, box(1, 3, 0))
-					gtk_widget_set_size_request(v, 86, -1)
-					add(v, text(map[string]string{rules.SignIn: "Sign in", rules.Code: "Code"}[use], "muted"))
-					add(v, text(labels[set.Decide(a, use, host)], "strong"))
+				decision := set.Decide(a, rules.SignIn, host)
+				label := map[rules.Action]string{rules.Ask: "Ask before signing in", rules.Never: "Sign-in blocked", rules.Allow: "Sign-in allowed"}[decision]
+				if mode == "check" && decision == rules.Ask && !set.AsksFor(a, host, "", rules.Way{}) {
+					label = "Ask only when unsure"
 				}
+				values := add(line, box(1, 2, 0))
+				add(values, text(label, "decision"))
+				if l.OTP != "" && decision != rules.Never && set.Decide(a, rules.Code, host) == rules.Never {
+					add(values, text("Code blocked", "muted"))
+				}
+			}
+			if l.OTP != "" {
+				note(col, "An approved sign-in can use the authenticator code unless a rule blocks it.")
+			}
+			if info, err := os.Stat(paths.AgentSurf()); err == nil && info.Size() == 64 {
+				note(col, "AgentSurf is connected. Its own site rules can differ.")
 			}
 		}
 	}
-	return tick
+	return func() {
+		if hidePassword != nil {
+			hidePassword()
+		}
+		if tick != nil {
+			tick()
+		}
+	}
 }
 func (u *ui) edit(l kdbx.Login) {
 	heading := "Edit login"

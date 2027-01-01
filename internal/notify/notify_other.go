@@ -4,4 +4,4 @@ package notify
 
 import "context"
 
-func question(context.Context, string, string, string) {}
+func question(context.Context, string, string, string, bool) {}

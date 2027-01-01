@@ -42,7 +42,7 @@ func newQuestion(set *rules.Set, agent, use, host string, way rules.Way, entries
 	return q
 }
 
-// Only the native window and compatible terminals see connection questions. mu is held.
+// Only the native window and compatible terminals see connection and action questions. mu is held.
 func (s *server) approvals() proto.Approvals { return s.questionsFor(false, false) }
 func (s *server) questionsFor(connections, actions bool) proto.Approvals {
 	var a proto.Approvals
@@ -238,7 +238,7 @@ func (s *server) answerFrom(id string, m proto.Answer, via string) (counted bool
 	}
 	a := answer{err: proto.NewError(proto.RefusedByUser)}
 	action := ""
-	if q.Use == "action" && (via != "terminal" || m.Decision != "refuse" && m.Decision != "allow_once") {
+	if q.Use == "action" && ((via != "terminal" && via != "window") || m.Decision != "refuse" && m.Decision != "allow_once") {
 		s.mu.Unlock()
 		return false, nil
 	}

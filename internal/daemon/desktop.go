@@ -35,7 +35,7 @@ func (d desktop) Pending() []proto.Approval {
 	}
 	d.s.mu.Lock()
 	defer d.s.mu.Unlock()
-	return d.s.questionsFor(true, false).Items
+	return d.s.questionsFor(true, true).Items
 }
 func (d desktop) Answer(id string, m proto.Answer) error {
 	if err := d.check(); err != nil {
@@ -109,4 +109,19 @@ func (d desktop) Disconnect() error {
 		return errors.New("Could not disconnect AgentSurf.")
 	}
 	return nil
+}
+
+// Agents returns whether all agent requests are stopped. Status is public,
+// but only an interactive window may change the global setting here.
+func (d desktop) Agents(mode string) (bool, error) {
+	if mode != "status" {
+		if err := d.check(); err != nil {
+			return false, err
+		}
+	}
+	state, err := d.s.setAccess(mode)
+	if err != nil {
+		return state.Stopped, errors.New("Could not update agent access. Check ygg agents status.")
+	}
+	return state.Stopped, nil
 }

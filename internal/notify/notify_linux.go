@@ -12,8 +12,6 @@ import (
 	"github.com/mh-anwar/yggdrasil/internal/paths"
 )
 
-const send = "/usr/bin/notify-send"
-
 // The terminals that can be asked to run a command, and how. The first is the
 // one the user has chosen on Debian and Ubuntu.
 var terminals = [][]string{
@@ -30,18 +28,24 @@ func terminal() []string {
 	return nil
 }
 
-func question(ctx context.Context, title, text, program string) {
+func question(ctx context.Context, title, text, program string, terminalOnly bool) {
 	args := []string{"--app-name=Yggdrasil", "--print-id"}
 	if end, ok := ctx.Deadline(); ok {
 		args = append(args, "--expire-time="+strconv.FormatInt(time.Until(end).Milliseconds(), 10))
 	}
-	term := terminal()
-	if term != nil {
+	var term []string
+	if !terminalOnly {
+		args = append(args, "--action=answer=Open Yggdrasil")
+	} else if term = terminal(); term != nil {
 		args = append(args, "--action=answer=Answer")
 	}
 	id, pressed := show(ctx, append(args, "--", title, text))
 	if pressed && ctx.Err() == nil {
-		open(append(append([]string{}, term...), program, "approve"))
+		if !terminalOnly {
+			open([]string{program, "open"})
+		} else if term != nil {
+			open(append(append([]string{}, term...), program, "approve"))
+		}
 	}
 	if ctx.Err() != nil && id != "" { // answered elsewhere, or too late: do not leave it there
 		ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -53,6 +57,10 @@ func question(ctx context.Context, title, text, program string) {
 // show returns the number of the notification, and whether its button was
 // pressed.
 func show(ctx context.Context, args []string) (id string, pressed bool) {
+	send := "/usr/bin/notify-send"
+	if _, err := os.Stat(send); os.IsNotExist(err) {
+		send = "/run/current-system/sw/bin/notify-send"
+	}
 	cmd := exec.CommandContext(ctx, send, args...)
 	cmd.Env = append(paths.Environment(), paths.Desktop()...)
 	cmd.WaitDelay = time.Second
