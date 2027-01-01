@@ -688,6 +688,34 @@ func TestHardened(t *testing.T) {
 }
 
 // Questions at a terminal: the words of the popup, and the four answers.
+// A numeric prefix must never turn an unclear answer into "Allow once".
+func TestApproveNeedsAWholeChoice(t *testing.T) {
+	home(t)
+	d := startDaemon(t, func(_ proto.Hello, f proto.Frame) proto.Message {
+		if _, ok := f.Message.(proto.Questions); ok {
+			return result(proto.Approvals{Items: []proto.Approval{{
+				ID: "q", Agent: "codex", Use: "sign_in", Site: "example.org",
+			}}})
+		}
+		return result(nil)
+	})
+	for _, input := range []string{"", "1.5", "1 2", "1x", "4", "+1", "01"} {
+		p := atTerminal(t, ygg, "approve")
+		p.waitFor("Which one? (1-3)")
+		p.types(input + "\n")
+		p.waitFor("one of the numbers")
+		p.types("\x04") // end of input
+		if p.end() == 0 {
+			t.Fatalf("accepted %q or end of input: %s", input, p.screen())
+		}
+	}
+	for _, f := range d.requests() {
+		if _, ok := f.Message.(proto.Answer); ok {
+			t.Fatal("sent an answer without a choice")
+		}
+	}
+}
+
 func TestApprove(t *testing.T) {
 	home(t)
 	if o := do(t, "1\n", "approve"); o.code != 1 || !strings.Contains(o.errOut, "terminal") {
@@ -728,8 +756,6 @@ func TestApprove(t *testing.T) {
 	p.waitFor("2  Always allow\r\n")
 	p.waitFor("4  Never")
 	p.waitFor("(1-4)")
-	p.types("9\n")
-	p.waitFor("one of the numbers")
 	p.types("2\n")
 	p.waitFor("Which account?")
 	p.waitFor("1  mo (One)")
