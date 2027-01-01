@@ -81,13 +81,14 @@ func (m SignIn) valid() bool {
 }
 
 type SignInResult struct {
-	Status  string `json:"status"`
-	Reason  string `json:"reason,omitempty"`
-	Message string `json:"message"`
-	Site    string `json:"site,omitempty"`
-	Account string `json:"account,omitempty"`
-	Browser string `json:"browser,omitempty"`
-	TabID   int    `json:"tab_id"`
+	Profile *Profile `json:"profile,omitempty"`
+	Status  string   `json:"status"`
+	Reason  string   `json:"reason,omitempty"`
+	Message string   `json:"message"`
+	Site    string   `json:"site,omitempty"`
+	Account string   `json:"account,omitempty"`
+	Browser string   `json:"browser,omitempty"`
+	TabID   int      `json:"tab_id"`
 }
 
 // NewSignInResult fills in the fixed text. An unknown pair becomes
@@ -470,3 +471,20 @@ type OpenWindow struct{}
 
 func (OpenWindow) Type() string { return "open_window" }
 func (OpenWindow) valid() bool  { return true }
+
+// SurfaceAccess revalidates an existing profile. It cannot start a sign-in.
+type SurfaceAccess struct {
+	SurfaceKey string `json:"surface_key"`
+	URL        string `json:"url"`
+	Revision   string `json:"revision"`
+}
+
+func (SurfaceAccess) Type() string { return "surface_access" }
+func (m SurfaceAccess) valid() bool {
+	return len(m.SurfaceKey) == 64 && within(m.URL, MaxURL) && len(m.Revision) == 64
+}
+
+type Profile struct {
+	Directory string `json:"directory"`
+	Revision  string `json:"revision"`
+}

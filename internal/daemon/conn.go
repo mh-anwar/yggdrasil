@@ -174,6 +174,8 @@ func (c *conn) handle(f proto.Frame, work *sync.WaitGroup) {
 		if cancel != nil {
 			cancel()
 		}
+	case proto.SurfaceAccess:
+		c.request(work, f.ID, func(ctx context.Context) (any, error) { return s.surfaceAccess(c, m) })
 	case proto.SignIn:
 		c.request(work, f.ID, func(ctx context.Context) (any, error) { return s.signIn(ctx, c, m) })
 	case proto.SecretsRequest:

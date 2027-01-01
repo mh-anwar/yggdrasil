@@ -1229,7 +1229,20 @@ func TestSurface(t *testing.T) {
 		want[proto.Approvals](b)
 		op, _ = want[proto.Start](surf)
 		surf.send(op, done("signed_in", ""))
-		surf.result("pair", "signed_in", "")
+		paired := surf.result("pair", "signed_in", "")
+		if paired.Profile == nil {
+			t.Fatal("missing profile")
+		}
+		check := proto.SurfaceAccess{SurfaceKey: keyed.SurfaceKey, URL: gh, Revision: paired.Profile.Revision}
+		surf.send("read", check)
+		want[proto.Result](surf)
+		stranger := connect("other", "agentsurf")
+		stranger.send("read", check)
+		stranger.failsWith("read", proto.DeniedByRule)
+		h.setRules(askAll)
+		surf.send("removed", check)
+		surf.failsWith("removed", proto.DeniedByRule)
+		h.setRules(`{"version":1,"default":"ask","allow_browser_sign_ins":true}`)
 		wrong := keyed
 		wrong.SurfaceKey = strings.Repeat("cd", 32)
 		surf.send("wrong", wrong)

@@ -124,6 +124,13 @@ func (s *server) signIn(ctx context.Context, c *conn, req proto.SignIn) (res pro
 		}
 	}
 	began = began.Add(time.Since(startConnect))
+	if digest != "" {
+		defer func() {
+			if err == nil {
+				res.Profile, _ = s.profile(c, digest, page.Host())
+			}
+		}()
+	}
 	p := &paused{agent: agent, page: page, decision: "rule", asked: map[string]bool{}}
 	var asked time.Duration
 	// 2. An unfinished sign-in.
