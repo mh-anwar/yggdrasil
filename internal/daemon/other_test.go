@@ -507,6 +507,24 @@ func TestAddressesOfAnEntry(t *testing.T) {
 	}
 }
 
+// The sign-in and the reply about the unsaved rule come from different
+// goroutines. Both must arrive, but either can reach the browser first.
+func startWithRuleError(t *testing.T, b *peer, id string) string {
+	t.Helper()
+	start, failure := b.next(), b.next()
+	if _, ok := start.Message.(*proto.Error); ok {
+		start, failure = failure, start
+	}
+	if _, ok := start.Message.(proto.Start); !ok {
+		t.Fatalf("got %s, want start", start.Type)
+	}
+	e, ok := failure.Message.(*proto.Error)
+	if !ok || failure.ID != id || e.Code != proto.BadRequest || e.Message != proto.NewError(proto.BadRequest).Message {
+		t.Fatalf("got %s %v, want %s bad request", failure.ID, failure.Message, id)
+	}
+	return start.ID
+}
+
 // Always and Never either write a rule that works, or the browser hears of it.
 func TestAnswersWithRules(t *testing.T) {
 	bubble(t, func(h *harness) {
@@ -520,8 +538,7 @@ func TestAnswersWithRules(t *testing.T) {
 		}
 		b.send(q.ID, proto.Answer{Decision: "allow_always"})
 		want[proto.Approvals](b)
-		b.failsWith(q.ID, proto.BadRequest)
-		op, _ := want[proto.Start](b) // it counts this once
+		op := startWithRuleError(t, b, q.ID) // it counts this once
 		b.send(op, done("signed_in", ""))
 		a.result("1", "signed_in", "")
 
@@ -540,8 +557,7 @@ func TestAnswersWithRules(t *testing.T) {
 		}
 		b.send(q.ID, proto.Answer{Decision: "allow_always"})
 		want[proto.Approvals](b)
-		b.failsWith(q.ID, proto.BadRequest)
-		op, _ = want[proto.Start](b)
+		op = startWithRuleError(t, b, q.ID)
 		b.send(op, done("signed_in", ""))
 		a.result("4", "signed_in", "")
 		if set, err := h.s.rules(); err != nil || len(set.Rules) != 2 {
