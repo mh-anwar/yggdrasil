@@ -51,6 +51,17 @@ func (s *server) setAccess(mode string) (proto.AgentState, error) {
 	}
 	state.Stopped = gen == ""
 	switch mode {
+	case "tether_on", "tether_off":
+		if err := paths.SetTether(mode == "tether_on"); err != nil {
+			return state, proto.NewError(proto.Internal)
+		}
+		if mode == "tether_off" {
+			s.mu.Lock()
+			if s.phone != nil {
+				s.phone.cancel()
+			}
+			s.mu.Unlock()
+		}
 	case "stop":
 		if err := paths.WriteFile(accessPath(), []byte("stop")); err != nil {
 			return state, proto.NewError(proto.Internal)

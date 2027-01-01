@@ -62,15 +62,17 @@ type server struct {
 	conns    sync.WaitGroup
 	requests sync.WaitGroup // Add only while mu is held and closing is false
 
-	mu        sync.Mutex
-	closing   bool
-	open      map[*conn]bool
-	browsers  []*conn // in the order they came
-	busy      map[tabKey]bool
-	paused    map[tabKey]paused
-	questions []*question
-	seq       int
-	idle      *time.Timer
+	mu          sync.Mutex
+	closing     bool
+	open        map[*conn]bool
+	browsers    []*conn // in the order they came
+	busy        map[tabKey]bool
+	paused      map[tabKey]paused
+	questions   []*question
+	phone       *phoneWait
+	requestCode func(context.Context, phoneRequest) phoneReply
+	seq         int
+	idle        *time.Timer
 
 	rulesMu   sync.Mutex
 	rulesSeen bool
@@ -79,7 +81,7 @@ type server struct {
 
 func newServer(version string, providers []vault.Provider, terminal bool, quit func()) *server {
 	s := &server{
-		version: version, providers: providers, quit: quit, refusal: refusal(terminal), byHand: byHand,
+		requestCode: requestPhoneCode, version: version, providers: providers, quit: quit, refusal: refusal(terminal), byHand: byHand,
 		tell:        func(ctx context.Context, title, text string) { tell(ctx, title, text, terminal) },
 		replaceable: program.Replaceable,
 		auto:        auto{one: make(chan struct{}, 1), ready: judge.Ready, ask: judge.Ask},

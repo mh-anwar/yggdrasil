@@ -294,6 +294,11 @@ func statusCmd(ctx context.Context, _ *command, args []string) error {
 			row("Next", "Ask your agent to sign in with AgentSurf and review Requests in ygg open.")
 		}
 	}
+	if paths.TetherEnabled() {
+		row("Tether", "%s", paths.TetherStatus())
+	} else {
+		row("Tether", "off")
+	}
 	c, err := dialUser(ctx, false)
 	if errors.Is(err, proto.NewError(proto.DaemonUnavailable)) {
 		if set != nil && set.Default != "never" {
@@ -458,5 +463,34 @@ func unlockCmd(ctx context.Context, _ *command, args []string) error {
 		return err
 	}
 	fmt.Println("Unlocked until the background process stops, at the latest when the computer restarts.")
+	return nil
+}
+
+func tetherCmd(ctx context.Context, _ *command, args []string) error {
+	if len(args) != 1 || args[0] != "connect" && args[0] != "disconnect" {
+		return usageError{"Use ygg tether connect or ygg tether disconnect."}
+	}
+	if !paths.TetherSupported() {
+		return errors.New("Tether needs a Linux desktop session.")
+	}
+	if !atTerminal() {
+		return proto.NewError(proto.NotByHand)
+	}
+	c, err := dialUser(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	mode := "tether_on"
+	if args[0] == "disconnect" {
+		mode = "tether_off"
+	}
+	if _, err = c.AgentAccess(ctx, mode); err != nil {
+		return err
+	}
+	fmt.Println(paths.TetherStatus())
+	if mode == "tether_on" {
+		fmt.Println("Turn on Approve codes for Yggdrasil in Tether settings. Tether asks every time.")
+	}
 	return nil
 }
