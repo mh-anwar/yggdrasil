@@ -15,7 +15,7 @@ import (
 // Options are the flags of ygg install. A nil list means what was found.
 type Options struct {
 	Browsers, Agents []string
-	DryRun           bool
+	DryRun, Local    bool
 }
 
 // ErrPartly means that something was reported and the rest was done.
@@ -24,6 +24,13 @@ var ErrPartly = errors.New("not everything could be done")
 // Install registers with browsers and agents. Running it again repairs or
 // updates, and changes nothing if all is well.
 func (s *System) Install(ctx context.Context, o Options) error {
+	source := s.Program
+	if o.Local {
+		if s.OS != "linux" {
+			return errors.New("--local requires Linux")
+		}
+		s.Program = filepath.Join(s.suggestedFolder(), "ygg")
+	}
 	if s.inTemp() {
 		return fmt.Errorf("ygg is in a temporary folder (%s), and the browsers need it to stay in one place. Move it to a folder that lasts, such as %s, and run ygg install from there", s.Program, s.suggestedFolder())
 	}
@@ -57,6 +64,15 @@ func (s *System) Install(ctx context.Context, o Options) error {
 	r, err := s.load()
 	if err != nil {
 		return err
+	}
+	if o.Local {
+		body, err := os.ReadFile(source)
+		if err != nil {
+			return err
+		}
+		if err := s.writeFile(r, s.Program, body, 0o755, o.DryRun); err != nil {
+			return err
+		}
 	}
 	var failed error
 	for _, b := range browsers {
@@ -136,6 +152,10 @@ func (s *System) windowsHosts(browser string) string {
 }
 
 func (s *System) addFile(r *record, path string, body []byte, dry bool) error {
+	return s.writeFile(r, path, body, 0o600, dry)
+}
+
+func (s *System) writeFile(r *record, path string, body []byte, mode fs.FileMode, dry bool) error {
 	info, err := os.Lstat(path)
 	exists := err == nil
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -159,7 +179,10 @@ func (s *System) addFile(r *record, path string, body []byte, dry bool) error {
 			}
 			return nil
 		}
-		if old == nil || !slices.Contains(old.SHA256, have) {
+		// The official v0.1.0 Linux tarballs predate managed executables.
+		legacy := mode == 0o755 && (have == "04e3a9cab526a0d02255ff066338de35150a7022c5ea709720ef4a85eb2d752d" ||
+			have == "c2bf0539da8a2b1d4ea434fb390cd83b68f487cbdb2e9ffd12134eeb9001a7f2")
+		if !legacy && (old == nil || !slices.Contains(old.SHA256, have)) {
 			return foreign
 		}
 	}
@@ -181,7 +204,7 @@ func (s *System) addFile(r *record, path string, body []byte, dry bool) error {
 	if err := s.save(r); err != nil {
 		return err
 	}
-	return replace(path, body, 0o600)
+	return replace(path, body, mode)
 }
 
 func (s *System) addValue(r *record, key, value string, dry bool) error {

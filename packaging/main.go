@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -28,6 +29,9 @@ import (
 
 	"github.com/mh-anwar/yggdrasil/internal/cli"
 )
+
+//go:embed install.sh
+var installer string
 
 // stamp is the time of every file in every package.
 var stamp = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -60,6 +64,10 @@ func build(out string) error {
 		return os.WriteFile(filepath.Join(out, name), b, 0o644)
 	}
 
+	script := []byte(strings.ReplaceAll(installer, "@VERSION@", cli.Version))
+	if err := put("install.sh", script, nil); err != nil {
+		return err
+	}
 	var texts []file // in every package
 	for _, name := range []string{"README.md", "LICENSE"} {
 		b, err := os.ReadFile(name)
@@ -79,6 +87,9 @@ func build(out string) error {
 				return err
 			}
 			files := append([]file{{"ygg", b, true}, {"LICENSES-OTHERS.txt", others, false}}, texts...)
+			if goos == "linux" {
+				files = append(files, file{"install.sh", script, true}, file{"SHA256SUMS", []byte(fmt.Sprintf("%x  ygg\n", sha256.Sum256(b))), false})
+			}
 			name := fmt.Sprintf("ygg-%s-%s-%s", cli.Version, goos, arch)
 			if goos == "windows" {
 				files[0].name = "ygg.exe"
