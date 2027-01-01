@@ -8,11 +8,13 @@ Yggdrasil lets your agent sign in to websites without putting your password or v
 
 ## Install
 
-For 0.2.0, use a Linux desktop with GTK 3. Your agent needs [AgentSurf](https://github.com/mh-anwar/agentsurf) with Yggdrasil sign-in and its own Chromium. No browser extension or separate password manager is required.
+On a Linux desktop with GTK 3, install Yggdrasil for your account. AgentSurf uses its own Chromium, so you can skip the browser extension and a separate password manager.
 
 ```sh
 curl -fsSL https://github.com/mh-anwar/yggdrasil/releases/download/v0.2.0/install.sh | sh
 ```
+
+Your agent needs [AgentSurf](https://github.com/mh-anwar/agentsurf) 0.8.0 or later. If it isn’t set up, run `npx -y agentsurf setup --agent claude-code,codex` with Node.js 22.15 LTS or 24 LTS, then restart your agent. Omit the client you don’t use.
 
 1. Open **Yggdrasil Passwords** from the applications menu or run `ygg open`. Create a password file or open a KeePass 4 file. Keep the master password safe. There is no reset.
 2. Choose **Add login** and save the website, username and password. Under **Give an agent access**, choose a duration and confirm your master password. Access starts off.
@@ -24,13 +26,15 @@ Recognized purchases, transfers, cancellations and deletions still need separate
 
 Select a login and choose **Give an agent access** if access is off. **Site rules** lets you choose Codex, Claude Code or a custom agent name with **New rule**. Rules apply to every account at that site and its subdomains. Other agents keep their existing rules.
 
-Run `ygg status` for the next step. If the release is not available yet, build from source as described below. If your agent cannot find Yggdrasil, check that `~/.local/bin` is on its PATH and restart the agent. If it cannot find the form, ask it to open the site's sign-in page first. Private-only mode requires the [browser extension](#ordinary-browser-tabs).
+Run `ygg status` for the next step. If your agent cannot find Yggdrasil, check that `~/.local/bin` is on its PATH and restart the agent. If it cannot find the form, ask it to open the site's sign-in page first. Private-only mode requires the [browser extension](#ordinary-browser-tabs).
 
 ### What gets installed
 
 The script downloads the Linux x86-64 or ARM64 archive, checks it against the release’s `SHA256SUMS` and installs `~/.local/bin/ygg` and a menu entry. On NixOS it installs the release flake in your Nix profile, including GTK 3. Review [the script](packaging/install.sh) or [download the archive](https://github.com/mh-anwar/yggdrasil/releases) yourself and verify its checksum before unpacking. Inside the unpacked Linux archive, run `sh install.sh --offline` to check and install the binary.
 
-To build from source, run `make packages` with Go 1.26 or later, Node 22 or later and Make. The archives, installer, optional extensions and checksums go into `packaging/dist/`.
+### Build from source
+
+Run `make packages` with Go 1.26 or later, Node 22 or later and Make. The archives, installer, optional extensions and checksums go into `packaging/dist/`.
 
 ### Who can use a connection
 
