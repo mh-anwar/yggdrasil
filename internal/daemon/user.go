@@ -40,7 +40,7 @@ func (s *server) secrets(ctx context.Context, agent string, req proto.SecretsReq
 	}
 	// Not only what the client says: an old one may know fewer such programs.
 	prog := rules.Way{Path: req.Program, Inline: req.Inline || program.Inline(req.Program),
-		Replaceable: req.Replaceable || program.Replaceable(req.Program)}
+		Replaceable: req.Replaceable || s.replaceable(req.Program)}
 	var ws []*wanted
 	for name, ref := range req.Secrets {
 		page, err := site.Named(ref.URL)

@@ -2,8 +2,11 @@ name: CLI integration
 on:
   pull_request:
     paths:
-      - 'cmd/ygg/**'
+      - 'cmd/**'
       - 'internal/**'
+      - 'packaging/**'
+      - 'testdata/**'
+      - 'third_party/**'
       - 'go.*'
       - '.github/workflows/cli.yml'
 permissions:
@@ -20,4 +23,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - run: go test -race ./cmd/ygg
+      # The offline dependency check also lists Windows and macOS packages.
+      - run: go mod download
+      - run: go test -race ./...

@@ -13,6 +13,7 @@ import (
 	"github.com/mh-anwar/yggdrasil/internal/ipc"
 	"github.com/mh-anwar/yggdrasil/internal/judge"
 	"github.com/mh-anwar/yggdrasil/internal/notify"
+	"github.com/mh-anwar/yggdrasil/internal/program"
 	"github.com/mh-anwar/yggdrasil/internal/proto"
 	"github.com/mh-anwar/yggdrasil/internal/remote"
 	"github.com/mh-anwar/yggdrasil/internal/vault"
@@ -47,6 +48,8 @@ type server struct {
 	refusal func(io.ReadWriteCloser) string
 	// byHand reports whether the user typed this ygg into a terminal window.
 	byHand func(rw io.ReadWriteCloser, far bool) bool
+	// replaceable checks the program and its parent folders.
+	replaceable func(string) bool
 	// tell shows a notification until its context ends.
 	tell func(ctx context.Context, title, text string)
 	auto auto
@@ -72,8 +75,9 @@ type server struct {
 func newServer(version string, providers []vault.Provider, terminal bool, quit func()) *server {
 	s := &server{
 		version: version, providers: providers, quit: quit, refusal: refusal(terminal), byHand: byHand, tell: tell,
-		auto: auto{one: make(chan struct{}, 1), ready: judge.Ready, ask: judge.Ask},
-		open: map[*conn]bool{}, busy: map[tabKey]bool{}, paused: map[tabKey]paused{},
+		replaceable: program.Replaceable,
+		auto:        auto{one: make(chan struct{}, 1), ready: judge.Ready, ask: judge.Ask},
+		open:        map[*conn]bool{}, busy: map[tabKey]bool{}, paused: map[tabKey]paused{},
 	}
 	s.idle = time.AfterFunc(idleTime, s.idled)
 	s.rules() // from here on, changes of the file are noticed

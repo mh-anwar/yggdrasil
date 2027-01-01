@@ -982,16 +982,28 @@ esac
 	if o := do(t, "", "auto"); !strings.Contains(o.out, "is off") {
 		t.Errorf("%+v", o)
 	}
-	p = atTerminal(t, xterm, "-c", `"$0" auto on; true`, ygg)
-	p.waitFor("Type yes to turn it on: ")
-	p.types("yes\n")
-	p.waitFor("It works, and is on now.")
-	p.end()
-	if o := do(t, "", "auto"); !strings.Contains(o.out, "is on") {
-		t.Errorf("%+v", o)
-	}
-	do(t, "", "stop")
-	if o := do(t, "", "auto"); !strings.Contains(o.out, "is off") {
-		t.Errorf("a new daemon has it on: %+v", o)
-	}
+	t.Run("trusted window", func(t *testing.T) {
+		p := atTerminal(t, xterm, "-c", `"$0" auto on; exit $?`, ygg)
+		p.waitFor("Type yes to turn it on: ")
+		p.types("yes\n")
+		code := p.end()
+		// A window launched by an agent is still an agent's window. The clean
+		// CI runner must always exercise the successful path.
+		if code == 1 && strings.Contains(p.screen(), "in an ordinary terminal window on this computer") && os.Getenv("CI") == "" {
+			if o := do(t, "", "auto"); !strings.Contains(o.out, "is off") {
+				t.Fatal(o)
+			}
+			t.Skip("the process tree above the test window is not trusted")
+		}
+		if code != 0 || !strings.Contains(p.screen(), "It works, and is on now.") {
+			t.Fatal(p.screen())
+		}
+		if o := do(t, "", "auto"); !strings.Contains(o.out, "is on") {
+			t.Errorf("%+v", o)
+		}
+		do(t, "", "stop")
+		if o := do(t, "", "auto"); !strings.Contains(o.out, "is off") {
+			t.Errorf("a new daemon has it on: %+v", o)
+		}
+	})
 }
