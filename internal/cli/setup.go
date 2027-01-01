@@ -153,11 +153,16 @@ If you used these optional connections, remove them separately:
 - the connection in KeePassXC: Database > Database Settings > Browser Integration
 
 `)
-	if _, err := os.Lstat(s.Program); err == nil {
+	exe, _ := os.Executable()
+	nix := strings.HasPrefix(exe, "/nix/store/") && strings.Contains(exe, "-yggdrasil-passwords-") && strings.HasSuffix(exe, "/bin/ygg")
+	if _, err := os.Lstat(s.Program); err == nil && !nix {
 		fmt.Printf("If you installed the program manually, remove it from %s\n", clean(s.Program))
 	}
 	if !purge {
 		fmt.Println("Your rules and history were kept. To delete them too, run: ygg uninstall --purge")
+	}
+	if nix {
+		fmt.Println("To remove the profile package, run: nix --extra-experimental-features 'nix-command flakes' profile remove yggdrasil")
 	}
 	return nil
 }
