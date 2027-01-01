@@ -267,6 +267,14 @@ func statusCmd(ctx context.Context, _ *command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if st.FileAccess != "" {
+		state := "locked"
+		if st.WindowOpen {
+			state = "unlocked"
+		}
+		row("File window", "%s", state)
+		row("File agents", "%s", st.FileAccess)
+	}
 	if st.Version != Version {
 		row("Running", "yes, but as version %s. Run: ygg stop", st.Version)
 	} else {

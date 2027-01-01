@@ -21,39 +21,19 @@ import (
 
 type Login struct{ ID, Title, URL, Username, Password, OTP string }
 type Provider struct {
-	mu      sync.Mutex
-	path    string
-	data    []byte
-	db      *kp.Database
-	undo    []byte
-	enabled bool
+	mu    sync.Mutex
+	path  string
+	data  []byte
+	db    *kp.Database
+	undo  []byte
+	view  bool
+	grant *Grant
 }
 
-func (p *Provider) Name() string { return "kdbx" }
-func (p *Provider) State(context.Context) vault.State {
+func (p *Provider) Open(path, password string, create bool, mode Access) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.db == nil || !p.enabled {
-		return vault.Locked
-	}
-	return vault.Ready
-}
-func (p *Provider) Lock() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.db != nil {
-		clear(p.db.Credentials.Passphrase)
-	}
-	p.db = nil
-	p.data = nil
-	p.undo = nil
-	p.enabled = false
-	p.path = ""
-}
-func (p *Provider) Open(path, password string, create, enable bool) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.db != nil || password == "" || !filepath.IsAbs(path) {
+	if p.view || mode != Off && mode != TwelveHours && mode != UntilLock || password == "" || !filepath.IsAbs(path) {
 		return ErrOpen
 	}
 	key := kp.NewPasswordCredentials(password)
@@ -85,7 +65,9 @@ func (p *Provider) Open(path, password string, create, enable bool) error {
 		clear(key.Passphrase)
 		return err
 	}
-	p.path, p.data, p.db, p.enabled = path, data, db, enable
+	p.lock()
+	p.path, p.data, p.db, p.view = path, data, db, true
+	p.enable(mode, time.Now)
 	return nil
 }
 
@@ -118,7 +100,7 @@ func (p *Provider) List() []Login {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var out []Login
-	if p.db != nil {
+	if p.view {
 		visit(p.db, false, func(g *kp.Group, i int) { out = append(out, login(&g.Entries[i])) })
 	}
 	slices.SortFunc(out, func(a, b Login) int { return strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)) })
@@ -139,18 +121,20 @@ func (p *Provider) entries(s site.Site) []vault.Entry {
 	})
 	return vault.Best(all, s)
 }
-func (p *Provider) Find(ctx context.Context, s site.Site) ([]vault.Entry, error) {
+func (g *Grant) Find(ctx context.Context, s site.Site) ([]vault.Entry, error) {
+	p := g.p
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.db == nil || !p.enabled {
+	if p.grant != g || g.State(ctx) != vault.Ready {
 		return nil, nil
 	}
 	return p.entries(s), ctx.Err()
 }
-func (p *Provider) Get(ctx context.Context, s site.Site, key string, f vault.Field) (vault.Secret, error) {
+func (g *Grant) Get(ctx context.Context, s site.Site, key string, f vault.Field) (vault.Secret, error) {
+	p := g.p
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.db == nil || !p.enabled {
+	if p.grant != g || g.State(ctx) != vault.Ready {
 		return vault.Secret{}, vault.ErrLocked
 	}
 	if err := ctx.Err(); err != nil {
@@ -294,7 +278,7 @@ func (p *Provider) Undo() error { return p.change(false, nil) }
 func (p *Provider) change(del bool, edit func(*kp.Database) error) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.db == nil {
+	if !p.view {
 		return vault.ErrLocked
 	}
 	src := p.data

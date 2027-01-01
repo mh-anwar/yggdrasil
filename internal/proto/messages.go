@@ -149,6 +149,8 @@ func (StatusRequest) valid() bool  { return true }
 
 // Status is the result of a StatusRequest.
 type Status struct {
+	FileAccess  string          `json:"file_access,omitempty"`
+	WindowOpen  bool            `json:"window_open,omitempty"`
 	PrivateOnly bool            `json:"private_only,omitempty"`
 	Version     string          `json:"version"`
 	PID         int             `json:"pid"`

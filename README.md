@@ -20,9 +20,13 @@ Run `ygg open` on a desktop with GTK 3. To add **Yggdrasil Passwords** to the ap
 
 Create a KeePass 4 file or open an existing password-only file. Try a copy first. Save the master password somewhere safe. There is no password reset. **Import** previews standard login fields from KeePass or a browser, 1Password or Bitwarden CSV. Import adds entries, including duplicates, and leaves out attachments, notes and custom fields. Delete the plaintext CSV afterward.
 
-Agent access starts off at each unlock. Enabling it makes this file available alongside your other providers. The access section shows site rules for browser sign-ins. These cover all accounts on the site. Use the extension to change them. History shows recent requests across providers.
+The first unlock defaults to **Not at all** for agents. You can allow access for 12 hours or until you lock the file. The choice and file path are remembered for the next unlock. The master password is never saved. A restart always needs it again.
 
-Use Ctrl+F to search, Enter to open the selected result, Ctrl+N to add, Escape to go back and Ctrl+L to lock. Locking, closing or five idle minutes discard unsaved edits. Copy clears after 30 seconds. Clipboard managers can retain copies. You can undo the last deletion until another save or lock.
+While agent access is on, the daemon keeps the decrypted file in memory alongside your other providers. Closing the window or leaving it idle for five minutes hides your logins and discards drafts. Agents can still use the file under your rules. Reopening the window requires the master password. Check the current access with `ygg status`. **Lock now** or `ygg stop` revokes access and cancels ongoing fills. Previously signed-in websites may stay signed in.
+
+The access section shows site rules for browser sign-ins. These cover all accounts on the site. Use the extension to change them. History shows recent requests across providers.
+
+Use Ctrl+F to search, Enter to open the selected result, Ctrl+N to add, Escape to go back, Ctrl+W to close the window and Ctrl+L to lock the file. Copy clears after 30 seconds. Clipboard managers can retain copies. You can undo the last deletion until another save or lock.
 
 Keep separate backups. Each save rotates up to three encrypted copies alongside the file. To restore, copy the desired `.ygg-1.bak`, `.ygg-2.bak` or `.ygg-3.bak` to a new `.kdbx` file and open that copy. If another editor changed the file, reopen it before making further edits.
 

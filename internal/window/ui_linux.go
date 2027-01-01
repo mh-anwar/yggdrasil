@@ -73,11 +73,16 @@ func (w *Window) run() {
 			u.escape()
 			return 1
 		}
+		if state&4 != 0 && key == 'w' {
+			gtk_widget_destroy(u.win)
+			return 1
+		}
+		if state&4 != 0 && key == 'l' {
+			u.lock()
+			return 1
+		}
 		if state&4 != 0 && u.unlocked {
 			switch key {
-			case 'l':
-				u.lock()
-				return 1
 			case 'f':
 				if u.search != nil {
 					u.search()
@@ -97,7 +102,7 @@ func (w *Window) run() {
 		u.win = 0
 		u.root = 0
 		u.actions = nil
-		w.Visible.Store(false)
+		w.CloseView()
 		return 0
 	})
 	show := func() {
@@ -128,8 +133,19 @@ func (w *Window) run() {
 					u.say("Copy expired.")
 				}
 			}
-			if time.Since(u.last) > 5*time.Minute {
-				u.lock()
+			if u.agents && u.File.Agents() == nil {
+				u.agents = false
+				if u.unlocked {
+					u.say("Agent access has ended.")
+					if u.search != nil {
+						u.list()
+					}
+				} else {
+					u.start(false)
+				}
+			}
+			if w.Idle(u.last) {
+				u.hide()
 			} else if u.refresh != nil {
 				u.refresh()
 			}
@@ -149,7 +165,6 @@ func (u *ui) clear() {
 }
 func (u *ui) reset() {
 	u.clear()
-	u.File.Lock()
 	u.rows = nil
 	u.agents = false
 	u.undo = false
@@ -161,6 +176,10 @@ func (u *ui) reset() {
 	u.refresh = nil
 }
 func (u *ui) lock() {
+	u.File.Lock()
+	u.hide()
+}
+func (u *ui) hide() {
 	if u.dialog != 0 {
 		gtk_native_dialog_destroy(u.dialog)
 		u.dialog = 0
@@ -236,12 +255,18 @@ func (u *ui) page() ptr {
 	if u.unlocked {
 		u.button(bar, "_Logins", u.list)
 		u.button(bar, "_History", u.history)
-		u.button(bar, "Loc_k", u.lock)
+	}
+	if u.unlocked || u.File.Agents() != nil {
+		u.button(bar, "Loc_k now", u.lock)
 	}
 	body := grow(u.root, box(0, 0, 0))
 	u.notice = add(u.root, text("", "notice"))
-	if u.unlocked {
-		u.say(filepath.Base(u.path) + "   ·   Locks after 5 minutes idle")
+	if u.unlocked || u.File.Agents() != nil {
+		label := filepath.Base(u.path)
+		if !u.unlocked {
+			label = "Window locked"
+		}
+		u.say(label + "   ·   Agent access " + u.File.Agents().Label())
 	}
 	return body
 }
@@ -288,6 +313,11 @@ func (u *ui) start(create bool) {
 	if create {
 		title = "Create a KeePass file"
 	}
+	pref := remembered()
+	if u.path == "" {
+		u.path = pref.Path
+	}
+	u.agents = u.File.Agents() != nil
 	b := u.form(title)
 	path := u.path
 	if create {
@@ -308,8 +338,25 @@ func (u *ui) start(create bool) {
 		confirm = field(b, "Repeat master password", "", true)
 		note(b, "Keep this password safe. It cannot be reset.")
 	}
-	agents := add(b, gtk_check_button_new_with_mnemonic("Use this file for _agent requests while unlocked"))
-	note(b, "Your existing site rules apply to every login in this file.")
+	add(b, text("Agents can use this file", "caption"))
+	agents := add(b, gtk_combo_box_text_new())
+	choices := []kdbx.Access{kdbx.Off, kdbx.TwelveHours, kdbx.UntilLock}
+	for _, label := range []string{"Not at all", "For 12 hours", "Until I lock it"} {
+		gtk_combo_box_text_append_text(agents, label)
+	}
+	selectMode := func() {
+		gtk_combo_box_set_active(agents, 0)
+		if !create && gtk_entry_get_text(file) == pref.Path {
+			for i, choice := range choices {
+				if choice == pref.Mode {
+					gtk_combo_box_set_active(agents, int32(i))
+				}
+			}
+		}
+	}
+	selectMode()
+	u.on(file, "changed", selectMode)
+	note(b, "The window locks after five idle minutes. If you allow agents, the file stays unlocked in memory under your site rules even when you close the window. Lock now ends both.")
 	buttons := add(b, box(0, 8, 0))
 	action, other := "_Unlock", "_Create a file…"
 	if create {
@@ -325,22 +372,25 @@ func (u *ui) start(create bool) {
 			u.say("Enter the same password twice.")
 			return
 		}
-		allow := gtk_toggle_button_get_active(agents) != 0
+		mode := choices[max(0, gtk_combo_box_get_active(agents))]
 		if create {
 			if _, err := os.Lstat(p); err == nil {
 				u.say("That file already exists. Choose another filename.")
 				return
 			}
 		}
-		if err := u.File.Open(p, key, create, allow); err != nil {
+		if err := u.File.Open(p, key, create, mode); err != nil {
 			u.say(err.Error())
 			gtk_entry_set_text(pass, "")
 			return
 		}
 		u.path = p
 		u.unlocked = true
-		u.agents = allow
+		u.agents = mode != kdbx.Off
 		u.list()
+		if !(preference{p, mode}).save() {
+			u.say("Opened. Could not remember the file and access choice.")
+		}
 	}
 	named(u.button(buttons, action, open), "primary")
 	u.button(buttons, other, func() { u.start(!create) })

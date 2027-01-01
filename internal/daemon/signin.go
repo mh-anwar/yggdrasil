@@ -14,6 +14,7 @@ import (
 	"github.com/mh-anwar/yggdrasil/internal/rules"
 	"github.com/mh-anwar/yggdrasil/internal/site"
 	"github.com/mh-anwar/yggdrasil/internal/vault"
+	"github.com/mh-anwar/yggdrasil/internal/vault/kdbx"
 )
 
 type tabKey struct {
@@ -126,12 +127,21 @@ func (s *server) signIn(ctx context.Context, c *conn, req proto.SignIn) (res pro
 	p := &paused{agent: agent, page: page, decision: "rule", asked: map[string]bool{}}
 	var asked time.Duration
 	// 2. An unfinished sign-in.
+	if g, ok := old.entry.from.(*kdbx.Grant); ok && g.State(ctx) != vault.Ready {
+		waiting = false
+	}
 	if old.decision == "model" && !s.auto.on() { // its yes ends with it
 		waiting = false
 	}
 	resumed := waiting && old.agent == agent && old.page.Same(page) && time.Now().Before(old.until) && old.entry.named(req.Account) &&
 		(action == rules.Allow || old.asked[page.Host()])
 	if resumed {
+		if g, ok := old.entry.from.(*kdbx.Grant); ok {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithCancel(ctx)
+			defer cancel()
+			defer context.AfterFunc(g.Context(), cancel)()
+		}
 		*p = old
 		p.asked = maps.Clone(old.asked)
 	} else {
@@ -142,6 +152,16 @@ func (s *server) signIn(ctx context.Context, c *conn, req proto.SignIn) (res pro
 			return res, err
 		}
 		p.entry = es[0]
+		// Withdraw a pending approval too if its file is locked.
+		for _, candidate := range es {
+			if g, ok := candidate.from.(*kdbx.Grant); ok {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				defer cancel()
+				defer context.AfterFunc(g.Context(), cancel)()
+				break
+			}
+		}
 		if action != rules.Allow { // 5.
 			start := time.Now()
 			yes, why := s.check(ctx, b, agent, way, page, es, req.Account)
@@ -429,7 +449,15 @@ func (f *filling) run(ctx context.Context) *verdict {
 				fill.wipe()
 				return finish(f.end(ctx, id, replies, nil))
 			}
-			f.b.send(id, fill.Fill)
+			send := func() { f.b.send(id, fill.Fill) }
+			if g, ok := f.p.entry.from.(*kdbx.Grant); ok {
+				if !g.Deliver(send) {
+					fill.wipe()
+					return finish(f.end(ctx, id, replies, &verdict{err: proto.NewError(proto.VaultLocked)}))
+				}
+			} else {
+				send()
+			}
 			f.sent = true
 			f.undo = nil
 			if fill.Values.Password != (vault.Secret{}) {

@@ -232,7 +232,7 @@ func recordSecrets(agent string, prog rules.Way, outcome string, ws []*wanted) e
 
 func (s *server) status(ctx context.Context) proto.Status {
 	providers := s.activeProviders()
-	out := proto.Status{Version: s.version, PID: os.Getpid(), PrivateOnly: s.privateOnly, Providers: make([]proto.ProviderState, len(providers))}
+	out := proto.Status{FileAccess: s.window.File.Agents().Label(), WindowOpen: s.window.File.WindowOpen(), Version: s.version, PID: os.Getpid(), PrivateOnly: s.privateOnly, Providers: make([]proto.ProviderState, len(providers))}
 	var wg sync.WaitGroup
 	for i, p := range providers {
 		out.Providers[i] = proto.ProviderState{Name: p.Name(), State: string(vault.Broken)}
