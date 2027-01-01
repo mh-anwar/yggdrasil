@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"golang.org/x/term"
@@ -114,8 +115,7 @@ func choose(ctx context.Context, title string, lines []string) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		var n int
-		if _, err := fmt.Sscan(answer, &n); err == nil && n >= 1 && n <= len(lines) {
+		if n, err := strconv.Atoi(answer); err == nil && n >= 1 && n <= len(lines) && answer == strconv.Itoa(n) {
 			return n - 1, nil
 		}
 		fmt.Println("Please type one of the numbers.")
