@@ -112,7 +112,7 @@ host      {"type":"error","code":"daemon_unavailable","message":"Yggdrasil could
 | Role | Used by | May send |
 |---|---|---|
 | `agent` | `ygg mcp`, `ygg run` | `sign_in`, `secrets`, `cancel` |
-| `user` | other `ygg` commands | `status`, `pair`, `unlock`, `add_code`, `questions`, `answer`, `auto`, `stop`, `cancel` |
+| `user` | other `ygg` commands | `status`, `pair`, `unlock`, `add_code`, `check_code`, `questions`, `answer`, `auto`, `stop`, `cancel` |
 | `browser` | native host | `tabs`, `form`, `done`, `answer`, `get_rules`, `put_rule`, `delete_rule`, `pong` |
 | `surface` | a program with pages of its own, such as agentsurf | `sign_in`, `cancel`, `tabs`, `form`, `done`, `pong` |
 
@@ -180,6 +180,8 @@ user      {"type":"unlock","id":"5","provider":"bitwarden","secret":"test-master
 daemon    {"type":"result","id":"5","result":{}}
 user      {"type":"add_code","id":"6","url":"https://github.com","account":"mo@example.com","otpauth":"otpauth://totp/GitHub:mo?secret=JBSWY3DPEHPK3PXP&issuer=GitHub"}
 daemon    {"type":"error","id":"6","code":"manual_step","message":"This password manager cannot take the code from another program. Follow the steps shown.","vault":"keepassxc","name":"GitHub"}
+user      {"type":"check_code","id":"12","url":"https://example.org","account":"demo"}
+daemon    {"type":"result","id":"12","result":{}}
 user      {"type":"auto","id":"10","on":true,"command":"/home/mo/.local/bin/claude"}
 user      {"type":"auto","id":"11","on":false}
 user      {"type":"stop","id":"7"}
@@ -188,6 +190,8 @@ daemon    {"type":"result","id":"8","result":{"items":[{"id":"a1","agent":"claud
 user      {"type":"answer","id":"a1","decision":"allow_once","account_id":"keepassxc:5f1c0000000000000000000000000001"}
 daemon    {"type":"result","id":"a1","result":{"rule_error":"internal"}}
 ```
+
+`check_code` asks the selected password manager for an authenticator code without signing in. The account is optional. A successful reply is empty. It confirms that the provider supplied a usable code, without testing it against the site. History records the site, provider and outcome after the lookup.
 
 `auto` turns the automatic check on or off (section 6.1), with `{}` as its result; `status` has `"auto":true` while it is on. `questions` gives the same items as `approvals`; `note` in one of them is why the check left it to the user. The `answer` of a user has the id of the question, and gets a `result`, with `rule_error` if its rule could not be saved, or `question_closed`. Provider `state` is `ready`, `locked`, `not_running`, `not_paired` or `error`. `status` never unlocks anything or opens a dialog.
 
@@ -638,7 +642,7 @@ A new document: the port closes; when `tabs.onUpdated` reports `complete`, `page
 ### 3.6 Authenticator codes (R13)
 
 - A code is fetched only when a `form` asks for it, never in advance, and never together with a password unless both are on one page.
-- Time left is counted as `30 - (unix time mod 30)`. Longer periods are multiples of 30 s in practice, so at worst we wait needlessly. Under 5 s left: wait for the next window, then fetch. If the window changed during the fetch, or under 5 s are left after it, fetch again, at most 3 times. `expires_at` is the end of the window.
+- The daemon starts with a 30-second period and uses the period returned by the provider when available. It calculates expiry from the start of the lookup so a slow reply cannot extend a code's lifetime. With less than 5 seconds left it waits for the next window. It makes at most three lookups and sets `expires_at` to the end of the accepted window.
 - Rejected after a step that needed only the code: wait for the next window, fetch, fill once more. Many sites also refuse a code already used. Rejected twice: `failed`/`code_rejected`. If password and code were on the same page there is no retry, because it would send the password again and could lock the account.
 - No code in the entry: `needs_code`/`none_in_vault`. A `never` rule for codes: `needs_code`/`forbidden_by_rule`; the code is not requested from the vault (KeePassXC sends it along with the password; it is dropped).
 
@@ -1132,7 +1136,7 @@ Every method returns `*proto.Error` for an `error` message. Cancelling `ctx` sen
 
 End to end, off-screen, own HOME, `XDG_RUNTIME_DIR`, D-Bus and Xvfb, processes stopped by saved PID, all under `nice -n 19`; reuse `test/e2e.js` for KeePassXC and its pairing dialog: real `ygg`, real KeePassXC with a made-up database, both browsers at once. Sign in with a code in each; a tab open in both browsers is `ambiguous_tab`; a question answered in the popup; `never`; a locked database; a command whose output repeats the key; focus and typing in another window undisturbed (the prototype's test). Then search every reply, file and strace record for the secrets, and check section 10.3.
 
-Command line: `ygg install | uninstall [--purge] | doctor [--json] | status [--json] | pair | unlock <provider> | add-code <site> | run [--agent N] NAME=<site>[#field] ... -- command | approve | auto [on|off] | rules | history [--clear] | stop | version`. `ygg run` streams output and returns the command's exit code; 125 if it was refused.
+Command line: `ygg install | uninstall [--purge] | doctor [--json] | status [--json] | pair | unlock <provider> | add-code <site> [--account NAME] [--image FILE] | check-code <site> [--account NAME] | run [--agent N] NAME=<site>[#field] ... -- command | approve | auto [on|off] | rules | history [--clear] | stop | version`. `ygg run` streams output and returns the command's exit code; 125 if it was refused.
 
 Not tried against the real thing until someone does: `op`, `bw`, macOS, Windows, Edge, Brave, branded Chrome. The README lists them so.
 
