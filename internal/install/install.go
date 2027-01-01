@@ -9,7 +9,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
+
+	"github.com/mh-anwar/yggdrasil/icon"
 )
 
 // Options are the flags of ygg install. A nil list means what was found.
@@ -97,6 +100,10 @@ func (s *System) Install(ctx context.Context, o Options) error {
 		path, body := s.launcher()
 		if path == "" {
 			return errors.New("invalid program path")
+		}
+		if err := s.addIcons(r, o.DryRun); err != nil {
+			s.Say(fmt.Sprintf("Icon: %v.", err))
+			failed = ErrPartly
 		}
 		if err := s.addFile(r, path, body, o.DryRun); err != nil {
 			return err
@@ -370,6 +377,9 @@ func (s *System) Uninstall(ctx context.Context, purge bool) error {
 	if err := os.Remove(filepath.Join(s.State, recordFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
+	if s.OS == "linux" {
+		s.touchIcons()
+	}
 	// Only empty folders go, and only ours.
 	for _, d := range slices.Backward(r.Folders) {
 		removeFolder(d)
@@ -389,6 +399,16 @@ func (s *System) adopt(ctx context.Context, r *record) {
 		if i, err := os.Lstat(path); err == nil && i.Mode().IsRegular() && r.file(path) == nil {
 			if have, e := os.ReadFile(path); e == nil && hash(have) == hash(body) {
 				r.Files = append(r.Files, recordedFile{path, []string{hash(have)}})
+				// Another ygg has the same icons: they are ours only with the launcher.
+				for _, f := range icon.Theme() {
+					path := filepath.Join(s.icons(), f.Path)
+					if i, err := os.Lstat(path); err != nil || !i.Mode().IsRegular() || r.file(path) != nil {
+						continue
+					}
+					if have, err := os.ReadFile(path); err == nil && hash(have) == hash(f.Body) {
+						r.Files = append(r.Files, recordedFile{path, []string{hash(have)}})
+					}
+				}
 			}
 		}
 	}
@@ -508,12 +528,35 @@ func (s *System) Installed() (names, troubles []string, err error) {
 	return names, troubles, nil
 }
 
+func (s *System) data() string {
+	if dir := s.Getenv("XDG_DATA_HOME"); filepath.IsAbs(dir) {
+		return dir
+	}
+	return filepath.Join(s.Home, ".local", "share")
+}
+
+func (s *System) icons() string { return filepath.Join(s.data(), "icons", "hicolor") }
+
+func (s *System) addIcons(r *record, dry bool) error {
+	var errs []error
+	for _, f := range icon.Theme() {
+		errs = append(errs, s.addFile(r, filepath.Join(s.icons(), f.Path), f.Body, dry))
+	}
+	if !dry {
+		s.touchIcons()
+	}
+	return errors.Join(errs...)
+}
+
+// touchIcons makes desktops look again: an icon cache counts only while it is
+// newer than the theme's folder.
+func (s *System) touchIcons() {
+	now := time.Now()
+	os.Chtimes(s.icons(), now, now)
+}
+
 // Desktop Entry unescapes the string before interpreting Exec quoting.
 func (s *System) launcher() (string, []byte) {
-	dir := s.Getenv("XDG_DATA_HOME")
-	if !filepath.IsAbs(dir) {
-		dir = filepath.Join(s.Home, ".local", "share")
-	}
 	if strings.ContainsAny(s.Program, "\r\n") {
 		return "", nil
 	}
@@ -530,5 +573,5 @@ func (s *System) launcher() (string, []byte) {
 		}
 		exe.WriteRune(r)
 	}
-	return filepath.Join(dir, "applications", "yggdrasil.desktop"), []byte("[Desktop Entry]\nType=Application\nName=Yggdrasil Passwords\nCategories=Utility;Security;\nTerminal=false\nExec=\"" + exe.String() + "\" open\n")
+	return filepath.Join(s.data(), "applications", "yggdrasil.desktop"), []byte("[Desktop Entry]\nType=Application\nName=Yggdrasil Passwords\nIcon=" + icon.Name + "\nStartupWMClass=yggdrasil\nCategories=Utility;Security;\nTerminal=false\nExec=\"" + exe.String() + "\" open\n")
 }

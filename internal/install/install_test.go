@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/png"
 	"io/fs"
 	"maps"
 	"os"
@@ -15,6 +16,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/mh-anwar/yggdrasil/icon"
 )
 
 func TestIDsAreTheContract(t *testing.T) {
@@ -883,5 +887,48 @@ func TestLocalProgramLifecycle(t *testing.T) {
 	c.Program = source
 	if err := c.install(Options{Local: true}); err == nil {
 		t.Fatal("replaced another program")
+	}
+}
+
+func TestIconFollowsTheMenuEntry(t *testing.T) {
+	c := newComputer(t, "linux")
+	share := filepath.Join(c.Home, ".local", "share")
+	theme := filepath.Join(share, "icons", "hicolor")
+	// Somebody else's icon, and a cache made before ours came.
+	other := filepath.Join(theme, "48x48", "apps", "yggdrasil.png")
+	os.MkdirAll(filepath.Dir(other), 0o755)
+	os.WriteFile(other, []byte("the mesh network"), 0o600)
+	old := time.Now().Add(-time.Hour)
+	os.Chtimes(theme, old, old)
+	c.mustInstall(Options{Browsers: []string{}, Agents: []string{}})
+
+	entry, err := os.ReadFile(filepath.Join(share, "applications", "yggdrasil.desktop"))
+	if err != nil || !strings.Contains(string(entry), "\nIcon="+icon.Name+"\n") {
+		t.Fatalf("%s %v", entry, err)
+	}
+	for _, size := range icon.Sizes {
+		b, err := os.ReadFile(filepath.Join(theme, fmt.Sprintf("%dx%d", size, size), "apps", icon.Name+".png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m, err := png.DecodeConfig(bytes.NewReader(b)); err != nil || m.Width != size || m.Height != size {
+			t.Errorf("%d: %dx%d %v", size, m.Width, m.Height, err)
+		}
+	}
+	if i, _ := os.Stat(theme); !i.ModTime().After(old.Add(time.Minute)) {
+		t.Error("desktops keep the old icon cache")
+	}
+	if err := c.Uninstall(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	for p, v := range c.tree() {
+		if strings.Contains(p, icon.Name) {
+			t.Errorf("left: %s", p)
+		} else if p == other && v != "file the mesh network" {
+			t.Errorf("changed: %s", v)
+		}
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Error(err)
 	}
 }

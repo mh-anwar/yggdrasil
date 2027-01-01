@@ -19,6 +19,12 @@ function browserName() {
   return brands.includes('Microsoft Edge') ? 'edge' : brands.includes('Google Chrome') ? 'chrome' : 'chromium';
 }
 
+// The door of the tree: ajar while Yggdrasil is connected, grey and shut while it is not.
+function showIcon() {
+  const name = welcome ? 'icon' : 'off';
+  api.action.setIcon({ path: { 16: `${name}16.png`, 32: `${name}32.png`, 48: `${name}48.png` } }).catch(() => {});
+}
+
 function connect() {
   if (host) return;
   let port;
@@ -30,6 +36,7 @@ function connect() {
     if (host !== port) return;
     if (!welcome) trouble ??= 'no_host';
     host = null; welcome = false;
+    showIcon();
     for (const op of ops.values()) finish(op, 'ended');
     setApprovals([]);
     asked.clear();
@@ -40,7 +47,7 @@ function send(m) { try { host?.postMessage(m); } catch { /* disconnected; the al
 
 async function receive(m) {
   switch (m?.type) {
-    case 'welcome': welcome = true; trouble = null; closed = m.may_answer === false ? m.reason ?? 'remote_controlled' : null; tellPopups(); break;
+    case 'welcome': welcome = true; showIcon(); trouble = null; closed = m.may_answer === false ? m.reason ?? 'remote_controlled' : null; tellPopups(); break;
     case 'ping': send({ type: 'pong' }); break;
     case 'find_tabs': await findTabs(m); break;
     case 'start': await start(m); break;
@@ -382,5 +389,5 @@ api.runtime.onInstalled.addListener(connect);
 api.runtime.onStartup.addListener(connect);
 api.alarms.onAlarm.addListener(connect);
 api.alarms.create('connect', { periodInMinutes: 1 });
-api.action.setIcon({ path: { 16: 'icon16.png', 32: 'icon32.png', 48: 'icon48.png' } }).catch(() => {});
+showIcon();
 connect();

@@ -15,6 +15,11 @@ var (
 	gtk_combo_box_set_active                  func(ptr, int32)
 	gtk_combo_box_text_append_text            func(ptr, string)
 	gtk_combo_box_text_new                    func() ptr
+	g_set_prgname                             func(string)
+	g_list_append                             func(ptr, ptr) ptr
+	g_memory_input_stream_new_from_data       func(*byte, int64, ptr) ptr
+	gdk_pixbuf_new_from_stream                func(ptr, ptr, ptr) ptr
+	gtk_window_set_default_icon_list          func(ptr)
 	gtk_init_check                            func(ptr, ptr) int32
 	gtk_window_new                            func(int32) ptr
 	gtk_window_set_title                      func(ptr, string)
@@ -148,5 +153,12 @@ func bind() (ok bool) {
 	purego.RegisterLibFunc(&g_strstr_len, lib, "g_strstr_len")
 	purego.RegisterLibFunc(&gdk_event_get_keyval, lib, "gdk_event_get_keyval")
 	purego.RegisterLibFunc(&gdk_event_get_state, lib, "gdk_event_get_state")
+	purego.RegisterLibFunc(&g_set_prgname, lib, "g_set_prgname")
+	purego.RegisterLibFunc(&g_list_append, lib, "g_list_append")
+	purego.RegisterLibFunc(&g_memory_input_stream_new_from_data, lib, "g_memory_input_stream_new_from_data")
+	purego.RegisterLibFunc(&gdk_pixbuf_new_from_stream, lib, "gdk_pixbuf_new_from_stream")
+	purego.RegisterLibFunc(&gtk_window_set_default_icon_list, lib, "gtk_window_set_default_icon_list")
+	// The desktop finds the menu entry, and with it the icon, by this name.
+	g_set_prgname("yggdrasil")
 	return gtk_init_check(0, 0) != 0
 }

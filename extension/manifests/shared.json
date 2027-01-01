@@ -4,6 +4,7 @@
   "version": "0.2.0",
   "permissions": ["nativeMessaging", "scripting", "alarms", "notifications"],
   "host_permissions": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*", "http://[::1]/*"],
-  "action": { "default_popup": "popup.html" },
+  "icons": { "16": "icon16.png", "32": "icon32.png", "48": "icon48.png", "128": "icon128.png" },
+  "action": { "default_popup": "popup.html", "default_icon": { "16": "off16.png", "32": "off32.png", "48": "off48.png" } },
   "content_security_policy": { "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'" }
 }
