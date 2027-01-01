@@ -6,7 +6,6 @@ import (
 	"context"
 	_ "embed"
 	"os"
-
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -22,8 +21,8 @@ var css string
 type ui struct {
 	*Window
 	review                          ptr
-	questionIDs                     string
-	reviewing                       bool
+	brand                           ptr
+	approveAfter                    time.Time
 	cancel                          context.CancelFunc
 	job                             chan error
 	win, root, notice, clip, dialog ptr
@@ -112,6 +111,11 @@ func (w *Window) run() {
 		w.CloseView()
 		return 0
 	})
+	focus := purego.NewCallback(func(_, _, _ ptr) ptr {
+		u.approveAfter = time.Now().Add(time.Second)
+		gtk_window_set_urgency_hint(u.win, 0)
+		return 0
+	})
 	show := func() {
 		if u.win == 0 {
 			w.Visible.Store(true)
@@ -121,9 +125,11 @@ func (w *Window) run() {
 			for _, s := range []string{"key-press-event", "button-press-event"} {
 				g_signal_connect_data(u.win, s, event, 0, 0, 0)
 			}
+			g_signal_connect_data(u.win, "focus-in-event", focus, 0, 0, 0)
 			g_signal_connect_data(u.win, "destroy", closed, 0, 0, 0)
 			u.start(false)
 		}
+		u.approveAfter = time.Now().Add(time.Second)
 		gtk_window_present(u.win)
 	}
 	g_timeout_add(200, purego.NewCallback(func(_ ptr) int32 {
@@ -134,9 +140,12 @@ func (w *Window) run() {
 		default:
 		}
 		if u.win != 0 {
-			if w.Alert.Swap(false) {
-				gtk_window_present(u.win)
+
+			visible := int32(1)
+			if gtk_widget_get_allocated_width(u.win) < 575 {
+				visible = 0
 			}
+			gtk_widget_set_visible(u.brand, visible)
 			u.updateRequests()
 			if u.job != nil {
 				select {
@@ -268,7 +277,7 @@ func (u *ui) endPage() {
 		u.cancel = nil
 	}
 	u.job = nil
-	u.reviewing = false
+
 	u.review = 0
 }
 func (u *ui) page() ptr {
@@ -284,7 +293,7 @@ func (u *ui) page() ptr {
 	u.root = box(1, 0, 0)
 	gtk_container_add(u.win, u.root)
 	bar := add(u.root, named(box(0, 8, 0), "bar"))
-	grow(bar, text("Yggdrasil", "brand"))
+	u.brand = grow(bar, text("Yggdrasil", "brand"))
 	if u.unlocked {
 		u.button(bar, "_Logins", u.list)
 		u.button(bar, "_History", u.history)
@@ -301,7 +310,11 @@ func (u *ui) page() ptr {
 		if !u.unlocked {
 			label = "Window locked"
 		}
-		u.say(label + "   ·   Agent access " + u.File.Agents().Label())
+		if stopped, err := u.Controls.Agents("status"); err == nil && stopped {
+			u.say(label + "   ·   All agents stopped")
+		} else {
+			u.say(label + "   ·   File access for agents " + u.File.Agents().Label())
+		}
 	}
 	return body
 }
@@ -354,6 +367,9 @@ func (u *ui) start(create bool) {
 	}
 	u.agents = u.File.Agents() != nil
 	b := u.form(title)
+	if !create && u.path == "" {
+		note(b, "Yggdrasil keeps your logins in an encrypted KeePass file. You choose when agents can use them to sign in.")
+	}
 	path := u.path
 	if create {
 		home, _ := os.UserHomeDir()
@@ -391,7 +407,7 @@ func (u *ui) start(create bool) {
 	}
 	selectMode()
 	u.on(file, "changed", selectMode)
-	note(b, "The window locks after five idle minutes. If you allow agents, the file stays unlocked in memory under your site rules even when you close the window. Lock now ends both.")
+	note(b, "The window locks after five idle minutes. Agent access can continue after you close it. Lock now ends both.")
 	buttons := add(b, box(0, 8, 0))
 	action, other := "_Unlock", "_Create a file…"
 	if create {

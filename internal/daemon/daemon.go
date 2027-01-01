@@ -79,7 +79,8 @@ type server struct {
 
 func newServer(version string, providers []vault.Provider, terminal bool, quit func()) *server {
 	s := &server{
-		version: version, providers: providers, quit: quit, refusal: refusal(terminal), byHand: byHand, tell: tell,
+		version: version, providers: providers, quit: quit, refusal: refusal(terminal), byHand: byHand,
+		tell:        func(ctx context.Context, title, text string) { tell(ctx, title, text, terminal) },
 		replaceable: program.Replaceable,
 		auto:        auto{one: make(chan struct{}, 1), ready: judge.Ready, ask: judge.Ask},
 		open:        map[*conn]bool{}, busy: map[tabKey]bool{}, paused: map[tabKey]paused{},
@@ -107,9 +108,9 @@ func byHand(rw io.ReadWriteCloser, far bool) bool {
 	return err == nil && remote.ByHand(pid, far)
 }
 
-func tell(ctx context.Context, title, text string) {
+func tell(ctx context.Context, title, text string, terminal bool) {
 	if exe, err := os.Executable(); err == nil {
-		notify.Question(ctx, title, text, strings.TrimSuffix(exe, " (deleted)"))
+		notify.Question(ctx, title, text, strings.TrimSuffix(exe, " (deleted)"), terminal)
 	}
 }
 

@@ -6,6 +6,8 @@ package notify
 import "context"
 
 // Question shows a notification until ctx ends, or not at all. Its button
-// opens a terminal with program approve. text holds only names that Yggdrasil
+// opens the window or, in terminal-only mode, a terminal. text holds only names that Yggdrasil
 // has checked, and no secret.
-func Question(ctx context.Context, title, text, program string) { question(ctx, title, text, program) }
+func Question(ctx context.Context, title, text, program string, terminalOnly bool) {
+	question(ctx, title, text, program, terminalOnly)
+}

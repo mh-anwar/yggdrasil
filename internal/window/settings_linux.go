@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/mh-anwar/yggdrasil/internal/paths"
 	"github.com/mh-anwar/yggdrasil/internal/proto"
@@ -35,16 +36,49 @@ func (u *ui) settings() {
 	top := add(col, box(0, 8, 0))
 	grow(top, text("Agent access", "title"))
 	u.button(top, "_Back", u.back)
+	stopped, err := u.Controls.Agents("status")
+	if err != nil {
+		note(col, "Cannot read the agent access setting.")
+	} else {
+		row := add(col, named(box(0, 6, 0), "row"))
+		status, label, mode := "Agents follow your rules", "Stop all agents", "stop"
+		if stopped {
+			status, label, mode = "All agents stopped", "Allow agents again", "allow"
+		}
+		grow(row, text(status, "strong"))
+		switchButton := u.button(row, label, func() {
+			if stopped && time.Now().Before(u.approveAfter) {
+				return
+			}
+			_, err := u.Controls.Agents(mode)
+			u.settings()
+			if err != nil {
+				u.say(err.Error())
+			}
+		})
+		if stopped {
+			u.approveAfter = time.Now().Add(time.Second)
+			gtk_widget_set_sensitive(switchButton, 0)
+			u.refresh = func() {
+				if time.Now().After(u.approveAfter) {
+					gtk_widget_set_sensitive(switchButton, 1)
+				}
+			}
+			note(col, "Allowing agents again restores your rules. Removed profiles stay deleted.")
+		} else {
+			note(col, "Stopping cancels requests and deletes local AgentSurf profiles. Websites may keep you signed in.")
+		}
+	}
 	add(col, text("Browser sign-ins", "strong"))
 	note(col, "This choice applies to all agents on sites without stricter rules. Commands have separate rules.")
 	modes := []string{"ask", "check", "allow"}
-	choice := combo(col, []string{"Ask me", "Ask only when unsure", "Don’t ask"}, slices.Index(modes, mode))
+	pick := add(col, box(0, 8, 0))
+	choice := combo(pick, []string{"Ask me", "Ask only when unsure", "Don’t ask"}, slices.Index(modes, mode))
 	description := add(col, text("", "muted"))
 	gtk_label_set_ellipsize(description, 0)
 	gtk_label_set_line_wrap(description, 1)
 	gtk_label_set_max_width_chars(description, 70)
-	buttons := add(col, box(0, 8, 0))
-	apply := u.button(buttons, "Appl_y", func() {
+	apply := u.button(pick, "Appl_y", func() {
 		selected := modes[gtk_combo_box_get_active(choice)]
 		if selected == "ask" {
 			if err := u.Controls.Mode(context.Background(), selected); err != nil {
@@ -88,7 +122,7 @@ func (u *ui) settings() {
 		note(col, "Start a sign-in in AgentSurf, then review its connection request here.")
 	}
 	u.ruleList(col, set, "")
-	u.show(0)
+	u.show(choice)
 }
 func (u *ui) confirmMode(mode string) {
 	b := u.form("Change browser sign-ins?")

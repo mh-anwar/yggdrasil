@@ -22,7 +22,7 @@ Create a KeePass 4 file or open an existing password-only file. Try a copy first
 
 The first unlock defaults to **Not at all** for agents. You can allow access for 12 hours or until you lock the file. The choice and file path are remembered for the next unlock. The master password is never saved. A restart always needs it again.
 
-While agent access is on, the daemon keeps the decrypted file in memory alongside your other providers. Closing the window or leaving it idle for five minutes hides your logins and discards drafts. Agents can still use the file under your rules. Reopening the window requires the master password. Check the current access with `ygg status`. **Lock now** or `ygg stop` revokes access and cancels ongoing fills. Previously signed-in websites may stay signed in.
+While agent access is on, the daemon keeps the decrypted file in memory alongside your other providers. Closing the window or leaving it idle for five minutes hides your logins and discards drafts. Agents can still use the file under your rules. Reopening the window requires the master password. Check the current access with `ygg status`. **Show** reveals a login password for 15 seconds or until the window loses focus. **Lock now** or `ygg stop` revokes access and cancels ongoing fills. Previously signed-in websites may stay signed in.
 
 The access section shows site rules for browser sign-ins. These cover all accounts on the site. Use the extension to change them. History shows recent requests across providers.
 
@@ -90,7 +90,7 @@ You have two minutes to answer. No answer counts as no. You can also answer in a
 
     ygg approve
 
-It waits for the next question if none is open yet, so you can start it first. On Linux, a notification appears on your desktop when no browser can show the question, and its **Answer** button opens such a window. Terminal answers count only from an ordinary terminal window or over ssh, not from tmux, screen or the terminal of an editor, since an agent could type there. (On macOS and Windows this is not checked.)
+It waits for the next question if none is open yet, so you can start it first. On Linux, a notification appears on your desktop when no browser can show the question, and its button opens Yggdrasil or, in terminal-only mode, a terminal. New requests flag the window without taking focus. Allow and Connect become available a second after a question appears or the window regains focus. Terminal answers count only from an ordinary terminal window or over ssh, not from tmux, screen or the terminal of an editor, since an agent could type there. (On macOS and Windows this is not checked.)
 
 **Some browsers cannot answer.** Many browser tools for agents start a browser that they control completely. They could click *Allow* for you, so Yggdrasil takes no answers and no changes of rules from such a browser; signing in works there as usual. Answer in your own browser or with `ygg approve`. `ygg status` shows which browsers cannot answer.
 
@@ -304,11 +304,11 @@ License: [MIT](LICENSE)
 
 ### Stop agent sign-ins and key requests
 
-Run `ygg agents stop` to cancel sign-ins and key requests from `ygg run`, refuse new ones and delete
+In the Linux window choose **Access → Stop all agents**, or run `ygg agents stop`, to cancel sign-ins and key requests from `ygg run`, refuse new ones and delete
 the local AgentSurf profiles managed by Yggdrasil. Updated AgentSurf clients
 close the associated tabs when they observe the removal. Check with
-`ygg agents status`. The stop survives a restart. Only a person at a trusted
-terminal can run `ygg agents allow` to permit fresh requests. This differs
+`ygg agents status`. The stop survives a restart. Choose **Allow agents again** in the same window or run `ygg agents allow` in a trusted
+terminal to permit fresh requests. Terminal-only mode disables the window controls. This differs
 from `ygg stop`, which just shuts down the background process.
 
 This cannot take back keys already released, undo submitted actions, revoke sessions at a website, remove
@@ -316,7 +316,7 @@ earlier copies or close ordinary browser tabs. Use the website's own session
 controls for remote sign-out. It does not stop other password-manager tools.
 
 Recognized purchases, transfers, cancellations and deletions in an AgentSurf
-profile get a separate question through `ygg approve`, even with “Don't ask”
+profile get a separate question in **Requests** or through `ygg approve`, even with “Don't ask”
 for sign-ins. Only a one-time answer counts. The surface cannot answer.
 If no one answers, the step is refused. Treat page descriptions as untrusted.
 The browser cannot recognize every action. Use a read-only website account

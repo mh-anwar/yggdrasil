@@ -22,6 +22,8 @@ var (
 	gtk_window_present                        func(ptr)
 	gtk_widget_get_allocated_width            func(ptr) int32
 	gtk_widget_set_visible                    func(ptr, int32)
+	gtk_window_set_urgency_hint               func(ptr, int32)
+	gtk_window_has_toplevel_focus             func(ptr) int32
 	gtk_widget_show_all                       func(ptr)
 	gtk_widget_destroy                        func(ptr)
 	gtk_widget_set_name                       func(ptr, string)
@@ -96,6 +98,8 @@ func bind() (ok bool) {
 	purego.RegisterLibFunc(&gtk_window_present, lib, "gtk_window_present")
 	purego.RegisterLibFunc(&gtk_widget_get_allocated_width, lib, "gtk_widget_get_allocated_width")
 	purego.RegisterLibFunc(&gtk_widget_set_visible, lib, "gtk_widget_set_visible")
+	purego.RegisterLibFunc(&gtk_window_set_urgency_hint, lib, "gtk_window_set_urgency_hint")
+	purego.RegisterLibFunc(&gtk_window_has_toplevel_focus, lib, "gtk_window_has_toplevel_focus")
 	purego.RegisterLibFunc(&gtk_widget_show_all, lib, "gtk_widget_show_all")
 	purego.RegisterLibFunc(&gtk_widget_destroy, lib, "gtk_widget_destroy")
 	purego.RegisterLibFunc(&gtk_widget_set_name, lib, "gtk_widget_set_name")

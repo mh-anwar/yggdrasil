@@ -1283,6 +1283,34 @@ func TestSurface(t *testing.T) {
 		want[proto.Result](u)
 		want[proto.Approvals](b)
 		want[proto.Result](surf)
+		// An action never inherits a prior answer. The desktop must show
+		// the full detail, and only an individual decision may count.
+		for _, decision := range []string{"allow_once", "refuse"} {
+			surf.send("again-action", action)
+			want[proto.Approvals](b)
+			qs := d.Pending()
+			if len(qs) != 1 || qs[0].Detail != action.Detail || qs[0].Always || qs[0].ID == id {
+				t.Fatal("missing or reused action")
+			}
+			id = qs[0].ID
+			if len(restricted.Pending()) != 0 || restricted.Answer(id, proto.Answer{Decision: decision}) == nil {
+				t.Fatal("terminal-only action exposed")
+			}
+			for _, bad := range []string{"allow_always", "never"} {
+				if d.Answer(id, proto.Answer{Decision: bad}) == nil {
+					t.Fatal("action saved a rule")
+				}
+			}
+			if err := d.Answer(id, proto.Answer{Decision: decision}); err != nil {
+				t.Fatal(err)
+			}
+			want[proto.Approvals](b)
+			if decision == "refuse" {
+				surf.failsWith("again-action", proto.RefusedByUser)
+			} else {
+				want[proto.Result](surf)
+			}
+		}
 		stranger := connect("other", "agentsurf")
 		stranger.send("read", check)
 		stranger.failsWith("read", proto.DeniedByRule)
@@ -1395,6 +1423,23 @@ func TestAgentStop(t *testing.T) {
 		u.send("script", proto.AgentAccess{Mode: "allow"})
 		u.failsWith("script", proto.NotByHand)
 		h.notByHand = false
+		window := h.s.window.Controls
+		if stopped, err := window.Agents("status"); err != nil || !stopped {
+			t.Fatal("window missed the terminal stop")
+		}
+		restricted := desktop{h.s, true}
+		if _, err := restricted.Agents("allow"); err == nil {
+			t.Fatal("desktop resumed agents in terminal-only mode")
+		}
+		if stopped, err := window.Agents("allow"); err != nil || stopped {
+			t.Fatal("could not resume from the window")
+		}
+		if _, err := restricted.Agents("stop"); err == nil {
+			t.Fatal("desktop changed terminal-only setting")
+		}
+		if stopped, err := window.Agents("stop"); err != nil || !stopped {
+			t.Fatal("could not stop from the window")
+		}
 		u.send("owner", proto.AgentAccess{Mode: "allow"})
 		want[proto.Result](u)
 		if gen, err := generation(); err != nil || gen == "" || gen == "initial" {

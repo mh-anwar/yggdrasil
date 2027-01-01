@@ -16,4 +16,5 @@ type Controls interface {
 	Change(proto.Rule, bool) error
 	Mode(context.Context, string) error
 	Disconnect() error
+	Agents(mode string) (bool, error)
 }
