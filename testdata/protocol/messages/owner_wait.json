@@ -1,0 +1,8 @@
+{
+  "from": "daemon",
+  "message": {
+    "type": "owner_wait",
+    "id": "1",
+    "ms": 120000
+  }
+}

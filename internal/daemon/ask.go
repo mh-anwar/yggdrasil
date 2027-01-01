@@ -81,6 +81,7 @@ func (s *server) ask(ctx context.Context, b *conn, page <-chan proto.Message, qs
 	defer s.withdraw(qs)
 	defer s.notify(ctx, qs)()
 
+	defer reportWait(ctx, askTime)()
 	late := time.NewTimer(askTime)
 	defer late.Stop()
 	// Any refusal ends the wait at once, whichever question it is for.
@@ -406,4 +407,14 @@ func (c *conn) sendRules(id string, err error) {
 		}
 	}
 	c.send(id, asError(err))
+}
+
+type waitReporter struct{}
+
+func reportWait(ctx context.Context, limit time.Duration) func() {
+	if send, ok := ctx.Value(waitReporter{}).(func(int64)); ok && limit.Milliseconds() > 0 {
+		send(limit.Milliseconds())
+		return func() { send(0) }
+	}
+	return func() {}
 }

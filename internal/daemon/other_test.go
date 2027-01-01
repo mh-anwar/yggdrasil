@@ -1201,8 +1201,13 @@ func TestSurface(t *testing.T) {
 		u := h.user()
 		keyed := signIn(gh)
 		keyed.SurfaceKey = strings.Repeat("ab", 32)
+		keyed.ReportWait = true
 		surf.send("pair", keyed)
+		keyed.ReportWait = false
 		surf.tabs("exact", at(7, gh))
+		if id, wait := want[proto.OwnerWait](surf); id != "pair" || wait.MS != 120000 {
+			t.Fatal("missing approval deadline")
+		}
 		if _, a := want[proto.Approvals](b); len(a.Items) != 0 {
 			t.Fatal("connection exposed to browser")
 		}
@@ -1228,6 +1233,9 @@ func TestSurface(t *testing.T) {
 		u.send(id, proto.Answer{Decision: "connect"})
 		want[proto.Result](u)
 		want[proto.Approvals](b)
+		if id, wait := want[proto.OwnerWait](surf); id != "pair" || wait.MS != 0 {
+			t.Fatal("approval wait did not end")
+		}
 		op, _ = want[proto.Start](surf)
 		surf.send(op, done("signed_in", ""))
 		paired := surf.result("pair", "signed_in", "")

@@ -73,6 +73,7 @@ var kinds = map[string]kind{
 	"agent_access":   {withID, decode[AgentAccess]},
 	"surface_action": {withID, decode[SurfaceAction]},
 	"surface_access": {withID, decode[SurfaceAccess]},
+	"owner_wait":     {withID, decode[OwnerWait]},
 	"sign_in":        {withID, decode[SignIn]},
 	"secrets":        {withID, decode[SecretsRequest]},
 	"cancel":         {withID, decode[Cancel]},
