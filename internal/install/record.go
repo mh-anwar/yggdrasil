@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -72,16 +73,20 @@ func (r *record) file(path string) *recordedFile {
 const recordFile = "install.json"
 
 func (s *System) load() (*record, error) {
-	b, err := os.ReadFile(filepath.Join(s.State, recordFile))
+	path := filepath.Join(s.State, recordFile)
+	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return &record{Version: 1}, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("cannot read the installation record. Check its permissions and try again: %w", err)
 	}
 	var r record
-	if json.Unmarshal(b, &r) != nil || r.Version != 1 {
-		return nil, errors.New("the list of installed files is damaged: " + filepath.Join(s.State, recordFile))
+	if json.Unmarshal(b, &r) != nil || r.Version < 1 {
+		return nil, fmt.Errorf("the installation record is damaged: %s. Restore a backup or rename the damaged file, then run ygg install --dry-run to preview setup and ygg install to rebuild the record", path)
+	}
+	if r.Version != 1 {
+		return nil, fmt.Errorf("this version of ygg cannot read installation record version %d at %s. Use the version of ygg that installed it", r.Version, path)
 	}
 	return &r, nil
 }
