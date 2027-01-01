@@ -35,12 +35,23 @@ func (d desktop) Pending() []proto.Approval {
 	}
 	d.s.mu.Lock()
 	defer d.s.mu.Unlock()
-	return d.s.questionsFor(true, true).Items
+	items := d.s.questionsFor(true, true).Items
+	if d.s.phone != nil {
+		items = append(items, d.s.phone.view)
+	}
+	return items
 }
 func (d desktop) Answer(id string, m proto.Answer) error {
 	if err := d.check(); err != nil {
 		return err
 	}
+	d.s.mu.Lock()
+	if w := d.s.phone; w != nil && w.view.ID == id && m.Decision == "refuse" {
+		w.cancel()
+		d.s.mu.Unlock()
+		return nil
+	}
+	d.s.mu.Unlock()
 	counted, err := d.s.answerFrom(id, m, "window")
 	if !counted {
 		return errors.New("The request ended or the account is no longer available.")

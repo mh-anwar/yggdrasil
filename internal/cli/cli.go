@@ -66,6 +66,7 @@ func init() { // not a literal, since help refers back to the list
 		{"doctor", "[--json]", "check setup files offline and suggest repairs", "Checks installation records, configuration and rules. Starts no services and changes no settings. Use status for live connections.", doctorCmd},
 		{"status", "[--json]", "show what works and what to do next", "Use --json for a local sign-in readiness check. It does not start the background process.", statusCmd},
 		{"agents", "status|stop|allow", "stop agent sign-ins and key requests and clear AgentSurf profiles, or allow new requests", "", agentsCmd},
+		{"tether", "connect|disconnect", "ask in Tether for each phone code", "", tetherCmd},
 		{"disconnect", "agentsurf", "forget the approved AgentSurf installation", "", disconnectCmd},
 		{"pair", "[keepassxc]", "connect to KeePassXC, once", pairHelp, pairCmd},
 		{"unlock", "<1password|bitwarden>", "unlock 1Password or Bitwarden until the computer restarts", unlockHelp, unlockCmd},

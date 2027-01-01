@@ -124,6 +124,22 @@ func (u *ui) settings() {
 		u.button(row, "Review requests", u.requestsPage)
 		note(col, "Start a sign-in in AgentSurf, then review its connection request here.")
 	}
+	if paths.TetherSupported() {
+		phone := add(col, named(box(0, 8, 0), "row"))
+		label, mode := "Connect Tether", "tether_on"
+		if paths.TetherEnabled() {
+			label, mode = "Disconnect Tether", "tether_off"
+		}
+		grow(phone, text(paths.TetherStatus(), "strong"))
+		u.button(phone, label, func() {
+			if _, err := u.Controls.Agents(mode); err != nil {
+				u.say(err.Error())
+				return
+			}
+			u.settings()
+		})
+		note(col, "Tether asks you before every phone code. Turn on Approve codes for Yggdrasil in Tether settings. Agent access there can stay off.")
+	}
 	u.ruleList(col, set, "")
 	u.show(choice)
 }

@@ -175,7 +175,7 @@ func (c *conn) handle(f proto.Frame, work *sync.WaitGroup) {
 			cancel()
 		}
 	case proto.AgentAccess:
-		if m.Mode == "allow" && !s.byHand(c.rw, false) {
+		if (m.Mode == "allow" || m.Mode == "tether_on" || m.Mode == "tether_off") && !s.byHand(c.rw, false) {
 			c.send(f.ID, proto.NewError(proto.NotByHand))
 			return
 		}

@@ -496,8 +496,10 @@ type AgentAccess struct {
 	Mode string `json:"mode"`
 }
 
-func (AgentAccess) Type() string  { return "agent_access" }
-func (m AgentAccess) valid() bool { return m.Mode == "status" || m.Mode == "stop" || m.Mode == "allow" }
+func (AgentAccess) Type() string { return "agent_access" }
+func (m AgentAccess) valid() bool {
+	return m.Mode == "status" || m.Mode == "stop" || m.Mode == "allow" || m.Mode == "tether_on" || m.Mode == "tether_off"
+}
 
 type AgentState struct {
 	Stopped bool `json:"stopped"`

@@ -399,13 +399,18 @@ type filling struct {
 	renewed bool // the user was asked again since
 	started bool // the history has a line
 
-	step         int
-	sent         bool   // something was filled
-	sentPassword bool   // never a second time
-	undo         func() // forgets the password of the last fill, if that had one
-	sentCode     bool   // in the last fill
-	codeAlone    bool   // and nothing but the user name with it
-	rejections   int
+	step           int
+	sent           bool   // something was filled
+	sentPassword   bool   // never a second time
+	undo           func() // forgets the password of the last fill, if that had one
+	sentCode       bool   // in the last fill
+	codeAlone      bool   // and nothing but the user name with it
+	rejections     int
+	passwordAt     time.Time
+	passwordOrigin string
+	passwordStep   int
+	phoneAttempt   bool
+	phoneSent      bool
 }
 
 func (f *filling) run(ctx context.Context) *verdict {
@@ -484,6 +489,8 @@ func (f *filling) run(ctx context.Context) *verdict {
 				again := f.again
 				f.undo = func() { f.sentPassword, f.again = false, again }
 				f.sentPassword, f.again = true, false
+				f.passwordAt = time.Now()
+				f.passwordOrigin, f.passwordStep = fill.Origin, f.step
 			}
 			f.sentCode = fill.Values.Code != vault.Secret{}
 			f.codeAlone = f.sentCode && fill.Values.Password == vault.Secret{}
@@ -546,6 +553,9 @@ var pageErrors = []string{
 }
 
 func (f *filling) done(d proto.Done) *verdict {
+	if f.phoneSent && d.Cleared && (d.Reason == "code_rejected" || d.Reason == "rejected") {
+		return f.phoneFailure("rejected")
+	}
 	switch {
 	case !d.Cleared || d.Outcome == "ended":
 		return result("failed", "unclear")
@@ -708,6 +718,9 @@ func (f *filling) form(ctx context.Context, m proto.Form, page <-chan proto.Mess
 		f.undo()
 	}
 	f.undo = nil
+	if f.phoneSent && (m.Rejected || code) {
+		return nil, f.phoneFailure("rejected")
+	}
 	if m.Rejected && f.sentCode {
 		if f.rejections++; f.rejections > 1 || !f.codeAlone {
 			return nil, result("failed", "code_rejected")
@@ -760,11 +773,14 @@ func (f *filling) form(ctx context.Context, m proto.Form, page <-chan proto.Mess
 		}
 		if code {
 			if err := f.code(ctx, here, out, checkedBeforeForm || asked); err != nil {
-				out.wipe()
-				if errors.Is(err, proto.NewError(proto.NoField)) {
-					return nil, result("needs_code", "none_in_vault")
+				if !errors.Is(err, proto.NewError(proto.NoField)) {
+					out.wipe()
+					return pass(err)
 				}
-				return pass(err)
+				if v := f.phoneCode(ctx, here, to, out, page, password || m.Rejected || m.Stale); v != nil {
+					out.wipe()
+					return nil, v
+				}
 			}
 		}
 	}

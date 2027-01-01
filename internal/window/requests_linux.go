@@ -118,7 +118,9 @@ func (u *ui) requestRow(parent ptr, q proto.Approval) func(bool) {
 	gtk_label_set_line_wrap(title, 1)
 	gtk_label_set_line_wrap_mode(title, 2)
 	countdown := add(line, text("", "muted"))
-	if q.Use == "connect" {
+	if q.Use == "phone" {
+		note(b, "Waiting for your answer in Tether")
+	} else if q.Use == "connect" {
 		note(b, "Only connect if you just started AgentSurf. This installation receives passwords and codes to fill forms and follows your browser sign-in setting for all agents.")
 	} else if q.Use == "action" {
 		note(b, "Check the description supplied by the page. This decision applies only once.")
@@ -190,6 +192,8 @@ func (u *ui) requestRow(parent ptr, q proto.Approval) func(bool) {
 		}
 	}
 	switch q.Use {
+	case "phone":
+		answer("Cancel", "refuse")
 	case "action":
 		answer("Refuse", "refuse")
 		answer("Allow once", "allow_once")
