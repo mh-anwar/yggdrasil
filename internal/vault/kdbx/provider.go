@@ -1,6 +1,7 @@
 package kdbx
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -64,6 +65,14 @@ func (p *Provider) Open(path, password string, create bool, mode Access) error {
 	if err != nil {
 		clear(key.Passphrase)
 		return err
+	}
+	// Reauthenticating the same snapshot must not withdraw the very
+	// approval the person opened the window to answer. Keep its deadline.
+	if g := p.grant; g != nil && g.State(context.Background()) == vault.Ready && path == p.path && bytes.Equal(data, p.data) &&
+		((mode == TwelveHours && !g.until.IsZero()) || (mode == UntilLock && g.until.IsZero())) {
+		clear(key.Passphrase)
+		p.view = true
+		return nil
 	}
 	p.lock()
 	p.path, p.data, p.db, p.view = path, data, db, true

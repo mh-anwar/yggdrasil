@@ -8,7 +8,7 @@ Use `ygg` with the browser extension for ordinary tabs. **The extension is optio
 
 With versions that support `ygg surface` and `signin`, put `ygg` on PATH and connect your password manager as below. Skip the browser and agent installation in steps 3 and 4 if you only use AgentSurf. Have the agent open the site in AgentSurf with `engine('chrome')` and call `signin('codex')` on the selected tab, using its own agent name.
 
-Start `ygg approve` in your own terminal before the first request. Choose **Connect** only if you just asked AgentSurf to sign in. This trusts one installation to receive passwords and codes. A later site question can also be answered in the extension popup. Private-only mode still requires the extension.
+On Linux, open **Yggdrasil Passwords** with `ygg open` and choose **Requests**, or start `ygg approve` in your own terminal. Choose **Connect** only if you just asked AgentSurf to sign in. This trusts one installation to receive passwords and codes. Answer site questions in the same window. **Access** lets you disconnect AgentSurf, choose when to ask and edit rules. To see rules for a saved login, select it and choose **Site rules**. Private-only mode still requires the extension.
 
 The connection lets AgentSurf follow **Don't ask** if you choose it. A name alone cannot do that. AgentSurf keeps a random key, and Yggdrasil remembers its digest. This cannot protect you from programs running as you that can read the key or change your settings. Agent names and existing rules naming a surface are still based on labels.
 
@@ -84,11 +84,13 @@ Use `ygg status --json` in a host app to show whether the local browser and vaul
 3. Tell the agent: *Sign in on the GitHub tab.*
 4. A number appears on the Yggdrasil button in the browser. Click it. You see which agent wants to sign in where, and with which account. Choose **Allow once**, **Always allow**, **Not now** or **Never**.
 
+On Linux, **Requests** in `ygg open` shows pending questions. If you have given agents access to a file, unlock it again to review them. Opening the same unchanged file with the same access choice keeps the original deadline. An agent that controls your mouse and keyboard can answer in the window just as it can in your browser.
+
 You have two minutes to answer. No answer counts as no. You can also answer in a terminal window:
 
     ygg approve
 
-It waits for the next question if none is open yet, so you can start it first. On Linux, a notification appears on your desktop when no browser can show the question, and its **Answer** button opens such a window. Answers count only from an ordinary terminal window or over ssh, not from tmux, screen or the terminal of an editor, since an agent could type there. (On macOS and Windows this is not checked.)
+It waits for the next question if none is open yet, so you can start it first. On Linux, a notification appears on your desktop when no browser can show the question, and its **Answer** button opens such a window. Terminal answers count only from an ordinary terminal window or over ssh, not from tmux, screen or the terminal of an editor, since an agent could type there. (On macOS and Windows this is not checked.)
 
 **Some browsers cannot answer.** Many browser tools for agents start a browser that they control completely. They could click *Allow* for you, so Yggdrasil takes no answers and no changes of rules from such a browser; signing in works there as usual. Answer in your own browser or with `ygg approve`. `ygg status` shows which browsers cannot answer.
 
@@ -98,12 +100,12 @@ If the site wants something only you can do, such as a code from a text message,
 
 ## When to ask about browser sign-ins
 
-Open the Yggdrasil toolbar button in your own browser and choose **Browser sign-ins**. You can also use a local terminal. Run `ygg auto` or `ygg status` to see your choice.
+Open **Access** in the Linux window or choose **Browser sign-ins** in your own browser’s Yggdrasil popup. You can also use a local terminal. Run `ygg auto` or `ygg status` to see your choice.
 
 | Choice | Command | When no rule applies |
 | --- | --- | --- |
 | Ask me | `ygg auto ask` | Ask before signing in. This is the default. |
-| Ask only when unsure | `ygg auto check` | Let [Claude check ordinary requests](#fewer-questions-the-automatic-check). Start this in a terminal to review what you share. It ends when Yggdrasil stops. |
+| Ask only when unsure | `ygg auto check` | Let [Claude check ordinary requests](#fewer-questions-the-automatic-check). Review what you share in the window or a terminal. It ends when Yggdrasil stops. |
 | Don't ask | `ygg auto allow` | Let **any agent** sign in to **any saved site** in a browser with the extension or in connected AgentSurf, including sensitive accounts. Confirm once. This survives a restart. |
 
 **Don't ask** gives agents access to signed-in accounts, even in browsers they control. Use it only if you trust all your agents. Choosing **Ask me** takes effect before the next fill. It keeps existing rules and leaves signed-in sessions open.
@@ -122,7 +124,7 @@ Explicit **ask** and **never** rules still win. Yggdrasil still checks the addre
 - Your [browser sign-in choice](#when-to-ask-about-browser-sign-ins) applies when no rule covers a browser sign-in.
 - Some programs browse by themselves and show pages of their own, such as agentsurf. Such a program is handed the password and the code directly, so trust it like a browser. What you allow an agent in your browser does not count there: you are asked again, about "claude through agentsurf", and rules name both. A **never** for an agent holds everywhere.
 - For unattended work, an **allow** rule can limit access to one agent and one site.
-- If you want to answer only in a terminal, put `"answers": "terminal"` into [`config.json`](#1password-and-bitwarden), for example `{"version": 1, "answers": "terminal"}`, and run `ygg stop`. Then no browser can answer or change rules; you take a rule back by editing the file.
+- If you want to answer only in a terminal, put `"answers": "terminal"` into [`config.json`](#1password-and-bitwarden), for example `{"version": 1, "answers": "terminal"}`, and run `ygg stop`. Then neither the desktop window nor a browser can answer or change rules; you take a rule back by editing the file.
 
 `ygg rules` prints the rules and checks them for mistakes. It cannot change them, so an agent cannot use it for that. The rules are in a file whose place `ygg rules` shows, and you can also edit that.
 

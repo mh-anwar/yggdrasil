@@ -3,8 +3,10 @@
 package window
 
 import (
+	"context"
 	_ "embed"
 	"os"
+
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -19,6 +21,11 @@ var css string
 
 type ui struct {
 	*Window
+	review                          ptr
+	questionIDs                     string
+	reviewing                       bool
+	cancel                          context.CancelFunc
+	job                             chan error
 	win, root, notice, clip, dialog ptr
 	signal                          ptr
 	actions                         map[ptr]func()
@@ -127,6 +134,20 @@ func (w *Window) run() {
 		default:
 		}
 		if u.win != 0 {
+			if w.Alert.Swap(false) {
+				gtk_window_present(u.win)
+			}
+			u.updateRequests()
+			if u.job != nil {
+				select {
+				case err := <-u.job:
+					u.settings()
+					if err != nil {
+						u.say(err.Error())
+					}
+				default:
+				}
+			}
 			if !u.clearAt.IsZero() && time.Now().After(u.clearAt) {
 				u.clear()
 				if u.unlocked {
@@ -164,6 +185,7 @@ func (u *ui) clear() {
 	}
 }
 func (u *ui) reset() {
+	u.endPage()
 	u.clear()
 	u.rows = nil
 	u.agents = false
@@ -215,6 +237,7 @@ func note(b ptr, s string) {
 	p := add(b, text(s, "muted"))
 	gtk_label_set_ellipsize(p, 0)
 	gtk_label_set_line_wrap(p, 1)
+	gtk_label_set_line_wrap_mode(p, 2)
 	gtk_label_set_max_width_chars(p, 55)
 }
 func scroll(b, p ptr) {
@@ -239,7 +262,17 @@ func field(b ptr, label, value string, hidden bool) ptr {
 	gtk_entry_set_text(e, value)
 	return e
 }
+func (u *ui) endPage() {
+	if u.cancel != nil {
+		u.cancel()
+		u.cancel = nil
+	}
+	u.job = nil
+	u.reviewing = false
+	u.review = 0
+}
 func (u *ui) page() ptr {
+	u.endPage()
 	u.last = time.Now()
 	u.refresh = nil
 	u.search = nil
@@ -256,6 +289,8 @@ func (u *ui) page() ptr {
 		u.button(bar, "_Logins", u.list)
 		u.button(bar, "_History", u.history)
 	}
+	u.review = u.button(bar, "_Requests", u.requestsPage)
+	u.button(bar, "_Access", u.settings)
 	if u.unlocked || u.File.Agents() != nil {
 		u.button(bar, "Loc_k now", u.lock)
 	}

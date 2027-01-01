@@ -42,7 +42,7 @@ func newQuestion(set *rules.Set, agent, use, host string, way rules.Way, entries
 	return q
 }
 
-// Only terminals that understand connection questions may see them. mu is held.
+// Only the native window and compatible terminals see connection questions. mu is held.
 func (s *server) approvals() proto.Approvals { return s.questionsFor(false) }
 func (s *server) questionsFor(connections bool) proto.Approvals {
 	var a proto.Approvals
@@ -147,7 +147,11 @@ func (s *server) notify(ctx context.Context, qs []*question) func() {
 	if q.Use == "connect" {
 		title = "Connect AgentSurf to Yggdrasil?"
 	}
-	go s.tell(ctx, title, "To answer, run in a terminal: ygg approve")
+	message := "Open Yggdrasil Passwords to review the request or use ygg approve."
+	if d, ok := s.window.Controls.(desktop); ok && d.terminal {
+		message = "To answer, run in a terminal: ygg approve"
+	}
+	go s.tell(ctx, title, message)
 	return stop
 }
 
@@ -175,6 +179,7 @@ func (s *server) show(qs []*question) error {
 		return proto.NewError(proto.Internal)
 	}
 	s.tellBrowsers()
+	s.window.Alert.Store(true)
 	return nil
 }
 
@@ -196,7 +201,7 @@ func (c *conn) answer(id string, m proto.Answer) {
 		c.send(id, proto.NewError(proto.NotAllowed))
 		return
 	}
-	counted, err := c.s.answer(id, m)
+	counted, err := c.s.answerFrom(id, m, "browser")
 	switch {
 	case c.hello.Role == proto.RoleBrowser && err != nil:
 		c.send(id, asError(err))
@@ -212,7 +217,7 @@ func (c *conn) answer(id string, m proto.Answer) {
 
 // answer takes the first usable answer. One that names no account although
 // several were offered, or another one, does not count.
-func (s *server) answer(id string, m proto.Answer) (counted bool, ruleErr error) {
+func (s *server) answerFrom(id string, m proto.Answer, via string) (counted bool, ruleErr error) {
 	s.mu.Lock()
 	i := slices.IndexFunc(s.questions, func(q *question) bool { return q.ID == id })
 	if i < 0 {
@@ -220,6 +225,10 @@ func (s *server) answer(id string, m proto.Answer) (counted bool, ruleErr error)
 		return false, nil
 	}
 	q := s.questions[i]
+	if time.Now().UnixMilli() >= q.ExpiresAt {
+		s.mu.Unlock()
+		return false, nil
+	}
 	a := answer{err: proto.NewError(proto.RefusedByUser)}
 	action := ""
 	if q.Use == "connect" && m.Decision != "connect" && m.Decision != "refuse" || q.Use != "connect" && m.Decision == "connect" {
@@ -251,7 +260,7 @@ func (s *server) answer(id string, m proto.Answer) (counted bool, ruleErr error)
 
 	if action != "" {
 		// Before the answer is passed on, so that it holds for what comes next.
-		ruleErr = s.putAnswer(q.Always, q.rule(action))
+		ruleErr = s.putAnswer(q.Always, q.rule(action), via)
 	}
 	q.answered <- a
 	return true, ruleErr
@@ -285,7 +294,7 @@ func (s *server) loadRules() (*rules.Set, error) {
 }
 
 func (s *server) putRule(r proto.Rule) error {
-	return s.changeRules(r, false, func(set *rules.Set) (*rules.Set, error) { return set.With(r) })
+	return s.changeRulesFrom(r, false, "browser", func(set *rules.Set) (*rules.Set, error) { return set.With(r) })
 }
 
 // rule is what Always allow and Never write. Always is for this program only,
@@ -300,8 +309,8 @@ func (q *question) rule(action string) proto.Rule {
 
 // putAnswer writes the rule of an answer, but not one that would change nothing
 // because a wider rule is stricter.
-func (s *server) putAnswer(always bool, r proto.Rule) error {
-	return s.changeRules(r, false, func(set *rules.Set) (*rules.Set, error) {
+func (s *server) putAnswer(always bool, r proto.Rule, via string) error {
+	return s.changeRulesFrom(r, false, via, func(set *rules.Set) (*rules.Set, error) {
 		if r.Action == string(rules.Allow) && (!always || !set.CanAllow(r.Agent, r.Use, r.Site, rules.Way{Path: r.Program, Through: r.Through})) {
 			return nil, proto.NewError(proto.BadRequest)
 		}
@@ -310,10 +319,10 @@ func (s *server) putAnswer(always bool, r proto.Rule) error {
 }
 
 func (s *server) deleteRule(r proto.Rule) error {
-	return s.changeRules(r, true, func(set *rules.Set) (*rules.Set, error) { return set.Without(r), nil })
+	return s.changeRulesFrom(r, true, "browser", func(set *rules.Set) (*rules.Set, error) { return set.Without(r), nil })
 }
 
-func (s *server) changeRules(r proto.Rule, removed bool, change func(*rules.Set) (*rules.Set, error)) error {
+func (s *server) changeRulesFrom(r proto.Rule, removed bool, via string, change func(*rules.Set) (*rules.Set, error)) error {
 	s.rulesMu.Lock()
 	defer s.rulesMu.Unlock()
 	set, err := s.loadRules()
@@ -324,7 +333,7 @@ func (s *server) changeRules(r proto.Rule, removed bool, change func(*rules.Set)
 	if set, err = change(set); err != nil {
 		return proto.NewError(proto.BadRequest)
 	}
-	return s.saveRules(before, set, history.Entry{Use: "rules", Outcome: "changed", Via: "browser", Removed: removed, Rule: &r})
+	return s.saveRules(before, set, history.Entry{Use: "rules", Outcome: "changed", Via: via, Removed: removed, Rule: &r})
 }
 
 // rulesMu is held across the read, write and history update.

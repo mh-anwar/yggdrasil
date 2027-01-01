@@ -35,7 +35,7 @@ func (u *ui) list() {
 	gtk_entry_set_placeholder_text(search, "Name, username or website")
 	u.search = func() { gtk_widget_grab_focus(search) }
 	controls := add(side, box(0, 7, 0))
-	named(u.button(controls, "_Add login", func() { u.edit(kdbx.Login{}) }), "primary")
+	named(u.button(controls, "Add logi_n", func() { u.edit(kdbx.Login{}) }), "primary")
 	u.button(controls, "_Import…", u.importFile)
 	if u.undo {
 		u.button(controls, "_Undo", func() {
@@ -223,7 +223,11 @@ func (u *ui) detail(parent ptr, l kdbx.Login) func() {
 		}
 		tick()
 	}
-	add(col, text("Agent access", "section"))
+	access := add(col, box(0, 8, 0))
+	grow(access, text("Agent access", "section"))
+	if host, e := site.HostOf(l.URL); e == nil {
+		u.button(access, "Site r_ules", func() { u.siteRules(host) })
+	}
 	if !u.agents {
 		note(col, "Off for this file. Lock and unlock to enable agent requests.")
 	} else {
