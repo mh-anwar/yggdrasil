@@ -323,3 +323,5 @@ func (c *Client) Close() error {
 	<-c.done
 	return err
 }
+
+func (c *Client) OpenWindow(ctx context.Context) error { return c.call(ctx, proto.OpenWindow{}, nil) }

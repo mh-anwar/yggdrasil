@@ -60,6 +60,7 @@ var commands []*command
 
 func init() { // not a literal, since help refers back to the list
 	commands = []*command{
+		{"open", "", "open the password window on Linux", "Open or create a KeePass 4 file on the desktop.", openWindow},
 		{"install", "[--browser LIST] [--agent LIST] [--dry-run]", "connect your browsers and agents with Yggdrasil", installHelp, installCmd},
 		{"uninstall", "[--purge]", "take back what install did", uninstallHelp, uninstallCmd},
 		{"doctor", "[--json]", "check setup files offline and suggest repairs", "Checks installation records, configuration and rules. Starts no services and changes no settings. Use status for live connections.", doctorCmd},
@@ -227,4 +228,19 @@ var errAgentName = errors.New("The name of an agent may have small letters, digi
 
 func dialUser(ctx context.Context, start bool) (*client.Client, error) {
 	return client.Dial(ctx, client.Options{Role: proto.RoleUser, Version: Version, NoStart: !start})
+}
+
+func openWindow(ctx context.Context, _ *command, args []string) error {
+	if len(args) != 0 {
+		return usageError{"open takes no arguments"}
+	}
+	c, err := dialUser(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if err = c.OpenWindow(ctx); err != nil {
+		return errors.New("Could not open the password window. Use a Linux desktop with GTK 3 and start the daemon in that session.")
+	}
+	return nil
 }

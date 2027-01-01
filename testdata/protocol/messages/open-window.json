@@ -1,0 +1,7 @@
+{
+  "from": "user",
+  "message": {
+    "type": "open_window",
+    "id": "4"
+  }
+}

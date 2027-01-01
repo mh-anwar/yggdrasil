@@ -14,11 +14,23 @@ The connection lets AgentSurf follow **Don't ask** if you choose it. A name alon
 
 `ygg status` lists the connection. `ygg disconnect agentsurf` forgets it, including for the next fill in a running sign-in. Existing site rules and signed-in sessions stay in place.
 
+## Password window on Linux
+
+Run `ygg open` on a desktop with GTK 3. To add **Yggdrasil Passwords** to the applications menu without connecting a browser or agent, use `ygg install --browser none --agent none`. The normal install adds it too. The window needs only the program and the desktop libraries. Browser sign-ins still need the extension.
+
+Create a KeePass 4 file or open an existing password-only file. Try a copy first. Save the master password somewhere safe. There is no password reset. **Import** previews standard login fields from KeePass or a browser, 1Password or Bitwarden CSV. Import adds entries, including duplicates, and leaves out attachments, notes and custom fields. Delete the plaintext CSV afterward.
+
+Agent access starts off at each unlock. Enabling it makes this file available alongside your other providers. The access section shows site rules for browser sign-ins. These cover all accounts on the site. Use the extension to change them. History shows recent requests across providers.
+
+Use Ctrl+F to search, Enter to open the selected result, Ctrl+N to add, Escape to go back and Ctrl+L to lock. Locking, closing or five idle minutes discard unsaved edits. Copy clears after 30 seconds. Clipboard managers can retain copies. You can undo the last deletion until another save or lock.
+
+Keep separate backups. Each save rotates up to three encrypted copies alongside the file. To restore, copy the desired `.ygg-1.bak`, `.ygg-2.bak` or `.ygg-3.bak` to a new `.kdbx` file and open that copy. If another editor changed the file, reopen it before making further edits.
+
 ## Install
 
 Yggdrasil is a **Linux beta**, tested with Firefox, Chromium and KeePassXC. macOS, Windows, Chrome, Edge, Brave, 1Password and Bitwarden are experimental and have not been tried on a real system yet (see [What has been tried](#what-has-been-tried)).
 
-You need KeePassXC (or 1Password or Bitwarden, see [below](#1password-and-bitwarden)), and Firefox 140 or newer, Chrome, Chromium, Edge or Brave.
+For browser sign-ins, use the password window, KeePassXC, [1Password or Bitwarden](#1password-and-bitwarden) with Firefox 140 or newer, Chrome, Chromium, Edge or Brave.
 
 **1. Get the files.** Download the `ygg` package for your system and the extension package (`yggdrasil-*-firefox.zip` or `yggdrasil-*-chromium.zip`) from the [GitHub releases](https://github.com/mh-anwar/yggdrasil/releases). You can check the downloads against `SHA256SUMS`.
 
@@ -45,7 +57,7 @@ It sets up the browsers and agents it finds. You need no administrator rights. `
 - *Chrome, Chromium, Edge, Brave*: open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick the folder.
 - *Firefox*: the normal Firefox keeps only extensions signed by Mozilla, and this one is not signed. Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and pick `manifest.json` in the folder. You have to repeat this each time Firefox starts.
 
-**5. Connect KeePassXC.** In KeePassXC, turn on **Tools > Settings > Browser Integration > Enable browser integration**. Then, with your database unlocked:
+**5. Connect KeePassXC if you use it.** In KeePassXC, turn on **Tools > Settings > Browser Integration > Enable browser integration**. Then, with your database unlocked:
 
     ygg pair
 

@@ -77,6 +77,15 @@ func (s *System) Install(ctx context.Context, o Options) error {
 			failed = ErrPartly
 		}
 	}
+	if s.OS == "linux" && failed == nil {
+		path, body := s.launcher()
+		if path == "" {
+			return errors.New("invalid program path")
+		}
+		if err := s.addFile(r, path, body, o.DryRun); err != nil {
+			return err
+		}
+	}
 	if !o.DryRun && !r.empty() {
 		r.Program = s.Program
 		if err := s.save(r); err != nil {
@@ -352,6 +361,14 @@ func (s *System) Uninstall(ctx context.Context, purge bool) error {
 // adopt puts into the record what is exactly ours but not listed, as after
 // the record was lost, and names what looks like ours and is not.
 func (s *System) adopt(ctx context.Context, r *record) {
+	if s.OS == "linux" {
+		path, body := s.launcher()
+		if i, err := os.Lstat(path); err == nil && i.Mode().IsRegular() && r.file(path) == nil {
+			if have, e := os.ReadFile(path); e == nil && hash(have) == hash(body) {
+				r.Files = append(r.Files, recordedFile{path, []string{hash(have)}})
+			}
+		}
+	}
 	named := map[string]bool{}
 	for _, b := range Browsers {
 		p, body := s.place(b), s.manifest(b)
@@ -466,4 +483,29 @@ func (s *System) Installed() (names, troubles []string, err error) {
 		}
 	}
 	return names, troubles, nil
+}
+
+// Desktop Entry unescapes the string before interpreting Exec quoting.
+func (s *System) launcher() (string, []byte) {
+	dir := s.Getenv("XDG_DATA_HOME")
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(s.Home, ".local", "share")
+	}
+	if strings.ContainsAny(s.Program, "\r\n") {
+		return "", nil
+	}
+	var exe strings.Builder
+	for _, r := range s.Program {
+		switch r {
+		case '%':
+			exe.WriteRune('%')
+		case '\\':
+			exe.WriteString(`\\`)
+			exe.WriteRune('\\')
+		case '"', '$', '`':
+			exe.WriteString(`\\`)
+		}
+		exe.WriteRune(r)
+	}
+	return filepath.Join(dir, "applications", "yggdrasil.desktop"), []byte("[Desktop Entry]\nType=Application\nName=Yggdrasil Passwords\nCategories=Utility;Security;\nTerminal=false\nExec=\"" + exe.String() + "\" open\n")
 }
