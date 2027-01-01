@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/mh-anwar/yggdrasil/internal/proto"
+	"github.com/mh-anwar/yggdrasil/internal/site"
 )
 
 // Don't let a field supplied by a program fake a new line or reverse a label.
@@ -53,7 +54,17 @@ func (u *ui) requestsPage() {
 	grow(top, text("Requests", "title"))
 	u.button(top, "_Back", u.back)
 	empty := add(b, box(1, 0, 0))
-	note(empty, "No requests are waiting. In AgentSurf, use engine('chrome'), open the sign-in page and call signin('codex') with your agent’s name. Choose Connect only if you started the request.")
+	host := ""
+	if u.unlocked {
+		for _, l := range u.rows {
+			if l.ID == u.selected {
+				host, _ = site.HostOf(l.URL)
+				break
+			}
+		}
+	}
+	u.invitation(empty, host, false)
+	note(empty, "Waiting for a request. Choose Connect only if you just asked AgentSurf to sign in. Check the site and agent before approving.")
 	// Append new rows at the bottom. A closed row stays disabled until
 	// we leave this page, so the buttons below it never slide up.
 	rows := map[string]func(bool){}

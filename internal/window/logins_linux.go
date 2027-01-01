@@ -273,7 +273,8 @@ func (u *ui) detail(parent ptr, l kdbx.Login) func() {
 	} else if stopped {
 		note(col, "All agents are stopped. Open Access to allow requests again.")
 	} else if !u.agents {
-		note(col, "Off for this file. Lock and unlock to enable agent requests.")
+		note(col, "Off for this file. You can choose how long agents may use it.")
+		u.button(col, "Give an agent access…", u.giveAccess)
 	} else {
 		set, err := rules.Load(paths.Rules())
 		host, e := site.HostOf(l.URL)
@@ -302,8 +303,7 @@ func (u *ui) detail(parent ptr, l kdbx.Login) func() {
 			if info, err := os.Stat(paths.AgentSurf()); err == nil && info.Size() == 64 {
 				note(col, "AgentSurf is connected. Its own site rules can differ.")
 			} else {
-				note(col, "Choose an agent in Site rules, or decide one request at a time. Ask your agent to open this site in AgentSurf’s Chromium and sign in.")
-				u.button(col, "Connect AgentSurf…", u.requestsPage)
+				u.invitation(col, host, true)
 			}
 		}
 	}
@@ -316,6 +316,56 @@ func (u *ui) detail(parent ptr, l kdbx.Login) func() {
 		}
 	}
 }
+func (u *ui) invitation(b ptr, host string, advance bool) {
+	siteName := "the current site"
+	if host != "" {
+		siteName = host
+	}
+	prompt := "Use AgentSurf to sign in to " + siteName + "."
+	note(b, "Give your agent this message:")
+	row := add(b, named(box(0, 6, 0), "row"))
+	grow(row, text(prompt, "strong"))
+	u.button(row, "_Copy", func() {
+		u.copy(prompt)
+		if advance {
+			u.requestsPage()
+		}
+	})
+}
+
+func (u *ui) giveAccess() {
+	b := u.form("Give an agent access")
+	u.escape = u.list
+	note(b, "This applies to every login in the file, under your site rules. Closing the window keeps access active. Lock now ends it.")
+	choice := combo(b, []string{"Not at all", "For 12 hours", "Until I lock it"}, 0)
+	pass := field(b, "Confirm master password to enable access", "", true)
+	apply := func() {
+		mode := []kdbx.Access{kdbx.Off, kdbx.TwelveHours, kdbx.UntilLock}[max(0, gtk_combo_box_get_active(choice))]
+		if mode == kdbx.Off {
+			u.list()
+			return
+		}
+		u.File.Hide()
+		if err := u.File.Open(u.path, gtk_entry_get_text(pass), false, mode); err != nil {
+			u.reset()
+			u.start(false)
+			u.say(err.Error())
+			return
+		}
+		u.undo = false
+		u.agents = true
+		u.rows = u.File.List()
+		u.requestsPage()
+		if !(preference{u.path, mode}).save() {
+			u.say("Could not remember the access choice.")
+		}
+	}
+	u.on(pass, "activate", apply)
+	named(u.button(b, "_Continue", apply), "primary")
+	u.button(b, "_Skip for now", u.list)
+	u.show(choice)
+}
+
 func (u *ui) edit(l kdbx.Login) {
 	heading := "Edit login"
 	if l.ID == "" {
@@ -351,6 +401,17 @@ func (u *ui) edit(l kdbx.Login) {
 		u.undo = false
 		u.selected = rows[0].ID
 		u.query = ""
+		if len(u.rows) == 0 {
+			u.rows = u.File.List()
+			if stopped, err := u.Controls.Agents("status"); err == nil && !stopped {
+				if !u.agents {
+					u.giveAccess()
+					return
+				}
+				u.requestsPage()
+				return
+			}
+		}
 		u.list()
 	}
 	named(u.button(bar, "_Save", save), "primary")

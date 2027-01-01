@@ -30,3 +30,6 @@ func (p preference) save() bool {
 	b, err := json.Marshal(p)
 	return dir != "" && err == nil && paths.WriteFile(filepath.Join(dir, "window.json"), b) == nil
 }
+
+// A file already chosen in this window takes precedence over the saved path.
+func (p preference) welcome(path string) bool { return path == "" && p.Path == "" }
