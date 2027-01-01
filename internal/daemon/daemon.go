@@ -169,7 +169,7 @@ func (s *server) serve(rw io.ReadWriteCloser) {
 }
 
 func (s *server) idled() {
-	if s.window.Visible.Load() {
+	if s.window.Visible.Load() || s.window.File.Agents() != nil {
 		s.mu.Lock()
 		if !s.closing {
 			s.idle.Reset(idleTime)
@@ -195,6 +195,7 @@ func (s *server) idled() {
 // shutdown ends all requests, which clears pages that are being filled, and
 // then all connections.
 func (s *server) shutdown() {
+	s.window.File.Lock()
 	s.mu.Lock()
 	s.closing = true
 	s.idle.Stop()

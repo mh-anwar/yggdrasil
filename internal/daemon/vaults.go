@@ -264,7 +264,8 @@ func ambiguous(es []entry) error {
 }
 
 func (s *server) activeProviders() []vault.Provider {
-	if s.window.File.State(context.Background()) != vault.Ready {
+	grant := s.window.File.Agents()
+	if grant == nil {
 		return s.providers
 	}
 	if len(s.providers) > 0 {
@@ -272,5 +273,5 @@ func (s *server) activeProviders() []vault.Provider {
 			return s.providers
 		}
 	}
-	return append(s.providers[:len(s.providers):len(s.providers)], &s.window.File)
+	return append(s.providers[:len(s.providers):len(s.providers)], grant)
 }

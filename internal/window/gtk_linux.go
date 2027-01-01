@@ -8,6 +8,10 @@ import "github.com/ebitengine/purego"
 type ptr = uintptr
 
 var (
+	gtk_combo_box_get_active                  func(ptr) int32
+	gtk_combo_box_set_active                  func(ptr, int32)
+	gtk_combo_box_text_append_text            func(ptr, string)
+	gtk_combo_box_text_new                    func() ptr
 	gtk_init_check                            func(ptr, ptr) int32
 	gtk_window_new                            func(int32) ptr
 	gtk_window_set_title                      func(ptr, string)
@@ -74,6 +78,10 @@ func bind() (ok bool) {
 	if err != nil {
 		return false
 	}
+	purego.RegisterLibFunc(&gtk_combo_box_text_new, lib, "gtk_combo_box_text_new")
+	purego.RegisterLibFunc(&gtk_combo_box_text_append_text, lib, "gtk_combo_box_text_append_text")
+	purego.RegisterLibFunc(&gtk_combo_box_set_active, lib, "gtk_combo_box_set_active")
+	purego.RegisterLibFunc(&gtk_combo_box_get_active, lib, "gtk_combo_box_get_active")
 	purego.RegisterLibFunc(&gtk_init_check, lib, "gtk_init_check")
 	purego.RegisterLibFunc(&gtk_window_new, lib, "gtk_window_new")
 	purego.RegisterLibFunc(&gtk_window_set_title, lib, "gtk_window_set_title")

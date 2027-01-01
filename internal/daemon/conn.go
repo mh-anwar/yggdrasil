@@ -206,6 +206,7 @@ func (c *conn) handle(f proto.Frame, work *sync.WaitGroup) {
 	case proto.Auto:
 		c.request(work, f.ID, func(ctx context.Context) (any, error) { return nil, s.setAuto(ctx, m) })
 	case proto.Stop:
+		s.window.File.Lock()
 		c.sendResult(f.ID, nil)
 		s.quit()
 

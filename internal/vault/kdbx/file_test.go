@@ -22,12 +22,12 @@ func TestFileTransactions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(p.Open(path, "fiction", true, false))
+	must(p.Open(path, "fiction", true, Off))
 	must(p.Save([]Login{{Title: "Mailbox", URL: "https://example.test", Password: "invented-value"}}))
 	item := p.List()[0]
 	page, err := site.Page(item.URL)
 	must(err)
-	if _, err = p.Get(t.Context(), page, item.ID, vault.Password); err != vault.ErrLocked {
+	if p.Agents() != nil {
 		t.Fatal("access without opt-in")
 	}
 	must(p.Delete(item.ID))
@@ -39,11 +39,11 @@ func TestFileTransactions(t *testing.T) {
 	if p.Save([]Login{item}) == nil {
 		t.Fatal("saved a stale draft")
 	}
-	if p.Open(path, "incorrect", false, false) == nil {
+	if p.Open(path, "incorrect", false, Off) == nil {
 		t.Fatal("wrong password accepted")
 	}
-	must(p.Open(path, "fiction", false, true))
-	secret, err := p.Get(t.Context(), page, item.ID, vault.Password)
+	must(p.Open(path, "fiction", false, UntilLock))
+	secret, err := p.Agents().Get(t.Context(), page, item.ID, vault.Password)
 	must(err)
 	if string(secret.Reveal()) != item.Password {
 		t.Fatal("wrong value after reopen")
@@ -51,7 +51,7 @@ func TestFileTransactions(t *testing.T) {
 	secret.Wipe()
 	other, err := site.Page("https://other.test")
 	must(err)
-	if _, err = p.Get(t.Context(), other, item.ID, vault.Password); err != vault.ErrRefused {
+	if _, err = p.Agents().Get(t.Context(), other, item.ID, vault.Password); err != vault.ErrRefused {
 		t.Fatal("wrong site accepted")
 	}
 	original, err := os.ReadFile(path)
@@ -70,7 +70,7 @@ func TestFileTransactions(t *testing.T) {
 		t.Fatal("failed save changed file or window")
 	}
 	p.Lock()
-	if p.Open(path, "fiction", false, false) == nil {
+	if p.Open(path, "fiction", false, Off) == nil {
 		t.Fatal("truncated file accepted")
 	}
 }
@@ -92,7 +92,7 @@ func TestEditKeepsOtherData(t *testing.T) {
 		t.Fatal(err)
 	}
 	var p Provider
-	if err = p.Open(path, "fixture", false, false); err != nil {
+	if err = p.Open(path, "fixture", false, Off); err != nil {
 		t.Fatal(err)
 	}
 	edit := p.List()[0]
@@ -101,7 +101,7 @@ func TestEditKeepsOtherData(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.Lock()
-	if err = p.Open(path, "fixture", false, false); err != nil {
+	if err = p.Open(path, "fixture", false, Off); err != nil {
 		t.Fatal(err)
 	}
 	got := p.db.Content.Root.Groups[0].Entries[0]
