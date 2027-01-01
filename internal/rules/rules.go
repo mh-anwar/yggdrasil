@@ -187,6 +187,7 @@ func Check(r proto.Rule) error {
 
 // Way is how an agent would use a password or key.
 type Way struct {
+	Connected bool // installation key confirmed by the user
 	// Through is the surface of a sign-in: a program that shows pages itself.
 	Through string
 	// Path is the program of a command.
@@ -226,7 +227,7 @@ func (s *Set) DecideFor(agent, use, host string, w Way) Action {
 		return Ask
 	case found[Allow]:
 		return Allow
-	case use == SignIn && w.Through == "" && s.BrowserAllow && s.Default == string(Ask):
+	case use == SignIn && (w.Through == "" || w.Connected) && s.BrowserAllow && s.Default == string(Ask):
 		return Allow
 	}
 	return Action(s.Default)

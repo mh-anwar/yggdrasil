@@ -105,6 +105,9 @@ func decide(ctx context.Context, q proto.Approval, waiting int) (proto.Answer, e
 		choices = append(choices, choice{always, "allow_always"})
 	}
 	choices = append(choices, choice{"Not now", "refuse"}, choice{"Never", "never"})
+	if q.Use == "connect" {
+		choices = []choice{{"Connect", "connect"}, {"Not now", "refuse"}}
+	}
 	var lines []string
 	for _, c := range choices {
 		lines = append(lines, c.text)
@@ -144,6 +147,9 @@ func accountName(a proto.Account) string {
 }
 
 func describe(q proto.Approval) string {
+	if q.Use == "connect" {
+		return "Connect AgentSurf to Yggdrasil? It will be given passwords in order to fill them in.\nOnly connect if you just started AgentSurf. This installation will follow your browser sign-in setting for all agents.\n"
+	}
 	var b strings.Builder
 	say := func(format string, v ...any) { fmt.Fprintf(&b, format+"\n", v...) }
 	agent, host := line(q.Agent), line(q.Site)

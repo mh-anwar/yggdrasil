@@ -13,7 +13,7 @@ var (
 	envName   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	browsers  = set("firefox", "chrome", "edge", "brave", "chromium")
 	matches   = set("exact", "no_fragment", "no_query", "origin", "none")
-	decisions = set("allow_once", "allow_always", "refuse", "never")
+	decisions = set("connect", "allow_once", "allow_always", "refuse", "never")
 )
 
 // ValidAgent reports whether s can be the name of an agent.
@@ -68,10 +68,11 @@ func (m Welcome) valid() bool { return m.Protocol != 0 }
 // Client to daemon.
 
 type SignIn struct {
-	URL     string `json:"url"`
-	TabID   *int   `json:"tab_id,omitempty"`
-	Choice  string `json:"choice,omitempty"` // from an ambiguous_tab error; TabID is then ignored
-	Account string `json:"account,omitempty"`
+	SurfaceKey string `json:"surface_key,omitempty"`
+	URL        string `json:"url"`
+	TabID      *int   `json:"tab_id,omitempty"`
+	Choice     string `json:"choice,omitempty"` // from an ambiguous_tab error; TabID is then ignored
+	Account    string `json:"account,omitempty"`
 }
 
 func (SignIn) Type() string { return "sign_in" }
@@ -225,7 +226,9 @@ func (Stop) Type() string { return "stop" }
 func (Stop) valid() bool  { return true }
 
 // Questions asks for the open questions. Its result is an Approvals.
-type Questions struct{}
+type Questions struct {
+	Connections bool `json:"connections,omitempty"`
+}
 
 func (Questions) Type() string { return "questions" }
 func (Questions) valid() bool  { return true }

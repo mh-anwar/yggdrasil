@@ -42,11 +42,14 @@ func newQuestion(set *rules.Set, agent, use, host string, way rules.Way, entries
 	return q
 }
 
-// approvals is the complete list. mu is held.
-func (s *server) approvals() proto.Approvals {
+// Only terminals that understand connection questions may see them. mu is held.
+func (s *server) approvals() proto.Approvals { return s.questionsFor(false) }
+func (s *server) questionsFor(connections bool) proto.Approvals {
 	var a proto.Approvals
 	for _, q := range s.questions {
-		a.Items = append(a.Items, q.Approval)
+		if q.Use != "connect" || connections {
+			a.Items = append(a.Items, q.Approval)
+		}
 	}
 	return a
 }
@@ -128,7 +131,7 @@ func (s *server) notify(ctx context.Context, qs []*question) func() {
 	s.mu.Lock()
 	shown := slices.ContainsFunc(s.browsers, func(b *conn) bool { return b.refusal == "" })
 	s.mu.Unlock()
-	if shown {
+	if shown && qs[0].Use != "connect" {
 		return func() {}
 	}
 	q := qs[0]
@@ -140,7 +143,11 @@ func (s *server) notify(ctx context.Context, qs []*question) func() {
 		what = "use a key for " + q.Site
 	}
 	ctx, stop := context.WithTimeout(ctx, askTime)
-	go s.tell(ctx, "Yggdrasil: "+who+" wants to "+what, "To answer, run in a terminal: ygg approve")
+	title := "Yggdrasil: " + who + " wants to " + what
+	if q.Use == "connect" {
+		title = "Connect AgentSurf to Yggdrasil?"
+	}
+	go s.tell(ctx, title, "To answer, run in a terminal: ygg approve")
 	return stop
 }
 
@@ -163,7 +170,7 @@ func (s *server) show(qs []*question) error {
 		q.ExpiresAt = time.Now().Add(askTime).UnixMilli()
 	}
 	s.questions = append(slices.Clone(before), qs...)
-	if _, err := proto.Encode("", s.approvals()); err != nil { // too long to be sent
+	if _, err := proto.Encode("", s.questionsFor(true)); err != nil { // too long to be sent
 		s.questions = before
 		return proto.NewError(proto.Internal)
 	}
@@ -185,6 +192,10 @@ func (s *server) withdraw(qs []*question) {
 // browser sees it in the next list. If the rule of the answer cannot be saved,
 // it counts this once and both hear of it.
 func (c *conn) answer(id string, m proto.Answer) {
+	if m.Decision == "connect" && c.hello.Role != proto.RoleUser {
+		c.send(id, proto.NewError(proto.NotAllowed))
+		return
+	}
 	counted, err := c.s.answer(id, m)
 	switch {
 	case c.hello.Role == proto.RoleBrowser && err != nil:
@@ -211,7 +222,13 @@ func (s *server) answer(id string, m proto.Answer) (counted bool, ruleErr error)
 	q := s.questions[i]
 	a := answer{err: proto.NewError(proto.RefusedByUser)}
 	action := ""
+	if q.Use == "connect" && m.Decision != "connect" && m.Decision != "refuse" || q.Use != "connect" && m.Decision == "connect" {
+		s.mu.Unlock()
+		return false, nil
+	}
 	switch m.Decision {
+	case "connect":
+		a = answer{}
 	case "never":
 		action = string(rules.Never)
 	case "allow_once", "allow_always":

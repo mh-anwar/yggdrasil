@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mh-anwar/yggdrasil/internal/ipc"
@@ -39,6 +40,7 @@ const (
 )
 
 type server struct {
+	pairing     atomic.Bool
 	privateOnly bool // sign in only in tabs the extension confirms are private
 	version     string
 	providers   []vault.Provider

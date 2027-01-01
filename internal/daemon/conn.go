@@ -210,7 +210,7 @@ func (c *conn) handle(f proto.Frame, work *sync.WaitGroup) {
 		c.answer(f.ID, m)
 	case proto.Questions:
 		s.mu.Lock()
-		a := s.approvals()
+		a := s.questionsFor(m.Connections)
 		s.mu.Unlock()
 		c.sendResult(f.ID, a)
 	case proto.GetRules:

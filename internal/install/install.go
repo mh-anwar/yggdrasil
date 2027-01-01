@@ -235,7 +235,7 @@ func (s *System) addValue(r *record, key, value string, dry bool) error {
 // data is what the daemon keeps; only a purge deletes it.
 var (
 	configData = []string{"rules.json", "config.json"}
-	stateData  = []string{"history.jsonl", "history.old.jsonl", "keepassxc.json", "daemon.lock", "run/ygg.sock"}
+	stateData  = []string{"history.jsonl", "history.old.jsonl", "keepassxc.json", "daemon.lock", "run/ygg.sock", "agentsurf.sha256"}
 )
 
 // Uninstall removes what the record lists, as long as it is still ours. What

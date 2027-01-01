@@ -193,6 +193,17 @@ func stopCmd(ctx context.Context, _ *command, args []string) error {
 	return err
 }
 
+func disconnectCmd(_ context.Context, _ *command, args []string) error {
+	if len(args) != 1 || args[0] != "agentsurf" {
+		return usageError{"use ygg disconnect agentsurf"}
+	}
+	if err := os.Remove(paths.AgentSurf()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	fmt.Println("AgentSurf disconnected. Site-specific rules and signed-in sessions are unchanged.")
+	return nil
+}
+
 func statusCmd(ctx context.Context, _ *command, args []string) error {
 	if len(args) == 1 && args[0] == "--json" {
 		return writeReadiness(ctx, os.Stdout)
@@ -230,6 +241,9 @@ func statusCmd(ctx context.Context, _ *command, args []string) error {
 		}
 	}
 
+	if b, err := os.ReadFile(paths.AgentSurf()); err == nil && len(b) == 64 {
+		row("Connected", "AgentSurf (ygg disconnect agentsurf to forget it)")
+	}
 	row("Codes", "Check an entry with ygg check-code SITE or set it up with ygg add-code SITE.")
 	c, err := dialUser(ctx, false)
 	if errors.Is(err, proto.NewError(proto.DaemonUnavailable)) {
@@ -256,7 +270,7 @@ func statusCmd(ctx context.Context, _ *command, args []string) error {
 		row("Sign-in tabs", "private only. Allow the extension in private windows and open the site there.")
 	}
 	if len(st.Browsers) == 0 {
-		row("Browsers", "none connected. Open a browser that has the Yggdrasil extension; it connects within a minute.")
+		row("Browsers", "no extension connected. AgentSurf can sign in independently.")
 	}
 	for _, b := range st.Browsers {
 		note := ""

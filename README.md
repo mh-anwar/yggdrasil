@@ -2,7 +2,17 @@
 
 AI agents such as Claude Code and Codex can sign in to websites and use API keys from your own password manager. They do not get to see the password, the code or the key. You decide for each agent and each site whether it may, may not, or has to ask you first.
 
-It has two parts: a program, `ygg`, and an extension for your browser. When an agent wants to sign in on an open tab, the extension fills in the form, sends it, empties the fields, and tells the agent only how it went. It works beside whatever tool the agent uses to control the browser.
+Use `ygg` with the browser extension for ordinary tabs. **The extension is optional in AgentSurf’s own Chromium.** When an agent wants to sign in on an open tab, the extension fills in the form, sends it, empties the fields, and tells the agent only how it went. It works beside whatever tool the agent uses to control the browser.
+
+## AgentSurf without an extension
+
+With versions that support `ygg surface` and `signin`, put `ygg` on PATH and connect your password manager as below. Skip the browser and agent installation in steps 3 and 4 if you only use AgentSurf. Have the agent open the site in AgentSurf with `engine('chrome')` and call `signin('codex')` on the selected tab, using its own agent name.
+
+Start `ygg approve` in your own terminal before the first request. Choose **Connect** only if you just asked AgentSurf to sign in. This trusts one installation to receive passwords and codes. A later site question can also be answered in the extension popup. Private-only mode still requires the extension.
+
+The connection lets AgentSurf follow **Don't ask** if you choose it. A name alone cannot do that. AgentSurf keeps a random key, and Yggdrasil remembers its digest. This cannot protect you from programs running as you that can read the key or change your settings. Agent names and existing rules naming a surface are still based on labels.
+
+`ygg status` lists the connection. `ygg disconnect agentsurf` forgets it, including for the next fill in a running sign-in. Existing site rules and signed-in sessions stay in place.
 
 ## Install
 
@@ -78,11 +88,11 @@ Open the Yggdrasil toolbar button in your own browser and choose **Browser sign-
 | --- | --- | --- |
 | Ask me | `ygg auto ask` | Ask before signing in. This is the default. |
 | Ask only when unsure | `ygg auto check` | Let [Claude check ordinary requests](#fewer-questions-the-automatic-check). Start this in a terminal to review what you share. It ends when Yggdrasil stops. |
-| Don't ask | `ygg auto allow` | Let **any agent** sign in to **any saved site** in a browser with the extension, including sensitive accounts. Confirm once. This survives a restart. |
+| Don't ask | `ygg auto allow` | Let **any agent** sign in to **any saved site** in a browser with the extension or in connected AgentSurf, including sensitive accounts. Confirm once. This survives a restart. |
 
 **Don't ask** gives agents access to signed-in accounts, even in browsers they control. Use it only if you trust all your agents. Choosing **Ask me** takes effect before the next fill. It keeps existing rules and leaves signed-in sessions open.
 
-Explicit **ask** and **never** rules still win. Yggdrasil still checks the address and records every use in `ygg history`. If several entries match, the agent must name one. Yggdrasil never picks the first account for you. Tools that receive passwords directly, such as agentsurf, still need their own approval. Commands still ask for API keys unless you allow a specific program separately.
+Explicit **ask** and **never** rules still win. Yggdrasil still checks the address and records every use in `ygg history`. If several entries match, the agent must name one. Yggdrasil never picks the first account for you. Other programs with their own pages still need their own approval. Commands still ask for API keys unless you allow a specific program separately.
 
 **KeePassXC can still ask.** Unlock your database if needed. When KeePassXC asks about an entry, check the site and account. To allow that entry for the site next time, select it, choose to remember the decision and allow access. Other entries can still prompt. Leave the global *Never ask before accessing credentials* off.
 

@@ -17,6 +17,14 @@ func Config() string { return folder("XDG_CONFIG_HOME", ".config") }
 // State is the folder of everything else, on macOS and Windows the same one.
 func State() string { return folder("XDG_STATE_HOME", ".local/state") }
 
+// AgentSurf is the digest of the one approved installation key.
+func AgentSurf() string {
+	if dir := State(); dir != "" {
+		return filepath.Join(dir, "agentsurf.sha256")
+	}
+	return ""
+}
+
 // Rules is the rules file.
 func Rules() string {
 	dir := Config()
