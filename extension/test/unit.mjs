@@ -47,7 +47,7 @@ async function background(t) {
     tabs: { get: async () => tab, query: async () => [tab], onRemoved: event, onUpdated: event },
     permissions: { contains: async () => true },
     scripting: { async executeScript(m) { injections.push(m.target.tabId); } },
-    notifications: { onClicked: event }, alarms: { onAlarm: event, create() {} }, action: { async setIcon(m) { icons.push(m.path[16]); }, async setBadgeText() {}, async setBadgeBackgroundColor() {} },
+    notifications: { onClicked: event }, alarms: { onAlarm: event, create() {} }, action: { async setIcon(m) { if (!icons.length) await new Promise(ok => setTimeout(ok, 20)); icons.push(m.path[16]); }, async setBadgeText() {}, async setBadgeBackgroundColor() {} },
   };
   const previous = globalThis.chrome;
   globalThis.chrome = api;
@@ -63,10 +63,12 @@ async function background(t) {
 
 test('the toolbar icon is off until Yggdrasil answers and after it is gone', async t => {
   const { icons, send, drop } = await background(t);
-  assert.deepEqual(icons, ['off16.png']);
-  await send({ type: 'welcome' });
-  assert.equal(icons.at(-1), 'icon16.png');
+  const settled = () => new Promise(ok => setTimeout(ok, 50));
+  await send({ type: 'welcome' }); // while the browser still loads the first icon
+  await settled();
+  assert.deepEqual(icons, ['off16.png', 'icon16.png']);
   drop();
+  await settled();
   assert.equal(icons.at(-1), 'off16.png');
 });
 

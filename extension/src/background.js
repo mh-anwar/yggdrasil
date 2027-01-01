@@ -20,9 +20,13 @@ function browserName() {
 }
 
 // The door of the tree: ajar while Yggdrasil is connected, grey and shut while it is not.
+// One change at a time: the browser loads the images first, so a later call could be overtaken.
+let icon = Promise.resolve();
 function showIcon() {
-  const name = welcome ? 'icon' : 'off';
-  api.action.setIcon({ path: { 16: `${name}16.png`, 32: `${name}32.png`, 48: `${name}48.png` } }).catch(() => {});
+  icon = icon.then(() => {
+    const name = welcome ? 'icon' : 'off';
+    return api.action.setIcon({ path: { 16: `${name}16.png`, 32: `${name}32.png`, 48: `${name}48.png` } });
+  }).catch(() => {});
 }
 
 function connect() {
