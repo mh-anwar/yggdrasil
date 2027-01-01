@@ -307,7 +307,7 @@ License: [MIT](LICENSE)
 In the Linux window choose **Access → Stop all agents**, or run `ygg agents stop`, to cancel sign-ins and key requests from `ygg run`, refuse new ones and delete
 the local AgentSurf profiles managed by Yggdrasil. Updated AgentSurf clients
 close the associated tabs when they observe the removal. Check with
-`ygg agents status`. The stop survives a restart. Choose **Allow agents again** in the same window or run `ygg agents allow` in a trusted
+`ygg agents status`. The stop survives a restart. If agents still have file access, you can also stop them from the locked window without entering a password. Unlock the window to resume them. Choose **Allow agents again** in the same window or run `ygg agents allow` in a trusted
 terminal to permit fresh requests. Terminal-only mode disables the window controls. This differs
 from `ygg stop`, which just shuts down the background process.
 

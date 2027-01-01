@@ -111,13 +111,18 @@ func (d desktop) Disconnect() error {
 	return nil
 }
 
-// Agents returns whether all agent requests are stopped. Status is public,
-// but only an interactive window may change the global setting here.
+// Stopping is the only change allowed while the window is locked.
+func (d desktop) CanStopAgents() bool { return !d.terminal }
+
+// Agents returns whether all agent requests are stopped. Status is public.
 func (d desktop) Agents(mode string) (bool, error) {
-	if mode != "status" {
+	if mode != "status" && !(mode == "stop" && d.CanStopAgents()) {
 		if err := d.check(); err != nil {
 			return false, err
 		}
+	}
+	if mode == "allow" && !d.s.window.File.WindowOpen() {
+		return false, errors.New("Unlock the window before allowing agents again.")
 	}
 	state, err := d.s.setAccess(mode)
 	if err != nil {

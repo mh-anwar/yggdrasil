@@ -56,7 +56,10 @@ func (u *ui) settings() {
 				u.say(err.Error())
 			}
 		})
-		if stopped {
+		if stopped && !u.unlocked {
+			gtk_widget_set_sensitive(switchButton, 0)
+			note(col, "Unlock a file to allow agents again, or use ygg agents allow in a trusted terminal.")
+		} else if stopped {
 			u.approveAfter = time.Now().Add(time.Second)
 			gtk_widget_set_sensitive(switchButton, 0)
 			u.refresh = func() {
