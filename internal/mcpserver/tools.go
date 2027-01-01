@@ -69,8 +69,8 @@ func (s *Server) runWithSecrets(ctx context.Context, args json.RawMessage) (any,
 	if !strict(args, &q) || len(q.Argv) == 0 || q.Argv[0] == "" {
 		return badRequest("run_with_secrets needs argv, a list that starts with the program, and secrets. See the tool's input schema.")
 	}
-	if len(q.Secrets) == 0 || len(q.Secrets) > proto.MaxSecrets {
-		return badRequest("secrets needs 1 to 16 names, each with the url of the site its key belongs to.")
+	if !proto.ValidSecretRefs(q.Secrets) {
+		return badRequest("Use 1 to 16 environment variable names, each with a site URL. Check the name and field limits in the tool schema.")
 	}
 	timeout := defaultTimeout
 	if q.Timeout != nil {

@@ -238,6 +238,8 @@ func TestBadArguments(t *testing.T) {
 		{"run_with_secrets", `{"argv":["true"],"secrets":{"A":{"url":"a"}},"timeout_seconds":0}`},
 		{"run_with_secrets", `{"argv":["true"],"secrets":{"A":{"url":"a"}},"timeout_seconds":1801}`},
 		{"run_with_secrets", `{"argv":["true"],"secrets":{"A":{"url":"a"}},"env":{}}`},
+		{"run_with_secrets", `{"argv":["./missing"],"secrets":{"BAD-NAME":{"url":"example.com"}}}`},
+		{"run_with_secrets", `{"argv":["true"],"secrets":{"A":{"url":"example.com","field":"` + strings.Repeat("a", proto.MaxName+1) + `"}}}`},
 		{"run_with_secrets", many},
 	} {
 		s := serve(t, d)
