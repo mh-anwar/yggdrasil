@@ -4,6 +4,7 @@ on:
     paths:
       - 'cmd/**'
       - 'internal/**'
+      - 'icon/**'
       - 'packaging/**'
       - 'testdata/**'
       - 'third_party/**'
