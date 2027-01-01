@@ -866,7 +866,7 @@ QR reading uses `gozxing`. It read codes of 80 to 900 characters, skewed by 3 %;
 
 `rules/decisions.json` and `rules/invalid.json` are the test cases.
 
-**Asking.** The question appears in the extension: a number on its toolbar button and a system notification ("claude wants to sign in to github.com"). Neither takes focus. The notification needs an icon from the package; without one Chromium refuses it. A click on the button opens the popup. The notification only says so, and names `ygg approve`; a click on it opens nothing. Firefox has [no buttons in notifications](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/notifications/NotificationOptions), so the decision is always made in the popup: *Allow once*, *Always allow*, *Not now*, *Never*. A browser tool could open the popup's page in a tab and click there, or in a hidden page that belongs to no tab. So the background serves that page only if it is in no tab and the browser itself lists it as a popup (`runtime.getContexts`) **[tried in both]**. A tool that can debug the real popup is left to the check below. This works the same on every system and browser, needs no port and no desktop toolkit.
+**Asking.** The question appears in the extension: a number on its toolbar button (the tree with its door ajar, or grey with the door shut while there is no connection) and a system notification ("claude wants to sign in to github.com"). Neither takes focus. The notification needs an icon from the package; without one Chromium refuses it. A click on the button opens the popup. The notification only says so, and names `ygg approve`; a click on it opens nothing. Firefox has [no buttons in notifications](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/notifications/NotificationOptions), so the decision is always made in the popup: *Allow once*, *Always allow*, *Not now*, *Never*. A browser tool could open the popup's page in a tab and click there, or in a hidden page that belongs to no tab. So the background serves that page only if it is in no tab and the browser itself lists it as a popup (`runtime.getContexts`) **[tried in both]**. A tool that can debug the real popup is left to the check below. This works the same on every system and browser, needs no port and no desktop toolkit.
 
 - The page shows agent, site, account and, for commands, the program's path, whether it runs what the agent gives it, whether other programs can replace it, and: "This program can read the key. Allow only if you trust the agent with it."
 - *Always allow* and *Never* write a rule for this agent, the exact host and this use; *Always allow* for a command also names the program, *Never* covers all programs.
@@ -955,7 +955,7 @@ Not caught: a secret that is cut into pieces, compressed or encrypted, a line un
 
 ## 8. Install and remove
 
-`ygg install [--local] [--browser LIST] [--agent LIST] [--dry-run]` works for the current user, without administrator rights. Defaults: browsers whose profile folder exists, agents whose program is in `PATH`. On Linux it installs a desktop launcher. The release script uses `--local --browser none --agent none` to copy the executable into `~/.local/bin` and record its checksum for upgrades and removal. For ordinary tabs it writes host manifests and registers with the agents. AgentSurf can call the program directly without registration. It refuses to run from a temporary folder, because the manifests hold the program's absolute path.
+`ygg install [--local] [--browser LIST] [--agent LIST] [--dry-run]` works for the current user, without administrator rights. Defaults: browsers whose profile folder exists, agents whose program is in `PATH`. On Linux it installs a desktop launcher and its icon, in the `hicolor` theme under the user's data folder. The release script uses `--local --browser none --agent none` to copy the executable into `~/.local/bin` and record its checksum for upgrades and removal. For ordinary tabs it writes host manifests and registers with the agents. AgentSurf can call the program directly without registration. It refuses to run from a temporary folder, because the manifests hold the program's absolute path.
 
 Everything it creates is listed in `install.json`, with the settings folder of each agent (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). `ygg uninstall` removes what is listed, and only if the content is still ours. What is not listed but is exactly what this `ygg` would write is treated as listed, in case the list was lost; anything else of our name is named and left alone. The daemon is stopped after that, before anything is purged; `--purge` also deletes config, rules, history and pairing. The user removes the extension in the browser, and in KeePassXC the connection (Database Settings > Browser Integration); the command says so.
 
@@ -1002,7 +1002,8 @@ Shared part:
 {"manifest_version":3,"name":"Yggdrasil","version":"0.2.0",
  "permissions":["nativeMessaging","scripting","alarms","notifications"],
  "host_permissions":["https://*/*","http://localhost/*","http://127.0.0.1/*","http://[::1]/*"],
- "action":{"default_popup":"popup.html"},
+ "icons":{"16":"icon16.png","32":"icon32.png","48":"icon48.png","128":"icon128.png"},
+ "action":{"default_popup":"popup.html","default_icon":{"16":"off16.png","32":"off32.png","48":"off48.png"}},
  "content_security_policy":{"extension_pages":"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"}}
 ```
 

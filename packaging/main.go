@@ -200,7 +200,7 @@ internal/site/public_suffix_list.dat in the source of Yggdrasil.
 // here, so that nothing gets into a package by accident.
 var extensionFiles = []string{
 	"address.js", "background.js", "fields.js", "icon128.png", "icon16.png", "icon32.png", "icon48.png", "judge.js",
-	"manifest.json", "page.js", "popup.css", "popup.html", "popup.js", "words.js",
+	"manifest.json", "off16.png", "off32.png", "off48.png", "page.js", "popup.css", "popup.html", "popup.js", "words.js",
 }
 
 // extension reads a built extension and checks that it fits this program.

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ebitengine/purego"
+	"github.com/mh-anwar/yggdrasil/icon"
 	"github.com/mh-anwar/yggdrasil/internal/vault/kdbx"
 )
 
@@ -58,6 +59,17 @@ func (w *Window) run() {
 	}
 	u := &ui{Window: w}
 	u.clip = gtk_clipboard_get(gdk_atom_intern("CLIPBOARD", 0))
+	var icons ptr
+	var pin runtime.Pinner
+	for _, size := range icon.Sizes {
+		png := icon.PNG(size)
+		pin.Pin(&png[0])
+		if p := gdk_pixbuf_new_from_stream(g_memory_input_stream_new_from_data(&png[0], int64(len(png)), 0), 0, 0); p != 0 {
+			icons = g_list_append(icons, p)
+		}
+	}
+	pin.Unpin()
+	gtk_window_set_default_icon_list(icons)
 	provider := gtk_css_provider_new()
 	gtk_css_provider_load_from_data(provider, css, -1, 0)
 	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), provider, 600)

@@ -32,10 +32,16 @@
               [Desktop Entry]
               Type=Application
               Name=Yggdrasil Passwords
+              Icon=yggdrasil-passwords
+              StartupWMClass=yggdrasil
               Categories=Utility;Security;
               Terminal=false
               Exec=$out/bin/ygg open
               DESKTOP
+              for size in 16 24 32 48 64 128 256; do
+                install -Dm644 icon/yggdrasil-$size.png "$out/share/icons/hicolor/''${size}x$size/apps/yggdrasil-passwords.png"
+              done
+              install -Dm644 icon/yggdrasil.svg "$out/share/icons/hicolor/scalable/apps/yggdrasil-passwords.svg"
             '';
             meta.mainProgram = "ygg";
           };

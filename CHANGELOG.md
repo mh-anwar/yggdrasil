@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Yggdrasil has an icon: a tree with its door ajar. You see it in the applications menu, the window and the browser toolbar. In the toolbar the door is shut and grey while the extension has no connection to Yggdrasil.
+
 ## 0.2.0
 
 ### Linux

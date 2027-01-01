@@ -38,5 +38,5 @@ test('manifests: word for word those of the architecture', () => {
 
 test('the page scripts that are injected are all in the package', () => {
   const files = JSON.parse(/FILES = (\[.*?\])/.exec(fs.readFileSync(path.join(SRC, 'background.js'), 'utf8'))[1].replaceAll("'", '"'));
-  for (const b of ['firefox', 'chromium']) for (const f of [...files, 'icon16.png', 'icon32.png', 'icon48.png', 'icon128.png', 'popup.html']) assert.ok(fs.existsSync(path.join(DIST, b, f)), f);
+  for (const b of ['firefox', 'chromium']) for (const f of [...files, 'icon16.png', 'icon32.png', 'icon48.png', 'icon128.png', 'off16.png', 'off32.png', 'off48.png', 'popup.html']) assert.ok(fs.existsSync(path.join(DIST, b, f)), f);
 });

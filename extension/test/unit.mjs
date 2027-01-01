@@ -35,10 +35,10 @@ test('private tabs disclose their mode only for a private-only request', () => {
 
 async function background(t) {
   const origin = 'https://a.test', tab = { id: 42, url: origin, incognito: true };
-  const messages = [], injections = [];
+  const messages = [], injections = [], icons = [];
   const event = { addListener() {} };
-  let receive, connect;
-  const host = { onMessage: { addListener(f) { receive = f; } }, onDisconnect: event, postMessage(m) { messages.push(m); } };
+  let receive, connect, drop;
+  const host = { onMessage: { addListener(f) { receive = f; } }, onDisconnect: { addListener(f) { drop = f; } }, postMessage(m) { messages.push(m); } };
   const api = {
     runtime: {
       id: 'fixture', getURL: () => 'chrome-extension://fixture/', getManifest: () => ({ version: '1' }), connectNative: () => host,
@@ -47,7 +47,7 @@ async function background(t) {
     tabs: { get: async () => tab, query: async () => [tab], onRemoved: event, onUpdated: event },
     permissions: { contains: async () => true },
     scripting: { async executeScript(m) { injections.push(m.target.tabId); } },
-    notifications: { onClicked: event }, alarms: { onAlarm: event, create() {} }, action: { async setIcon() {} },
+    notifications: { onClicked: event }, alarms: { onAlarm: event, create() {} }, action: { async setIcon(m) { if (!icons.length) await new Promise(ok => setTimeout(ok, 20)); icons.push(m.path[16]); }, async setBadgeText() {}, async setBadgeBackgroundColor() {} },
   };
   const previous = globalThis.chrome;
   globalThis.chrome = api;
@@ -58,8 +58,19 @@ async function background(t) {
   await import(`../src/background.js?${encodeURIComponent(t.name)}`);
   const send = async m => { receive(m); await new Promise(resolve => setImmediate(resolve)); };
   const start = { type: 'start', id: 'op', origin, tab_id: tab.id, private_only: true };
-  return { origin, tab, messages, injections, send, start, connect };
+  return { origin, tab, messages, injections, icons, send, start, connect, drop: () => drop() };
 }
+
+test('the toolbar icon is off until Yggdrasil answers and after it is gone', async t => {
+  const { icons, send, drop } = await background(t);
+  const settled = () => new Promise(ok => setTimeout(ok, 50));
+  await send({ type: 'welcome' }); // while the browser still loads the first icon
+  await settled();
+  assert.deepEqual(icons, ['off16.png', 'icon16.png']);
+  drop();
+  await settled();
+  assert.equal(icons.at(-1), 'off16.png');
+});
 
 test('private tabs are checked again before injection and on every page connection', async t => {
   const { origin, tab, messages, injections, send, start, connect } = await background(t);

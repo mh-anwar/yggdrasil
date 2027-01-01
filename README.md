@@ -1,4 +1,4 @@
-# Yggdrasil
+# <img src="icon/yggdrasil.svg" alt="" width="56" align="top"> Yggdrasil
 
 Yggdrasil lets your agent sign in to websites without putting your password or verification code in the chat. You choose which sites the agent can use and when it needs to ask.
 
@@ -30,7 +30,7 @@ Run `ygg status` for the next step. If your agent cannot find Yggdrasil, check t
 
 ### What gets installed
 
-The script downloads the Linux x86-64 or ARM64 archive, checks it against the release’s `SHA256SUMS` and installs `~/.local/bin/ygg` and a menu entry. On NixOS it installs the release flake in your Nix profile, including GTK 3. Review [the script](packaging/install.sh) or [download the archive](https://github.com/mh-anwar/yggdrasil/releases) yourself and verify its checksum before unpacking. Inside the unpacked Linux archive, run `sh install.sh --offline` to check and install the binary.
+The script downloads the Linux x86-64 or ARM64 archive, checks it against the release’s `SHA256SUMS` and installs `~/.local/bin/ygg` and a menu entry with its icon. On NixOS it installs the release flake in your Nix profile, including GTK 3. Review [the script](packaging/install.sh) or [download the archive](https://github.com/mh-anwar/yggdrasil/releases) yourself and verify its checksum before unpacking. Inside the unpacked Linux archive, run `sh install.sh --offline` to check and install the binary.
 
 ### Build from source
 
