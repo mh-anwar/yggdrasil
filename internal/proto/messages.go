@@ -115,12 +115,20 @@ type SecretsRequest struct {
 
 func (SecretsRequest) Type() string { return "secrets" }
 func (m SecretsRequest) valid() bool {
-	for name, r := range m.Secrets {
+	return within(m.Program, MaxProgram) && ValidSecretRefs(m.Secrets)
+}
+
+// ValidSecretRefs checks the request before a client resolves the program.
+func ValidSecretRefs(refs map[string]SecretRef) bool {
+	if len(refs) == 0 || len(refs) > MaxSecrets {
+		return false
+	}
+	for name, r := range refs {
 		if !envName.MatchString(name) || len(name) > MaxName || r.Field != "" && !within(r.Field, MaxName) || !within(r.URL, MaxURL) || r.Account != "" && !within(r.Account, MaxAccount) {
 			return false
 		}
 	}
-	return within(m.Program, MaxProgram) && len(m.Secrets) > 0 && len(m.Secrets) <= MaxSecrets
+	return true
 }
 
 // SecretsResult is the only reply that carries secrets.
