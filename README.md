@@ -1,4 +1,4 @@
-# <img src="icon/yggdrasil-128.png" alt="" width="56" align="top"> Yggdrasil
+# <img src="icon/yggdrasil-medium.svg" alt="" width="56" align="top"> Yggdrasil
 
 Yggdrasil lets your agent sign in to websites without putting your password or verification code in the chat. You choose which sites the agent can use and when it needs to ask.
 
